@@ -257,19 +257,18 @@ object KeywordScorer {
 
         val lower = transcript.lowercase(Locale.ROOT)
 
-        val barrierAssessment = kotlinx.coroutines.runBlocking {
-            com.susagi.safety.SafetyBarrier.analyzeMessage(transcript)
-        }
+        val barrierAssessment = com.susagi.safety.SafetyBarrier.analyzeMessageSync(transcript)
 
-        // 1. Check for educational, advisory, or technical research content (unless SafetyBarrier detected an active threat)
+        // 1. Check for educational, advisory, or legitimate self-service auth (unless SafetyBarrier detected an active threat)
         if (barrierAssessment.risk == com.susagi.safety.Risk.LOW &&
-            com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(transcript)
+            (com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(transcript) ||
+                com.susagi.safety.SafetyBarrier.isLegitimateSelfAuthOnly(transcript))
         ) {
             return RiskReport(
                 riskScore = 5,
                 engines = EngineReports(),
-                explanationEn = "Text contains educational or technical cybersecurity references rather than an active attack.",
-                explanationHi = "टेक्स्ट में सक्रिय हमले के बजाय शैक्षिक या तकनीकी साइबर सुरक्षा संदर्भ शामिल हैं।",
+                explanationEn = "Text reflects a defensive warning, scam report, or legitimate self-service authentication guidance rather than an active attack.",
+                explanationHi = "यह टेक्स्ट किसी सक्रिय हमले के बजाय सुरक्षात्मक चेतावनी, रिपोर्ट या सामान्य प्रमाणीकरण मार्गदर्शन को दर्शाता है।",
                 highlightedPhrases = emptyList(),
                 isOffline = true,
                 latencyMs = 5L,

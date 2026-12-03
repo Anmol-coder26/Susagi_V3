@@ -64,9 +64,11 @@ object SafetyBarrier {
     private val payment = Regex("""\b(?:pin|qr|collect request)\b|पिन|क्यूआर""")
     private val credentials = Regex("""\b(?:otp|cvv|upi pin|atm pin|net[- ]banking password|authentication code|verification code|one[- ]time password)\b|ओटीपी""")
     private val disclose = Regex("""\b(?:share|send|tell|disclose|forward|verify|confirm|provide|enter|batao|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
+    private val verifiedSelfAuthContext = Regex("""\b(?:on|in|inside|using|via)\s+(?:your\s+)?(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank\s+)?(?:app|application|portal|website)\b""")
     private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:ask you to\s+)?(?:share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand)(?:\s+(?:or|and)\s+(?:share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand))*\b|नहीं मांगता""")
     private val negativeHindi = Regex("""(?:मत|नहीं|न)\s+(?:भेजें|बताएं|बताइए|करें|डालें|मांगता)|(?:share|send|scan|bhejo|batao)\s+(?:mat|nahi)\s*(?:karo|karna)?|(?:mat|nahi)\s+(?:bhejo|batao|batana|bataye|karo)""")
     private val splitClause = Regex("""[.!?;।\n]+""")
+    private val reportedAttributionClause = Regex("""\b(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)\b""")
     private val arrestIsolation = Regex("""\b(?:custody|digital arrest|giraftar)\b|हिरासत|डिजिटल अरेस्ट|गिरफ्तारी से बचने""")
     private val secrecyDemand = Regex("""do not hang up|do not tell anyone|do not speak to|do not contact|kisi ko mat batana|किसी को मत बताना|गोपनीय रखें|संपर्क न करें""")
     private val detentionClaim = Regex("""you (?:are|will be) (?:under (?:digital )?arrest|in custody|detained)|warrant (?:against you|for your arrest)|drugs (?:found|in your parcel)|contraband|under investigation|custody warrant|नशीले पदार्थ|आपको गिरफ्तार|आप (?:हिरासत|डिजिटल अरेस्ट) में|जांच के दायरे में|aap (?:giraftar|digital arrest)""")
@@ -84,9 +86,9 @@ object SafetyBarrier {
     private fun inspectInput(url: String): Assessment =
         if (url.length > MAX) assess(listOf(Evidence(Signal.LIMIT))) else inspect(url.trim())
 
-    suspend fun analyzeUrl(url: String): Assessment = withContext(Dispatchers.Default) { inspectInput(url) }
-    suspend fun analyzeMessage(text: String): Assessment = analyze(null, text)
-    suspend fun analyze(url: String?, text: String?): Assessment = withContext(Dispatchers.Default) {
+    fun analyzeUrlSync(url: String): Assessment = inspectInput(url)
+    fun analyzeMessageSync(text: String): Assessment = analyzeSync(null, text)
+    fun analyzeSync(url: String?, text: String?): Assessment {
         val direct = url?.let(::inspectInput)
         val evidence = direct?.evidence.orEmpty().toMutableList()
         val raw = text.orEmpty()
@@ -137,17 +139,42 @@ object SafetyBarrier {
         val requestsUpiMandate = "upi" in normalized && paymentApproval.containsMatchIn(request)
         if (credit.containsMatchIn(normalized) && (requestsPaymentApproval || requestsUpiMandate)) add(Signal.UPI)
         if (banking.containsMatchIn(normalized) && blocked.containsMatchIn(normalized) && update.containsMatchIn(request)) add(Signal.KYC)
-        val credentialRequest = reportedExample.replace(request, " ")
-        if (CredentialIntent.inspect(reportedExample.replace(normalized, " ")).any { it.context == CredentialIntent.Context.REQUEST } ||
-            splitClause.split(credentialRequest).any { credentials.containsMatchIn(it) && disclose.containsMatchIn(it) }) add(Signal.OTP)
+        val unquotedNormalized = reportedExample.replace(normalized, " ")
+        val credentialFindings = CredentialIntent.inspect(unquotedNormalized)
+        val hasDirectRequest = credentialFindings.any { it.context == CredentialIntent.Context.REQUEST }
+        val fallbackCredentialMatch = if (credentialFindings.isNotEmpty()) {
+            false
+        } else {
+            val credentialRequest = reportedExample.replace(request, " ")
+            splitClause.split(credentialRequest).any { clause ->
+                credentials.containsMatchIn(clause) &&
+                    disclose.containsMatchIn(clause) &&
+                    !reportedAttributionClause.containsMatchIn(clause) &&
+                    !(verifiedSelfAuthContext.containsMatchIn(clause) && destinations.isEmpty() && direct == null)
+            }
+        }
+        if (hasDirectRequest || fallbackCredentialMatch) add(Signal.OTP)
         if (fee.containsMatchIn(request) && (direct != null || destinations.isNotEmpty())) {
             if (utility.containsMatchIn(normalized) && cutoff.containsMatchIn(normalized)) add(Signal.UTILITY)
             if (government.containsMatchIn(normalized)) add(Signal.NOTICE)
             if (delivery.containsMatchIn(normalized)) add(Signal.FEE)
         }
         if (bounded.isBlank() && direct == null) add(Signal.INVALID)
-        assess(evidence, direct?.destinationHost, destinations)
+        return assess(evidence, direct?.destinationHost, destinations)
     }
+
+    fun isLegitimateSelfAuthOnly(text: String): Boolean {
+        val findings = CredentialIntent.inspect(text)
+        return findings.isNotEmpty() && findings.all {
+            it.context == CredentialIntent.Context.LEGITIMATE_SELF_SERVICE ||
+                it.context == CredentialIntent.Context.WARNING ||
+                it.context == CredentialIntent.Context.ATTRIBUTED
+        }
+    }
+
+    suspend fun analyzeUrl(url: String): Assessment = withContext(Dispatchers.Default) { analyzeUrlSync(url) }
+    suspend fun analyzeMessage(text: String): Assessment = withContext(Dispatchers.Default) { analyzeMessageSync(text) }
+    suspend fun analyze(url: String?, text: String?): Assessment = withContext(Dispatchers.Default) { analyzeSync(url, text) }
 
     private fun assess(items: List<Evidence>, host: String? = null, destinations: List<SharedDestination> = emptyList()): Assessment {
         val evidence = items.distinct()
