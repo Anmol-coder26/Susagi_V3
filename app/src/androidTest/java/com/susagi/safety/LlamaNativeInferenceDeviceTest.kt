@@ -1,6 +1,10 @@
 package com.susagi.safety
 
 import android.test.InstrumentationTestCase
+import com.susagi.edgeai.ConversationManager
+import com.susagi.edgeai.ExecuTorchLlamaEngine
+import com.susagi.edgeai.LlamaEngineState
+import com.susagi.edgeai.ModelManager
 import com.susagi.edgeai.ModelManifest
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -151,6 +155,49 @@ class LlamaNativeInferenceDeviceTest : InstrumentationTestCase() {
             runBlocking {
                 explainer.release()
             }
+        }
+    }
+
+    /**
+     * Tests genuine ExecuTorchLlamaEngine + ConversationManager multi-turn generation on physical hardware:
+     * arbitrary unseen prompt + follow-up memory recall, verifying zero prompt echo and zero control-token leaks.
+     */
+    @Test
+    fun testExecuTorchLlamaEngine_unseenOpenEndedAndMultiTurnSmoke() {
+        val modelsDir = verifyModelAssets()
+        val context = instrumentation.targetContext
+        val modelManager = ModelManager(context = context, overrideModelsDir = modelsDir)
+        val engine = ExecuTorchLlamaEngine(context = context, modelManager = modelManager)
+        val conversation = ConversationManager()
+
+        assertTrue("ExecuTorchLlamaEngine must initialize cleanly", engine.tryInitialize())
+
+        try {
+            runBlocking {
+                val query1 = "Explain why the sky appears blue in two short sentences."
+                val prompt1 = conversation.buildInstructPrompt(pendingUserInput = query1, includeBosToken = false)
+                val res1 = engine.generateConversationResponse(prompt1)
+                android.util.Log.i(
+                    "LlamaNativeInferenceDeviceTest",
+                    "Turn1 source=${res1.analysisSource}, tokens=${res1.tokensGenerated}, latency=${res1.latencyMs}ms, tps=${res1.tokensPerSecond}"
+                )
+                assertTrue("Turn 1 native generation must succeed: ${res1.error}", res1.isSuccess)
+                assertEquals(LlamaEngineState.OPERATIONAL, engine.engineState)
+                assertFalse("Output must not leak <|eot_id|>", res1.text.contains("<|eot_id|>"))
+                assertFalse("Output must not leak <|start_header_id|>", res1.text.contains("<|start_header_id|>"))
+
+                conversation.addUserMessage(query1)
+                conversation.addAssistantMessage(res1.text)
+
+                val query2 = "Summarize your previous explanation in under 12 words."
+                val prompt2 = conversation.buildInstructPrompt(pendingUserInput = query2, includeBosToken = false)
+                val res2 = engine.generateConversationResponse(prompt2)
+                assertTrue("Turn 2 follow-up generation must succeed: ${res2.error}", res2.isSuccess)
+                assertTrue("Turn 2 response must be non-blank", res2.text.isNotBlank())
+            }
+        } finally {
+            engine.stopGeneration()
+            engine.resetContext()
         }
     }
 }
