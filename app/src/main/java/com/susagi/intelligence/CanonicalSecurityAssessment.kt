@@ -138,9 +138,8 @@ object CanonicalSecurityEvaluator {
 
         val effectiveRisk = when {
             isEducationalOrReport -> Risk.LOW
-            barrier.risk == Risk.UNKNOWN && (linkVerdict?.status == RiskStatus.High || isReverseDebit) -> Risk.HIGH
+            isReverseDebit || isInvalidOrPollutedUpi || barrier.risk == Risk.HIGH || linkVerdict?.status == RiskStatus.High -> Risk.HIGH
             barrier.risk == Risk.UNKNOWN -> Risk.UNKNOWN
-            barrier.risk == Risk.HIGH || linkVerdict?.status == RiskStatus.High || isReverseDebit || isInvalidOrPollutedUpi -> Risk.HIGH
             barrier.risk == Risk.REVIEW || linkVerdict?.status == RiskStatus.Suspicious || paymentInspection != null -> Risk.REVIEW
             else -> Risk.LOW
         }

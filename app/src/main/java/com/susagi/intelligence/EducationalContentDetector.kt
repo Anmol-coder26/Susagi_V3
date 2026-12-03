@@ -60,6 +60,10 @@ object EducationalContentDetector {
         "डिजिटल अरेस्ट में रहें", "तुरंत डिजिटल अरेस्ट", "stay in digital arrest"
     )
 
+    private val reportedExampleQuotes = Regex(
+        """(?i)\b(?:scammers? (?:say|write|claim)|example(?: of)?(?: a)? scam(?: message)?)\s*:?\s*(?:"[^"\n]{1,240}"|“[^”\n]{1,240}”)"""
+    )
+
     fun isEducationalOrAnalysis(text: String): Boolean {
         if (text.isBlank()) return false
         if (hasActionableAttackDirective(text)) return false
@@ -75,11 +79,12 @@ object EducationalContentDetector {
 
     fun hasActionableAttackDirective(text: String): Boolean {
         if (text.isBlank()) return false
-        val lower = text.lowercase(Locale.ROOT)
-        if (externalUriWithCallToAction.containsMatchIn(text)) {
+        val strippedQuotes = reportedExampleQuotes.replace(text, " ")
+        val lower = strippedQuotes.lowercase(Locale.ROOT)
+        if (externalUriWithCallToAction.containsMatchIn(strippedQuotes)) {
             return true
         }
-        if (CredentialIntent.inspect(text).any { it.context == CredentialIntent.Context.REQUEST }) {
+        if (CredentialIntent.inspect(strippedQuotes).any { it.context == CredentialIntent.Context.REQUEST }) {
             return true
         }
         return attackCallToActionKeywords.any { kw ->
