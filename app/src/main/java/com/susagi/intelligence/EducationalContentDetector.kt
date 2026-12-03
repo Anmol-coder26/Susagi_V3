@@ -39,7 +39,7 @@ object EducationalContentDetector {
     private val quotedScamPatterns = listOf(
         Regex("""(?i)\b(?:scammers? (?:say|claim|ask|write|use|told me)|example(?: of)?(?: a)? scam|user reported|received a message|reported that)\s*:?\s*["'“][^"'”\n]+["'”]"""),
         Regex("""(?i)\b(?:if (?:someone|a caller|an unknown person) (?:calls|asks|demands))\b"""),
-        Regex("""(?i)\b(?:never (?:give|share|send|transfer))\b""")
+        Regex("""(?i)\b(?:never|do not|don't)\s+(?:verify|confirm|provide|enter|give|share|send|transfer)(?:\s+(?:or|and)\s+(?:verify|confirm|provide|enter|give|share|send|transfer))*\b""")
     )
 
     /**
