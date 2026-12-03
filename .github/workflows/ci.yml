@@ -1,0 +1,179 @@
+name: SuSagi V3 Autonomous CI & Security Audit
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feature/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      run_emulator_smoke:
+        description: "Run Level-B x86_64 emulator UI/permission instrumentation tests (requires KVM)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-and-credential-audit:
+    name: Security & Manifest Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run static security, manifest & credential audit
+        run: python tools/ci/audit_android_security.py --repo-root .
+
+  server-audit:
+    name: Backend Server Syntax & Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install production dependencies cleanly
+        working-directory: server
+        run: npm ci --ignore-scripts --omit=dev
+
+      - name: Check Node syntax on server entrypoints
+        working-directory: server
+        run: |
+          node --check server.js
+          node --check routes/trusted_alerts.js
+
+      - name: Run npm production vulnerability audit (advisory)
+        working-directory: server
+        run: npm audit --omit=dev --audit-level=high || echo "::warning::npm audit reported high-severity advisories; inspect summary"
+
+  android-build-and-tests:
+    name: Android Build, Lint, Unit Tests & Test APK
+    runs-on: ubuntu-latest
+    needs:
+      - security-and-credential-audit
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Grant execute permissions on gradlew
+        run: chmod +x ./gradlew
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check Firebase plugin credential independence
+        id: firebase_check
+        run: |
+          if [ ! -f app/google-services.json ] && ! grep -q "FIREBASE_CONFIGURED" app/build.gradle.kts; then
+            echo "::warning::app/google-services.json is absent and V3-BUILD-001 (fix/anmol/credential-independent-build) is not yet merged on this branch; Gradle Firebase plugin will fail until PR V3-BUILD-001 lands."
+          fi
+
+      - name: Run JVM unit tests, Android Lint, Debug APK & AndroidTest APK build
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Inspect built Debug APK ABIs & security invariants
+        if: success()
+        run: python tools/ci/audit_android_security.py --repo-root . --apk app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload unit test & lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-and-lint-reports
+          if-no-files-found: ignore
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.*
+            app/build/test-results/testDebugUnitTest/
+
+      - name: Upload Debug & AndroidTest APKs for downstream verification
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: susagi-debug-apks
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/androidTest/debug/*.apk
+
+  android-emulator-level-b:
+    name: Level-B Emulator UI & Permission Smoke (x86_64 only)
+    runs-on: ubuntu-latest
+    needs:
+      - android-build-and-tests
+    if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Check KVM availability on runner
+        id: kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo "has_kvm=true" >> "$GITHUB_OUTPUT"
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          else
+            echo "has_kvm=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::/dev/kvm is not exposed on this GitHub runner; skipping x86_64 emulator instrumentation cleanly."
+          fi
+
+      - name: Grant execute permissions on gradlew
+        if: steps.kvm.outputs.has_kvm == 'true'
+        run: chmod +x ./gradlew
+
+      - name: Setup Gradle cache
+        if: steps.kvm.outputs.has_kvm == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Level-B safe instrumentation tests (UI/Manifest/SafetyBarrier only)
+        if: steps.kvm.outputs.has_kvm == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            ./gradlew connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.susagi.security.AutonomousSecurityAndPermissionDeviceTest,com.susagi.security.EndToEndScamDetectionDeviceTest \
+              --no-daemon
