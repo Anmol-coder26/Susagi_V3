@@ -191,6 +191,7 @@ class AudioFrameBridgeTest {
         ).apply {
             monotonicClockMs = { clockNow }
         }
+        bridge.resetSession(1L)
 
         val frame = ByteBuffer.allocateDirect(320)
         frame.put(ByteArray(320) { 1 })
