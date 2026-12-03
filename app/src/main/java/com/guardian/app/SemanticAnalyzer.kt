@@ -257,8 +257,14 @@ object KeywordScorer {
 
         val lower = transcript.lowercase(Locale.ROOT)
 
-        // 1. Check for educational, advisory, or technical research content
-        if (com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(transcript)) {
+        val barrierAssessment = kotlinx.coroutines.runBlocking {
+            com.susagi.safety.SafetyBarrier.analyzeMessage(transcript)
+        }
+
+        // 1. Check for educational, advisory, or technical research content (unless SafetyBarrier detected an active threat)
+        if (barrierAssessment.risk == com.susagi.safety.Risk.LOW &&
+            com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(transcript)
+        ) {
             return RiskReport(
                 riskScore = 5,
                 engines = EngineReports(),
@@ -315,31 +321,41 @@ object KeywordScorer {
 
         val hasAttackDirective = com.susagi.intelligence.EducationalContentDetector.hasActionableAttackDirective(transcript)
 
-        // Calibrated risk bounding: keywords alone without imperative demand cannot exceed LOW band (<= 25)
-        val cappedScore = if (!hasAttackDirective && intentAction == "none" && pressureTactic == "none") {
+        // Calibrated risk bounding with authoritative SafetyBarrier floors
+        val heuristicScore = if (!hasAttackDirective && intentAction == "none" && pressureTactic == "none") {
             totalScore.coerceIn(0, 25)
         } else {
             totalScore.coerceIn(0, 88)
         }
+        val barrierFloor = when (barrierAssessment.risk) {
+            com.susagi.safety.Risk.HIGH -> 85
+            com.susagi.safety.Risk.REVIEW, com.susagi.safety.Risk.UNKNOWN -> 45
+            com.susagi.safety.Risk.LOW -> 0
+        }
+        val cappedScore = maxOf(heuristicScore, barrierFloor)
 
         val zeroShotName = when {
             isPolice && (hasFear || wantsMoney) -> "Digital Arrest Law Enforcement Extortion"
             isBank && wantsOtp -> "Bank Impersonation & 2FA Credential Harvesting"
             isUtility && wantsMoney -> "Electricity Disconnection Panic Scheme"
             wantsRemote -> "Remote Access Trojan / Screen Takeover"
+            barrierAssessment.categories.isNotEmpty() -> barrierAssessment.categories.first()
             else -> if (cappedScore > 20) "Social Engineering Pretext" else "None"
         }
 
-        val explanationEn = if (detectedHits.isEmpty()) {
+        val explanationEn = if (barrierAssessment.evidence.isNotEmpty()) {
+            barrierAssessment.explanation
+        } else if (detectedHits.isEmpty()) {
             "No known scam indicators detected in local offline scan."
         } else {
             "Detected high-risk signals: ${detectedHits.distinct().take(4).joinToString(", ")}. Caller is using a $zeroShotName strategy."
         }
 
-        val explanationHi = if (detectedHits.isEmpty()) {
+        val explanationHi = if (detectedHits.isEmpty() && barrierAssessment.evidence.isEmpty()) {
             "स्थानीय ऑफ़लाइन स्कैन में कोई धोखाधड़ी संकेत नहीं मिला।"
         } else {
-            "पहचाने गए उच्च-जोखिम संकेत: ${detectedHits.distinct().take(4).joinToString(", ")}। कॉलर $zeroShotName रणनीति का उपयोग कर रहा है।"
+            val signalsDesc = (detectedHits + barrierAssessment.categories).distinct().take(4).joinToString(", ")
+            "पहचाने गए उच्च-जोखिम संकेत: $signalsDesc। कॉलर $zeroShotName रणनीति का उपयोग कर रहा है।"
         }
 
         return RiskReport(

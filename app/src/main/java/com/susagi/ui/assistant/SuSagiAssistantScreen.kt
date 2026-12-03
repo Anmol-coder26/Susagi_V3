@@ -322,46 +322,11 @@ fun SuSagiAssistantScreen(
         conversationManager.addUserMessage("Inspect this link for security threats: $trimmed")
 
         coroutineScope.launch {
-            val lower = trimmed.lowercase(Locale.ROOT)
-            val isApk = lower.endsWith(".apk") || lower.contains(".apk?") || lower.endsWith(".exe")
-            val hasIpHost = Regex("""https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}""").containsMatchIn(trimmed)
-            val hasLoginKyc = lower.contains("login") || lower.contains("kyc") || lower.contains("verify") || lower.contains("pan")
-            val isSuspiciousTld = lower.contains(".top") || lower.contains(".xyz") || lower.contains(".apk") || lower.contains(".cc")
-
-            val riskBand = when {
-                isApk || (hasIpHost && hasLoginKyc) -> "HIGH"
-                hasIpHost || hasLoginKyc || isSuspiciousTld -> "REVIEW"
-                else -> "LOW"
-            }
-
-            val threatCategory = when (riskBand) {
-                "HIGH" -> if (isApk) "Malicious APK Sideload Distribution" else "Credential Harvesting Phishing Link"
-                "REVIEW" -> "Unverified Domain / Suspicious Routing"
-                else -> "Benign Web Navigation"
-            }
-
-            val evidence = mutableListOf<String>()
-            if (isApk) evidence.add("Direct executable/APK download link bypassing official app stores")
-            if (hasIpHost) evidence.add("Raw IP address used instead of authenticated domain name")
-            if (hasLoginKyc) evidence.add("Simulates sensitive KYC/account verification login endpoint")
-            if (isSuspiciousTld) evidence.add("High-abuse top-level domain frequently associated with short-lived scams")
-            if (evidence.isEmpty()) evidence.add("No homoglyph spoofing or malware download patterns detected")
-
-            val explanation = when (riskBand) {
-                "HIGH" -> "🚨 DANGEROUS LINK DETECTED:\n\n" +
-                        "This URL points directly to an unverified APK download or credential-harvesting phishing site. " +
-                        "Installing APKs outside Google Play frequently installs Remote Access Trojans (RATs) to intercept SMS and drain bank accounts.\n\n" +
-                        "Defensive Action:\n" +
-                        "• DO NOT click or open this link.\n" +
-                        "• Delete the message containing this link immediately."
-                "REVIEW" -> "⚠️ CAUTION ADVISED ON UNVERIFIED LINK:\n\n" +
-                        "This link uses an uncommon domain structure, raw IP host, or sensitive keyword. " +
-                        "Verify whether you were expecting a message from this organization before visiting.\n\n" +
-                        "Guidance:\n" +
-                        "• Check official bookmarks or visit the company's verified website directly."
-                else -> "✅ LINK INSPECTION COMPLETE:\n\n" +
-                        "No deceptive homoglyphs, unauthorized APK download paths, or IP host disguises were identified. Always exercise vigilance with external URLs."
-            }
+            val result = AssistantSecurityInspector.inspectUrl(trimmed)
+            val riskBand = result.riskBand
+            val threatCategory = result.threatCategory
+            val evidence = result.evidence
+            val explanation = result.explanation
 
             val toolMsg = AssistantMessage(
                 isUser = false,
@@ -393,43 +358,11 @@ fun SuSagiAssistantScreen(
         conversationManager.addUserMessage("Check this UPI request: $trimmed")
 
         coroutineScope.launch {
-            val lower = trimmed.lowercase(Locale.ROOT)
-            val hasPinToReceive = lower.contains("enter pin") || lower.contains("pin to receive") || lower.contains("पिन दर्ज करें")
-            val hasCashback = lower.contains("cashback") || lower.contains("reward") || lower.contains("lottery") || lower.contains("won")
-            val hasCollectRequest = lower.contains("collect request") || lower.contains("requesting money") || lower.contains("pay request")
-
-            val isFraud = hasPinToReceive || (hasCashback && (hasCollectRequest || lower.contains("pin")))
-            val isReview = hasCollectRequest || hasCashback
-
-            val riskBand = when {
-                isFraud -> "HIGH"
-                isReview -> "REVIEW"
-                else -> "LOW"
-            }
-
-            val threatCategory = if (isFraud) "UPI Reverse Debit Collect Trap" else if (isReview) "Unverified Payment Collect Request" else "Standard Payment Inquiry"
-
-            val evidence = mutableListOf<String>()
-            if (hasPinToReceive) evidence.add("Claims UPI PIN must be entered to receive money (technically impossible)")
-            if (hasCashback) evidence.add("Lures user with fake cashback or lottery reward to disguise debit transaction")
-            if (hasCollectRequest) evidence.add("Uses merchant collect request mechanism to extract funds from victim")
-            if (evidence.isEmpty()) evidence.add("Standard payment inquiry; follows normal UPI transaction rules")
-
-            val explanation = when {
-                isFraud -> "🚨 CRITICAL UPI REVERSE-DEBIT FRAUD DETECTED:\n\n" +
-                        "Rule: You NEVER need to enter your UPI PIN to receive money or cashback.\n\n" +
-                        "Entering your UPI PIN ALWAYS deducts money from your bank account. " +
-                        "Scammers send 'Collect Requests' labeled as rewards or refunds, tricking victims into authorizing debits.\n\n" +
-                        "Immediate Defensive Steps:\n" +
-                        "1. Immediately DECLINE or IGNORE the request in your UPI app.\n" +
-                        "2. Never scan a QR code to 'receive' payment.\n" +
-                        "3. If funds were debited, dial national cyber helpline 1930 immediately."
-                isReview -> "⚠️ CAUTION: UNVERIFIED UPI TRANSACTION:\n\n" +
-                        "Always verify who sent the collect request before approving. " +
-                        "Remember that approving any request in PhonePe/GPay/Paytm with your PIN will debit your balance."
-                else -> "✅ UPI SAFETY GUIDANCE:\n\n" +
-                        "Standard payment rules apply: Enter PIN only when sending money to a verified contact. Never share PIN or OTP with anyone."
-            }
+            val result = AssistantSecurityInspector.inspectUpi(trimmed)
+            val riskBand = result.riskBand
+            val threatCategory = result.threatCategory
+            val evidence = result.evidence
+            val explanation = result.explanation
 
             val toolMsg = AssistantMessage(
                 isUser = false,
