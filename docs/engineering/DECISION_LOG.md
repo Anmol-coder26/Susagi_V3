@@ -1,0 +1,19 @@
+# Engineering Decision Log — V2 History to V3 Foundation
+
+This log distills ~4 months of SuSagi V2 engineering decisions, failed approaches, and resolved contradictions into durable V3 rules.
+
+---
+
+| ID | Date / Era | Decision | Rationale & Rejected Alternative | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **DEC-01** | V2 Early | `SafetyBarrier` pure-Kotlin decomposition (`extractHost`, NFKC, regex) without Android `Uri` dependencies inside core rules | Android SDK `android.net.Uri.parse()` returns null/stubs under host JVM unit tests (`testDebugUnitTest`). Pure Kotlin guarantees identical behavior on JVM and handset. | Active / Keep |
+| **DEC-02** | V2 Mid | Clause-level requested-action disambiguation (`PrizeIntent`, `CredentialIntent`, `FraudIntent`) over single-keyword blocklists | Single keywords (*"lottery"*, *"police"*, *"OTP"*) caused false alarms on educational warnings (*"never share your OTP"*) and benign school/news mentions. | Active / Keep |
+| **DEC-03** | V2 Mid | Deterministic `UnifiedThreatEngine.withBarrier()` score floors (`HIGH >= 85`, `REVIEW >= 40`) take precedence over generative AI | LLMs can hallucinate low-risk explanations for subtle phishing or `.apk` sideloads. Deterministic rules stay authoritative; AI only enriches explanation. | Active / Keep |
+| **DEC-04** | V2 Mid | Strict audio bounds & loop circuit-breakers in `PcmResampler` and `WhisperAudioProcessor` | Agora JNI callbacks sometimes emit `samplesPerSec = 0` on hardware startup, causing `step = 0.0` infinite `while` loops and Agora native `SIGABRT` watchdog crashes after ~1.5s. | Active / Keep |
+| **DEC-05** | V2 Late | `ModelManager` pre-flight `ET12` magic + byte-size + SHA-256 verification before JNI load | Passing truncated `.pte` downloads (e.g., partial 1.96 GB file) into ExecuTorch `LlmModule.load()` triggered native `SIGABRT` crashes on Android. | Active / Keep |
+| **DEC-06** | V2 Late | Pin ExecuTorch `org.pytorch:executorch-android:1.5.1` (`arm64-v8a` XNNPACK CPU/NEON), external `.pte` provisioning (never bundled in Git/APK) | Bundling >100 MB weights breaks Git limits and APK size; laptop storage cannot hold redundant model copies. No proprietary NPU delegate claimed. | Active / Keep |
+| **DEC-07** | V2 Late | Never fall back from Whisper to `android.speech.SpeechRecognizer` on Whisper screens | Android `SpeechRecognizer` relies on Google cloud services on most devices and violates the offline edge AI architecture; show honest `MODEL_UNAVAILABLE` or error state instead. *(Note: legacy `CallRiskActivity` still invokes `AndroidSpeechTranscriber` and is flagged for V3 cleanup.)* | Active / Keep |
+| **DEC-08** | V2 Late | Strip cloud secrets (`GEMINI_API_KEY`, `BHASHINI_*`, `ABLY_API_KEY`) from `release` builds; use `BACKEND_URL` proxy | Firebase `google-services.json` keys are restricted to Firebase SDKs (HTTP 403 on Gemini) and hardcoded keys in APKs are easily reverse-engineered. | Active / Keep |
+| **DEC-09** | V2 -> V3 | **Contradiction Resolved:** Replace hardcoded fallbacks (`AgoraEngine.kt`, `server.js`, `app/build.gradle.kts` personal LAN IP default) with empty/placeholder defaults | V2 hardcoded a fallback Agora App ID and personal LAN IP in code for quick demos, creating a credential leak and silent connection errors on other machines. V3 requires explicit `.env` / `local.properties`. | Enforced in V3 Migration |
+| **DEC-10** | V3 Phoenix | Fresh V3 Git history (`baseline/arm-v2` + `develop` + `main`) instead of cloning V2 `.git` history | V2 `.git` history contains exposed historical keys/APIs and >100 MB video churn. Clean migration preserves all source & knowledge safely. | Enforced in V3 Migration |
+| **DEC-11** | V3 Phoenix | Separate `Downloaded`, `Loaded`, and `Verified/Operational` AI states (`IntelligenceCapabilityController`) | Early UI showed green badges merely when a file existed on disk or when a simulation button was clicked. | Needs V3 UI audit |
