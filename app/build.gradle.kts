@@ -7,19 +7,50 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val googleServicesCandidates = listOf(
+val hasCommonGoogleServices = listOf(
     "google-services.json",
-    "src/debug/google-services.json",
-    "src/release/google-services.json",
     "src/main/google-services.json"
-)
-val hasGoogleServicesConfig = googleServicesCandidates.any { project.file(it).exists() }
-if (hasGoogleServicesConfig) {
+).any { project.file(it).exists() }
+val hasDebugGoogleServices = hasCommonGoogleServices ||
+    project.file("src/debug/google-services.json").exists()
+val hasReleaseGoogleServices = hasCommonGoogleServices ||
+    project.file("src/release/google-services.json").exists()
+
+val requestedTasks = gradle.startParameter.taskNames.map { it.lowercase() }
+val requestsRelease = requestedTasks.any { it.contains("release") }
+val requestsDebug = requestedTasks.any { it.contains("debug") } || requestedTasks.isEmpty()
+val requestsUnspecifiedVariant = requestedTasks.isNotEmpty() && !requestsDebug && !requestsRelease
+
+val shouldApplyGoogleServices = when {
+    hasDebugGoogleServices && hasReleaseGoogleServices -> true
+    !hasDebugGoogleServices && !hasReleaseGoogleServices -> false
+    requestsDebug && !requestsRelease -> hasDebugGoogleServices
+    requestsRelease && !requestsDebug -> hasReleaseGoogleServices
+    requestsUnspecifiedVariant -> hasDebugGoogleServices || hasReleaseGoogleServices
+    else -> true
+}
+if (shouldApplyGoogleServices) {
     apply(plugin = "com.google.gms.google-services")
-} else {
+    tasks.configureEach {
+        if (name == "processDebugGoogleServices" && !hasDebugGoogleServices) {
+            actions.clear()
+            doFirst { outputs.files.forEach { it.mkdirs() } }
+        } else if (name == "processReleaseGoogleServices" && !hasReleaseGoogleServices) {
+            actions.clear()
+            doFirst { outputs.files.forEach { it.mkdirs() } }
+        }
+    }
+}
+if (!hasDebugGoogleServices) {
     logger.warn(
-        "NOTICE: google-services.json not found in app/. Skipping com.google.gms.google-services; " +
-            "Firebase Auth/FCM runtime features remain disabled until provisioned."
+        "NOTICE: Debug google-services.json not found. Debug Firebase Auth/FCM features " +
+            "will report NOT_CONFIGURED at runtime until provisioned."
+    )
+}
+if (!hasReleaseGoogleServices) {
+    logger.warn(
+        "NOTICE: Release google-services.json not found. Release Firebase Auth/FCM features " +
+            "will report NOT_CONFIGURED at runtime until provisioned."
     )
 }
 
@@ -59,8 +90,6 @@ android {
         versionCode = 3
         versionName = "3.0.0"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
-
-        buildConfigField("boolean", "FIREBASE_CONFIGURED", hasGoogleServicesConfig.toString())
 
         val geminiKey = resolveConfigValue("GEMINI_API_KEY")
         buildConfigField("String", "GEMINI_API_KEY", buildConfigStringLiteral(geminiKey))
@@ -131,11 +160,13 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", hasDebugGoogleServices.toString())
         }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("release")
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", hasReleaseGoogleServices.toString())
 
             // Strict Client Hardening: Prohibit embedding unrestricted cloud API keys into release APKs.
             // Secret-dependent requests (Gemini AI, Bhashini STT) are brokered through the secure backend proxy (BACKEND_URL).

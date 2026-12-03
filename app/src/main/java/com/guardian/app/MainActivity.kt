@@ -49,9 +49,17 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        val firebaseMessaging = com.guardian.app.auth.FirebaseAvailability.getMessagingOrNull(this)
+        val firebaseState = com.guardian.app.auth.FirebaseAvailability.checkState(this)
+        val firebaseMessaging = if (firebaseState == com.guardian.app.auth.ServiceAvailabilityState.AVAILABLE) {
+            com.guardian.app.auth.FirebaseAvailability.getMessagingOrNull(this)
+        } else {
+            null
+        }
         if (firebaseMessaging == null) {
-            android.util.Log.i("GuardianFCM", "Firebase not configured/initialized; skipping FCM token registration")
+            android.util.Log.i(
+                "GuardianFCM",
+                "Skipping FCM token registration ($firebaseState): ${com.guardian.app.auth.FirebaseAvailability.statusMessage(firebaseState)}"
+            )
         } else {
             try {
                 firebaseMessaging.token.addOnCompleteListener { task ->
@@ -60,7 +68,7 @@ class MainActivity : ComponentActivity() {
                         return@addOnCompleteListener
                     }
                     val token = task.result
-                    android.util.Log.d("GuardianFCM", "Current FCM token: ${token.take(20)}...")
+                    android.util.Log.d("GuardianFCM", "FCM token refreshed (redacted)")
                     com.guardian.app.fcm.GuardianFirebaseMessagingService().sendTokenToBackend(token)
                 }
             } catch (e: Exception) {

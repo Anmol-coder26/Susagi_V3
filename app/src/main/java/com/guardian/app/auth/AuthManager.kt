@@ -76,13 +76,19 @@ object AuthManager {
         onVerificationCompleted: () -> Unit,
         onError: (message: String) -> Unit
     ) {
-        val firebaseAuth = FirebaseAvailability.getAuthOrNull(activity)
+        val state = FirebaseAvailability.checkState(activity)
+        val firebaseAuth = if (state == ServiceAvailabilityState.AVAILABLE) {
+            FirebaseAvailability.getAuthOrNull(activity)
+        } else {
+            null
+        }
         if (firebaseAuth == null) {
-            CallDiagnostics.log("SIG", "Phone Auth unavailable: ${FirebaseAvailability.NOT_CONFIGURED_MESSAGE}", LogLevel.WARN)
-            onError(FirebaseAvailability.NOT_CONFIGURED_MESSAGE)
+            val detail = FirebaseAvailability.statusMessage(state)
+            CallDiagnostics.log("SIG", "Phone Auth unavailable ($state): $detail", LogLevel.WARN)
+            onError(detail)
             return
         }
-        CallDiagnostics.log("SIG", "Initiating Phone Auth OTP for $phoneNumber")
+        CallDiagnostics.log("SIG", "Initiating Phone Auth OTP (phone redacted)")
         val options = PhoneAuthOptions.newBuilder(firebaseAuth)
             .setPhoneNumber(phoneNumber)
             .setTimeout(60L, TimeUnit.SECONDS)
@@ -120,10 +126,16 @@ object AuthManager {
         onSuccess: () -> Unit,
         onError: (message: String) -> Unit
     ) {
-        val firebaseAuth = FirebaseAvailability.getAuthOrNull()
+        val state = FirebaseAvailability.checkState()
+        val firebaseAuth = if (state == ServiceAvailabilityState.AVAILABLE) {
+            FirebaseAvailability.getAuthOrNull()
+        } else {
+            null
+        }
         if (firebaseAuth == null) {
-            CallDiagnostics.log("SIG", "OTP verification unavailable: ${FirebaseAvailability.NOT_CONFIGURED_MESSAGE}", LogLevel.WARN)
-            onError(FirebaseAvailability.NOT_CONFIGURED_MESSAGE)
+            val detail = FirebaseAvailability.statusMessage(state)
+            CallDiagnostics.log("SIG", "OTP verification unavailable ($state): $detail", LogLevel.WARN)
+            onError(detail)
             return
         }
         val credential = PhoneAuthProvider.getCredential(verificationId, code)

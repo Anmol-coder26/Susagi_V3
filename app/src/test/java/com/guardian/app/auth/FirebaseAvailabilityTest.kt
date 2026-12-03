@@ -11,57 +11,69 @@ import org.junit.Test
 class FirebaseAvailabilityTest {
 
     @Test
-    fun `isConfigured requires both build config flag and initialized FirebaseApp`() {
+    fun `checkState distinguishes NOT_CONFIGURED, INITIALIZATION_FAILED, AVAILABLE, and RUNTIME_ERROR`() {
         val activity = Activity()
 
-        assertFalse(
-            FirebaseAvailability.isConfigured(
+        assertEquals(
+            ServiceAvailabilityState.NOT_CONFIGURED,
+            FirebaseAvailability.checkState(
                 context = activity,
                 buildConfigured = false,
                 hasInitializedApp = { true }
             )
         )
-        assertFalse(
-            FirebaseAvailability.isConfigured(
+        assertEquals(
+            ServiceAvailabilityState.INITIALIZATION_FAILED,
+            FirebaseAvailability.checkState(
                 context = activity,
                 buildConfigured = true,
                 hasInitializedApp = { false }
             )
         )
-        assertTrue(
-            FirebaseAvailability.isConfigured(
+        assertEquals(
+            ServiceAvailabilityState.AVAILABLE,
+            FirebaseAvailability.checkState(
                 context = activity,
                 buildConfigured = true,
                 hasInitializedApp = { true }
             )
         )
-    }
-
-    @Test
-    fun `isInitialized requires both build config flag and default FirebaseApp`() {
-        assertFalse(
-            FirebaseAvailability.isInitialized(
-                buildConfigured = false,
-                checkDefaultApp = { true }
-            )
-        )
-        assertFalse(
-            FirebaseAvailability.isInitialized(
+        assertEquals(
+            ServiceAvailabilityState.RUNTIME_ERROR,
+            FirebaseAvailability.checkState(
+                context = activity,
                 buildConfigured = true,
-                checkDefaultApp = { false }
-            )
-        )
-        assertTrue(
-            FirebaseAvailability.isInitialized(
-                buildConfigured = true,
-                checkDefaultApp = { true }
+                hasInitializedApp = { throw IllegalStateException("Simulated SDK failure") }
             )
         )
     }
 
     @Test
-    fun `unconfigured build safely returns null Firebase singletons and reports clear error`() {
+    fun `statusMessage maps each availability state to a distinct non-empty message`() {
+        val messages = ServiceAvailabilityState.values().map { FirebaseAvailability.statusMessage(it) }
+        assertEquals(4, messages.toSet().size)
+        assertEquals(FirebaseAvailability.NOT_CONFIGURED_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.NOT_CONFIGURED))
+        assertEquals(FirebaseAvailability.INITIALIZATION_FAILED_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.INITIALIZATION_FAILED))
+        assertEquals(FirebaseAvailability.RUNTIME_ERROR_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.RUNTIME_ERROR))
+    }
+
+    @Test
+    fun `isConfigured and isInitialized return true only when AVAILABLE`() {
+        val activity = Activity()
+
+        assertFalse(FirebaseAvailability.isConfigured(activity, buildConfigured = false, hasInitializedApp = { true }))
+        assertFalse(FirebaseAvailability.isConfigured(activity, buildConfigured = true, hasInitializedApp = { false }))
+        assertTrue(FirebaseAvailability.isConfigured(activity, buildConfigured = true, hasInitializedApp = { true }))
+
+        assertFalse(FirebaseAvailability.isInitialized(buildConfigured = false, checkDefaultApp = { true }))
+        assertFalse(FirebaseAvailability.isInitialized(buildConfigured = true, checkDefaultApp = { false }))
+        assertTrue(FirebaseAvailability.isInitialized(buildConfigured = true, checkDefaultApp = { true }))
+    }
+
+    @Test
+    fun `unconfigured build safely returns null Firebase singletons and reports NOT_CONFIGURED`() {
         if (!BuildConfig.FIREBASE_CONFIGURED) {
+            assertEquals(ServiceAvailabilityState.NOT_CONFIGURED, FirebaseAvailability.checkState())
             assertNull(FirebaseAvailability.getAuthOrNull())
             assertNull(FirebaseAvailability.getMessagingOrNull())
 
