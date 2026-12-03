@@ -19,9 +19,10 @@ import java.util.concurrent.atomic.AtomicLong
 class AudioFrameBridge(
     private val localPipeline: AudioFramePipeline,
     private val remotePipeline: AudioFramePipeline,
-    private val onRemoteUidDetected: ((Int) -> Unit)? = null,
-    private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val onRemoteUidDetected: ((Int) -> Unit)? = null
 ) : IAudioFrameObserver {
+
+    internal var monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 
     private val hasReceivedBeforeMixing = AtomicBoolean(false)
     private val lastBeforeMixingTimestampMs = AtomicLong(0L)

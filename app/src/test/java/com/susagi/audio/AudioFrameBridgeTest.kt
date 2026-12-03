@@ -187,9 +187,10 @@ class AudioFrameBridgeTest {
 
         val bridge = AudioFrameBridge(
             localPipeline = localPipeline,
-            remotePipeline = remotePipeline,
+            remotePipeline = remotePipeline
+        ).apply {
             monotonicClockMs = { clockNow }
-        )
+        }
 
         val frame = ByteBuffer.allocateDirect(320)
         frame.put(ByteArray(320) { 1 })
