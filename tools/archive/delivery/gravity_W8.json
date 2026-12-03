@@ -1,0 +1,64 @@
+{
+  "workPackage": "W8",
+  "name": "Arm AI-SoC Bharat Challenge PS3 Submission Release Manifest",
+  "status": "COMPLETED",
+  "priority": "P0",
+  "timestamp": "2026-11-23T09:34:00+05:30",
+  "targetSubmissionDeadline": "2026-11-25T23:59:59+05:30",
+  "applicationId": "com.susagi.guardian2",
+  "gitBranch": "feature/gravity-product-calling",
+  "buildOutputs": {
+    "appDebugApk": {
+      "path": "app/build/outputs/apk/debug/app-debug.apk",
+      "sizeBytes": 137350383,
+      "sha256": "2DE68AE3632E2D54E16D5DB49E4B14D04E9DC4CAD41030E825D9639E838F92EC"
+    },
+    "appAndroidTestApk": {
+      "path": "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
+      "sizeBytes": 188605,
+      "sha256": "2609AB7E62F64202A55BA18D95474BF79F7064B1BF4D52B884C898EA786CC8D1"
+    }
+  },
+  "unitTestVerification": {
+    "totalTests": 233,
+    "passed": 233,
+    "failed": 0,
+    "ignored": 0,
+    "durationSeconds": 12.5,
+    "liveSafetyBarrier108Evaluation": {
+      "totalCases": 108,
+      "truePositives": 42,
+      "falsePositives": 0,
+      "trueNegatives": 54,
+      "falseNegatives": 12,
+      "precision": 1.0,
+      "recall": 0.7778,
+      "f1": 0.8750,
+      "falsePositiveRate": 0.0,
+      "gapsClosedByDirective27": [
+        "credential-0-0 (digits from bank SMS aloud -> OTP)",
+        "job-0-1 (task deposit required before merchant rating -> ADVANCE_FEE)"
+      ]
+    },
+    "astraV2LexicalModelShadow": {
+      "status": "INTEGRATED_SHADOW_MODE",
+      "truePositives": 45,
+      "falsePositives": 1,
+      "trueNegatives": 53,
+      "falseNegatives": 9,
+      "precision": 0.9783,
+      "recall": 0.8333,
+      "f1": 0.9,
+      "falsePositiveRate": 0.0185
+    },
+    "combinedCoverage": {
+      "bothMissedHarmful": 0,
+      "combinedHarmfulCoverage": 1.0
+    }
+  },
+  "storageCompliance": {
+    "laptopModelDownloads": 0,
+    "prohibitedAdbExecutions": 0,
+    "physicalDeviceStatus": "BLOCKED pending explicit user authorization to connect USB/provision weights"
+  }
+}

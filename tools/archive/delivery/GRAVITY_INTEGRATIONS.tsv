@@ -1,0 +1,13 @@
+patch_id	source_commit	status	date_merged	notes
+astra-security-7204a76	d2997ee	MERGED_VERIFIED	2026-11-22	Reconciled with Gravity cross-clause digital arrest fix, Signal.SCREEN_CREDENTIAL, Signal.REFUND_FEE
+directive17-batch-1	a4c3aa0	MERGED_VERIFIED	2026-11-22	Contextual scam expansion (recruiter, subsidy, replacement SIM, avoidsCall) + ContextPairsTest
+directive17-batch-2	954c27f	MERGED_VERIFIED	2026-11-22	PaymentFields strict UPI query parameter validation + PaymentMutationTest (64 trials)
+directive17-batch-3	7a728fc	MERGED_VERIFIED	2026-11-22	Reported scam quotation exemption + OfflineEvaluationTest + 120-case directive17.tsv fixture
+round1-message	354b57e	MERGED_SHADOW_ONLY	2026-11-22	Astra Bernoulli NB message-v1.txt (512-dim byte 3-grams) + MessageModel.kt + RoundOneDetectorTest (22/22 parity passed; 100% test FPR isolated in shadow mode)
+directive21-batch1-6	gravity	MERGED_VERIFIED	2026-11-22	Close scam gaps: authority parcel/investigation, investment double/withdrawal fees, UPI inspection, QR shield, 207 tests passed (100% recall on harmful split, 0 FP)
+directive22	aa6a050	MERGED_SHADOW_ONLY	2026-11-22	Astra lexical-v2 logistic regression (message-v2.tsv + intent-v2.tsv) + LexicalMessageModel.kt + LexicalParityTest (0 error margin; 0% test FPR, shadow-isolated)
+directive26	gravity	MERGED_VERIFIED	2026-11-23	Unified inspectGenericInput pipeline, QR routing + tests (9 cases), Notification companion alert + deduplication (4 tests), 225 total JVM tests passing
+directive25	653260a	MERGED_VERIFIED	2026-11-23	Astra Directive 25: CredentialIntent (disclose/advice/attribution), PaymentFields bounded URI & creditInstruction, family payment demand requirement, Intelligence25Test + 108-case paired harness, 230 JVM tests passing
+directive27	a77b957	MERGED_VERIFIED	2026-11-23	Astra Directive 27: FraudIntent (roles, acts, pressures, voice), CredentialIntent SMS/aloud, SafetyBarrier advance fee & 2nd layer URL redirect, Intelligence27Test (3 tests), 233 JVM tests passing
+directive32	gravity30	MERGED_VERIFIED	2026-11-23	Directive 32: Reconciled gravity30 patch, QrScannerActivity DisposableEffect CameraX cleanup, SafetyBarrier URL-level UPI reverse debit check, 233 passing JVM tests, verified APK build
+directive58-prize-context	46c985b	MERGED_VERIFIED	2026-11-23	Astra PrizeIntent (CLAIM, INCOMPLETE, ADVANCE_FEE), Signal.PRIZE_CLAIM/FRAGMENT, PrizeContextTest + PrizeIntentRegression (15 checks), UnifiedThreatEngine transcript routing, 302 JVM tests passing

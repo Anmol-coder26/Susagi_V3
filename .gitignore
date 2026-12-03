@@ -1,0 +1,73 @@
+# References
+references/
+
+# Credentials — NEVER commit these
+.env
+*/.env
+server/.env
+local.properties
+keystore.properties
+*.keystore
+*.jks
+google-services.json
+*service-account*.json
+firebase-service-account.json
+server/firebase-service-account.json
+*.pem
+*.pkcs12
+*.key
+
+# Node
+node_modules/
+*/node_modules/
+
+# Build artifacts
+build/
+*/build/
+.gradle/
+app/build/
+*.apk
+*.aab
+artifacts/
+captures/
+.externalNativeBuild/
+.cxx/
+*.log
+hs_err_pid*
+replay_pid*
+
+# Model weights â€” NEVER commit large AI weights
+*.pte
+*.pt
+*.bin
+*.onnx
+*.tflite
+models/
+files/models/
+files/whisper/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.kotlin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local Submission & Proof working folders (root-only, preserved locally in V2)
+/SUSAGI_GUARDIAN_FINAL_EVIDENCE/
+/SUSAGI_GUARDIAN_PS3_FINAL_SUBMISSION/
+/SUSAGI_V2_FINAL_PROOF/
+/SUSAGI_REAL_APP_DEMO/
+/SUSAGI_V2_OPERATION_ZERO_ILLUSIONS/
+
+# Video production workspace (root-only, preserved locally in V2)
+/SUSAGI_FINAL_VIDEO_V2/
+*_frames/
+AUTHENTIC_SUSAGI_MEDIA/*_frames/
+SUSAGI_VIDEO_PRODUCTION/*_frames/
+SUSAGI_VIDEO_PRODUCTION/editing_project/*_frames/
+
+/susagi-guardian-v2.apk

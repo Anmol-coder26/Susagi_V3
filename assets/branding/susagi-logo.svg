@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="sgBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="sgEmerald" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="sgCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+  </defs>
+  <polygon points="120,16 208,52 208,128 120,222 32,128 32,52"
+           fill="url(#sgBg)" stroke="url(#sgEmerald)" stroke-width="7" stroke-linejoin="round"/>
+  <polygon points="120,38 184,65 184,124 120,196 56,124 56,65"
+           fill="none" stroke="url(#sgCyan)" stroke-width="2.5" opacity="0.55" stroke-linejoin="round"/>
+  <circle cx="120" cy="112" r="46" fill="none" stroke="#0891B2" stroke-width="2.5" stroke-dasharray="7,5" opacity="0.75"/>
+  <circle cx="120" cy="112" r="28" fill="#064E3B" stroke="#10B981" stroke-width="2" opacity="0.9"/>
+  <path d="M103 113 L115 125 L141 96" fill="none" stroke="#ECFDF5" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,6 @@
+395474996BD0119A086F5BE0BA96CE5EB7C71F3CAE13E8712A77A78DB710C00A  susagi-guardian-v2.apk
+Size: 137,990,789 bytes
+Package: com.susagi
+Commit: 9da84d5
+Build: D74
+Tag: v2.0.0-final-release
