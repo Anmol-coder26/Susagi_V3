@@ -5,6 +5,7 @@ import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.LogLevel
 import com.susagi.audio.AudioFrameBridge
 import com.susagi.audio.AudioFramePipeline
+import com.susagi.audio.NormalizedAudioChunk
 import com.susagi.risk.GeminiRoleClient
 import com.susagi.risk.LiveRiskEngine
 import com.susagi.risk.RiskResult
@@ -24,21 +25,17 @@ enum class PipelineState {
     INITIALIZING,
     READY,
     RUNNING,
-    STOPPING
+    STOPPING,
+    ERROR_OBSERVER_FAILED
 }
 
 /**
  * GuardianPipelineCoordinator
  *
- * Master orchestrator for SuSagi Guardian's real-time audio capture, dual-stream ASR,
- * and AI scam detection intelligence pipeline during Agora VoIP calls.
- *
- * Coordinates:
- * 1. Agora native PCM audio capture via [AudioFrameBridge].
- * 2. 16kHz mono normalization and 100ms slicing via [AudioFramePipeline].
- * 3. Concurrent dual-stream ASR via [DualSttController].
- * 4. Chronological dialogue merging via [TranscriptMerger].
- * 5. Semantic coercion & digital arrest analysis via [LiveRiskEngine].
+ * Reconciled with the session-aware [AudioFrameBridge] / [AudioFramePipeline] contract (Work Package D4):
+ * - Enforces observer registration verification (non-zero Agora observer result aborts transition to RUNNING).
+ * - Requires genuine normalized chunk arrival before claiming audio protection is actively receiving frames.
+ * - Drops stale callbacks from invalidated or previous call sessions.
  */
 class GuardianPipelineCoordinator(
     private val geminiApiKey: String,
@@ -50,6 +47,18 @@ class GuardianPipelineCoordinator(
 ) {
     private val _pipelineState = MutableStateFlow(PipelineState.IDLE)
     val pipelineState: StateFlow<PipelineState> = _pipelineState.asStateFlow()
+
+    private val _isObserverRegistered = MutableStateFlow(false)
+    val isObserverRegistered: StateFlow<Boolean> = _isObserverRegistered.asStateFlow()
+
+    private val _hasLocalFrameArrived = MutableStateFlow(false)
+    val hasLocalFrameArrived: StateFlow<Boolean> = _hasLocalFrameArrived.asStateFlow()
+
+    private val _hasRemoteFrameArrived = MutableStateFlow(false)
+    val hasRemoteFrameArrived: StateFlow<Boolean> = _hasRemoteFrameArrived.asStateFlow()
+
+    private val _isProtectionActivelyReceivingAudio = MutableStateFlow(false)
+    val isProtectionActivelyReceivingAudio: StateFlow<Boolean> = _isProtectionActivelyReceivingAudio.asStateFlow()
 
     val merger = TranscriptMerger()
     private val geminiClient = GeminiRoleClient(apiKey = geminiApiKey)
@@ -72,12 +81,19 @@ class GuardianPipelineCoordinator(
         dualStt.setEngineMode(mode)
     }
 
-    val localPipeline = AudioFramePipeline(label = "local") { chunk ->
-        dualStt.pushLocalPcmBytes(chunk, sampleRate = 16000)
+    @Volatile
+    private var activeSessionId: Long = 0L
+
+    val localPipeline = AudioFramePipeline(label = "local") { _ -> }.apply {
+        onNormalizedChunkReady = { chunk: NormalizedAudioChunk ->
+            handleNormalizedChunk(chunk, isLocal = true)
+        }
     }
 
-    val remotePipeline = AudioFramePipeline(label = "remote") { chunk ->
-        dualStt.pushRemotePcmBytes(chunk, sampleRate = 16000)
+    val remotePipeline = AudioFramePipeline(label = "remote") { _ -> }.apply {
+        onNormalizedChunkReady = { chunk: NormalizedAudioChunk ->
+            handleNormalizedChunk(chunk, isLocal = false)
+        }
     }
 
     private var audioFrameBridge: AudioFrameBridge? = null
@@ -89,57 +105,121 @@ class GuardianPipelineCoordinator(
     val isLocalSttConnected: StateFlow<Boolean> = dualStt.isLocalConnected
     val isRemoteSttConnected: StateFlow<Boolean> = dualStt.isRemoteConnected
 
+    private fun handleNormalizedChunk(chunk: NormalizedAudioChunk, isLocal: Boolean) {
+        val currentSession = activeSessionId
+        if (currentSession == 0L || chunk.sessionId != currentSession || _pipelineState.value != PipelineState.RUNNING) {
+            return
+        }
+        if (isLocal) {
+            _hasLocalFrameArrived.value = true
+            dualStt.pushLocalPcmBytes(chunk.pcmBytes, sampleRate = 16000)
+        } else {
+            _hasRemoteFrameArrived.value = true
+            dualStt.pushRemotePcmBytes(chunk.pcmBytes, sampleRate = 16000)
+        }
+        updateActiveProtectionFlag()
+    }
+
+    private fun updateActiveProtectionFlag() {
+        _isProtectionActivelyReceivingAudio.value =
+            _pipelineState.value == PipelineState.RUNNING &&
+                _isObserverRegistered.value &&
+                (_hasLocalFrameArrived.value || _hasRemoteFrameArrived.value)
+    }
+
     /**
      * Initializes and starts the audio and intelligence pipeline.
-     * Must be called before or immediately after joining the Agora channel.
+     * Verifies Agora [RtcEngine.registerAudioFrameObserver] return status before transitioning to RUNNING.
      */
-    fun attachToAgora(rtcEngine: RtcEngine) {
-        if (_pipelineState.value == PipelineState.RUNNING) return
+    fun attachToAgora(rtcEngine: RtcEngine): Boolean {
+        return attachToAgoraInternal(
+            setAudioParams = {
+                rtcEngine.setRecordingAudioFrameParameters(
+                    16000, 1, Constants.RAW_AUDIO_FRAME_OP_MODE_READ_ONLY, 1600
+                )
+                rtcEngine.setPlaybackAudioFrameParameters(
+                    16000, 1, Constants.RAW_AUDIO_FRAME_OP_MODE_READ_ONLY, 1600
+                )
+                rtcEngine.setPlaybackAudioFrameBeforeMixingParameters(16000, 1)
+            },
+            registerObserver = { bridge ->
+                rtcEngine.registerAudioFrameObserver(bridge)
+            },
+            boundEngine = rtcEngine
+        )
+    }
+
+    internal fun attachWithCustomRegistrar(registerObserver: (AudioFrameBridge) -> Int): Boolean {
+        return attachToAgoraInternal(
+            setAudioParams = {},
+            registerObserver = registerObserver,
+            boundEngine = null
+        )
+    }
+
+    private fun attachToAgoraInternal(
+        setAudioParams: () -> Unit,
+        registerObserver: (AudioFrameBridge) -> Int,
+        boundEngine: RtcEngine?
+    ): Boolean {
+        if (_pipelineState.value == PipelineState.RUNNING) return true
         _pipelineState.value = PipelineState.INITIALIZING
+        _isObserverRegistered.value = false
+        _hasLocalFrameArrived.value = false
+        _hasRemoteFrameArrived.value = false
+        _isProtectionActivelyReceivingAudio.value = false
         CallDiagnostics.log("PIPELINE", "Initializing Guardian Pipeline...")
 
-        this.boundRtcEngine = rtcEngine
+        this.boundRtcEngine = boundEngine
 
-        // 1. Configure Agora Audio Parameters for 16kHz 16-bit mono PCM
         try {
-            rtcEngine.setRecordingAudioFrameParameters(
-                16000, 1, Constants.RAW_AUDIO_FRAME_OP_MODE_READ_ONLY, 1600
-            )
-            rtcEngine.setPlaybackAudioFrameParameters(
-                16000, 1, Constants.RAW_AUDIO_FRAME_OP_MODE_READ_ONLY, 1600
-            )
-            rtcEngine.setPlaybackAudioFrameBeforeMixingParameters(16000, 1)
+            setAudioParams()
         } catch (e: Throwable) {
             CallDiagnostics.log("PIPELINE", "Agora audio frame parameter configuration warning: ${e.message}", LogLevel.WARN)
         }
 
-        // 2. Instantiate and register the native audio frame bridge
-        try {
-            val bridge = AudioFrameBridge(
-                localPipeline = localPipeline,
-                remotePipeline = remotePipeline
-            ) { remoteUid ->
-                CallDiagnostics.log("PIPELINE", "Remote participant audio UID detected: $remoteUid")
-            }
-            this.audioFrameBridge = bridge
-            val resObserver = rtcEngine.registerAudioFrameObserver(bridge)
-            CallDiagnostics.log("PIPELINE", "registerAudioFrameObserver result code: $resObserver")
+        val bridge = AudioFrameBridge(
+            localPipeline = localPipeline,
+            remotePipeline = remotePipeline
+        ) { remoteUid ->
+            CallDiagnostics.log("PIPELINE", "Remote participant audio UID detected: $remoteUid")
+        }
+        val newSession = bridge.resetSession()
+        this.activeSessionId = newSession
+        this.audioFrameBridge = bridge
+
+        val resObserver = try {
+            registerObserver(bridge)
         } catch (e: Throwable) {
             CallDiagnostics.log("PIPELINE", "registerAudioFrameObserver exception: ${e.message}", LogLevel.ERROR)
+            -1
+        }
+        CallDiagnostics.log("PIPELINE", "registerAudioFrameObserver result code: $resObserver")
+
+        if (resObserver != 0) {
+            bridge.invalidateSession()
+            this.audioFrameBridge = null
+            this.boundRtcEngine = null
+            this.activeSessionId = 0L
+            _isObserverRegistered.value = false
+            _pipelineState.value = PipelineState.ERROR_OBSERVER_FAILED
+            CallDiagnostics.log(
+                "PIPELINE",
+                "Aborting pipeline start: registerAudioFrameObserver failed with code $resObserver",
+                LogLevel.ERROR
+            )
+            return false
         }
 
-        // 3. Start audio chunking pipelines
+        _isObserverRegistered.value = true
         localPipeline.start()
         remotePipeline.start()
-
-        // 4. Start dual STT recognizers
         dualStt.start()
-
-        // 5. Start live risk engine
         riskEngine.start()
 
         _pipelineState.value = PipelineState.RUNNING
-        CallDiagnostics.log("PIPELINE", "Guardian Pipeline is fully operational (RUNNING)")
+        CallDiagnostics.log("PIPELINE", "Guardian Pipeline observer registered (session=$newSession); awaiting first PCM frame")
+        return true
     }
 
     fun setLanguage(language: String) {
@@ -148,14 +228,21 @@ class GuardianPipelineCoordinator(
     }
 
     /**
-     * Gracefully stops and decouples all pipeline components.
+     * Gracefully stops and decouples all pipeline components, invalidating the active session first
+     * so late audio or STT callbacks cannot leak after call termination.
      */
     fun stop() {
         if (_pipelineState.value == PipelineState.IDLE) return
         _pipelineState.value = PipelineState.STOPPING
-        CallDiagnostics.log("PIPELINE", "Stopping Guardian Pipeline...")
+        CallDiagnostics.log("PIPELINE", "Stopping Guardian Pipeline (session=$activeSessionId)...")
 
-        // 1. Unregister Agora Audio Frame Observer
+        activeSessionId = 0L
+        audioFrameBridge?.invalidateSession()
+        _isObserverRegistered.value = false
+        _hasLocalFrameArrived.value = false
+        _hasRemoteFrameArrived.value = false
+        _isProtectionActivelyReceivingAudio.value = false
+
         boundRtcEngine?.let { rtc ->
             try {
                 rtc.registerAudioFrameObserver(null)
@@ -166,17 +253,10 @@ class GuardianPipelineCoordinator(
         audioFrameBridge = null
         boundRtcEngine = null
 
-        // 2. Stop audio pipelines
         localPipeline.stop()
         remotePipeline.stop()
-
-        // 3. Stop STT sessions
         dualStt.close()
-
-        // 4. Stop Risk Engine
         riskEngine.stop()
-
-        // 5. Clear transcript merger history
         merger.clear()
 
         _pipelineState.value = PipelineState.IDLE

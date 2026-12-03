@@ -45,6 +45,8 @@ class DualSttController(
     initialEngineMode: SttEngineMode = SttEngineMode.BHASHINI_ONLINE
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeSessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var isClosed: Boolean = false
 
     private val _engineMode = MutableStateFlow(initialEngineMode)
     val engineMode: StateFlow<SttEngineMode> = _engineMode.asStateFlow()
@@ -60,8 +62,9 @@ class DualSttController(
         label = "local",
         transport = localTransport
     ) { text, isFinal ->
-        if (_engineMode.value == SttEngineMode.BHASHINI_ONLINE ||
-            (_engineMode.value == SttEngineMode.AUTO_HYBRID && !isWhisperReady())
+        if (!isClosed &&
+            (_engineMode.value == SttEngineMode.BHASHINI_ONLINE ||
+                (_engineMode.value == SttEngineMode.AUTO_HYBRID && !isWhisperReady()))
         ) {
             merger.onTranscript(
                 TranscriptLine(
@@ -80,8 +83,9 @@ class DualSttController(
         label = "remote",
         transport = remoteTransport
     ) { text, isFinal ->
-        if (_engineMode.value == SttEngineMode.BHASHINI_ONLINE ||
-            (_engineMode.value == SttEngineMode.AUTO_HYBRID && !isWhisperReady())
+        if (!isClosed &&
+            (_engineMode.value == SttEngineMode.BHASHINI_ONLINE ||
+                (_engineMode.value == SttEngineMode.AUTO_HYBRID && !isWhisperReady()))
         ) {
             merger.onTranscript(
                 TranscriptLine(
@@ -137,7 +141,9 @@ class DualSttController(
     }
 
     fun start() {
-        CallDiagnostics.log("STT-DUAL", "Starting DualSttController (mode=${_engineMode.value}, lang=$language)")
+        isClosed = false
+        val sessionGen = activeSessionGeneration.incrementAndGet()
+        CallDiagnostics.log("STT-DUAL", "Starting DualSttController (session=$sessionGen, mode=${_engineMode.value}, lang=$language)")
 
         // 1. Start Bhashini clients
         try {
@@ -151,11 +157,13 @@ class DualSttController(
         if (localWhisperTransport != null && remoteWhisperTransport != null) {
             localWhisperTransport.connect("", null, language, object : SttTransportListener {
                 override fun onOpen() {
+                    if (isClosed || activeSessionGeneration.get() != sessionGen) return
                     CallDiagnostics.log("STT-DUAL", "[local] Whisper transport open")
                     checkConnectionState()
                 }
 
                 override fun onTranscript(text: String, isFinal: Boolean) {
+                    if (isClosed || activeSessionGeneration.get() != sessionGen) return
                     if (_engineMode.value == SttEngineMode.WHISPER_OFFLINE ||
                         (_engineMode.value == SttEngineMode.AUTO_HYBRID && isWhisperReady())
                     ) {
@@ -180,11 +188,13 @@ class DualSttController(
 
             remoteWhisperTransport.connect("", null, language, object : SttTransportListener {
                 override fun onOpen() {
+                    if (isClosed || activeSessionGeneration.get() != sessionGen) return
                     CallDiagnostics.log("STT-DUAL", "[remote] Whisper transport open")
                     checkConnectionState()
                 }
 
                 override fun onTranscript(text: String, isFinal: Boolean) {
+                    if (isClosed || activeSessionGeneration.get() != sessionGen) return
                     if (_engineMode.value == SttEngineMode.WHISPER_OFFLINE ||
                         (_engineMode.value == SttEngineMode.AUTO_HYBRID && isWhisperReady())
                     ) {
@@ -236,7 +246,7 @@ class DualSttController(
     }
 
     fun pushLocalPcmBytes(bytes: ByteArray, sampleRate: Int = 16000) {
-        if (bytes.isEmpty()) return
+        if (isClosed || bytes.isEmpty()) return
         val useWhisper = _engineMode.value == SttEngineMode.WHISPER_OFFLINE ||
                 (_engineMode.value == SttEngineMode.AUTO_HYBRID && isWhisperReady())
 
@@ -255,7 +265,7 @@ class DualSttController(
     }
 
     fun pushRemotePcmBytes(bytes: ByteArray, sampleRate: Int = 16000) {
-        if (bytes.isEmpty()) return
+        if (isClosed || bytes.isEmpty()) return
         val useWhisper = _engineMode.value == SttEngineMode.WHISPER_OFFLINE ||
                 (_engineMode.value == SttEngineMode.AUTO_HYBRID && isWhisperReady())
 
@@ -265,6 +275,16 @@ class DualSttController(
             remoteBhashiniClient.pushPcmBytes(bytes, sampleRate)
         }
     }
+
+    fun emitTranscriptIfActive(sessionGen: Long, source: AudioSource, text: String, isFinal: Boolean): Boolean {
+        if (isClosed || activeSessionGeneration.get() != sessionGen || text.isBlank()) {
+            return false
+        }
+        merger.onTranscript(TranscriptLine(source = source, text = text, isFinal = isFinal))
+        return true
+    }
+
+    fun currentSessionGeneration(): Long = activeSessionGeneration.get()
 
     fun setLanguage(newLanguage: String) {
         if (language == newLanguage) return
@@ -277,7 +297,11 @@ class DualSttController(
     }
 
     fun close() {
-        CallDiagnostics.log("STT-DUAL", "Closing DualSttController")
+        isClosed = true
+        activeSessionGeneration.incrementAndGet()
+        _isLocalConnected.value = false
+        _isRemoteConnected.value = false
+        CallDiagnostics.log("STT-DUAL", "Closing DualSttController and invalidating session callbacks")
         localBhashiniClient.close()
         remoteBhashiniClient.close()
         localWhisperTransport?.close()
