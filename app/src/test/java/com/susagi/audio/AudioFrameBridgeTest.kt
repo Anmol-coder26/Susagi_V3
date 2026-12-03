@@ -176,4 +176,61 @@ class AudioFrameBridgeTest {
         assertEquals("Mixed playback must be accepted when pre-mixing has not occurred", 1, remotePipeline.receivedFramesCount)
         remotePipeline.stop()
     }
+
+    @Test
+    fun testControlledFallbackAndSessionReset_recoversAfterBeforeMixingStops() = runBlocking {
+        var clockNow = 1000L
+        val localPipeline = AudioFramePipeline("local") {}
+        val remotePipeline = AudioFramePipeline("remote") {}
+        localPipeline.start()
+        remotePipeline.start()
+
+        val bridge = AudioFrameBridge(
+            localPipeline = localPipeline,
+            remotePipeline = remotePipeline,
+            monotonicClockMs = { clockNow }
+        )
+
+        val frame = ByteBuffer.allocateDirect(320)
+        frame.put(ByteArray(320) { 1 })
+        frame.flip()
+
+        // 1. Pre-mixing arrives at t=1000ms
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 16000, frame, 0L, 0, 0)
+        assertEquals(1L, remotePipeline.receivedFramesCount)
+
+        // 2. Mixed playback at t=1500ms (< 2000ms grace) is suppressed
+        clockNow = 1500L
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, remotePipeline.receivedFramesCount)
+
+        // 3. Mixed playback at t=3500ms (>= 2000ms grace) resumes as controlled fallback
+        clockNow = 3500L
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(2L, remotePipeline.receivedFramesCount)
+
+        // 4. Stale session frame rejected by pipeline
+        remotePipeline.onAudioFrame(
+            AudioFramePacket(
+                sessionId = 999L,
+                source = AudioSource.REMOTE,
+                monotonicTimestampMs = clockNow,
+                sequenceNumber = 1L,
+                sampleRate = 16000,
+                channels = 1,
+                pcmBytes = ByteArray(320) { 1 }
+            )
+        )
+        assertEquals(1L, remotePipeline.metricsSnapshot().staleSessionFrames)
+
+        // 5. Session reset increments session ID and resets suppression state
+        val newSession = bridge.resetSession()
+        assertTrue(newSession > 1L)
+        assertEquals(newSession, remotePipeline.metricsSnapshot().sessionId)
+
+        localPipeline.stop()
+        remotePipeline.stop()
+    }
 }

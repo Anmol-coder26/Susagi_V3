@@ -7,24 +7,33 @@ import io.agora.rtc2.IAudioFrameObserver
 import io.agora.rtc2.audio.AudioParams
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * AudioFrameBridge
  *
  * Implements Agora's native [IAudioFrameObserver] interface.
- * Safely extracts raw PCM audio buffers on Agora's real-time audio threads and delegates
- * them immediately to independent local and remote processing pipelines without blocking.
+ * Safely extracts owned PCM audio buffers on Agora's real-time audio threads and delegates
+ * [AudioFramePacket] instances to independent local and remote processing pipelines without blocking.
  */
 class AudioFrameBridge(
     private val localPipeline: AudioFramePipeline,
     private val remotePipeline: AudioFramePipeline,
-    private val onRemoteUidDetected: ((Int) -> Unit)? = null
+    private val onRemoteUidDetected: ((Int) -> Unit)? = null,
+    private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : IAudioFrameObserver {
 
     private val hasReceivedBeforeMixing = AtomicBoolean(false)
+    private val lastBeforeMixingTimestampMs = AtomicLong(0L)
+    private val sessionId = AtomicLong(1L)
+    private val localSequence = AtomicLong(0L)
+    private val remoteSequence = AtomicLong(0L)
     @Volatile private var lastRemoteUid: Int = 0
+    @Volatile private var lastRemoteWasFallback: Boolean = false
 
     companion object {
+        const val BEFORE_MIXING_GRACE_MS = 2000L
+
         /**
          * Safely extracts an independent, deep-copied PCM byte array from Agora's native ByteBuffer.
          * Decouples caller buffer memory from downstream queues, ensuring subsequent native mutations
@@ -56,6 +65,24 @@ class AudioFrameBridge(
         }
     }
 
+    /**
+     * Resets per-call session state to prevent stale audio or permanent fallback suppression across calls.
+     */
+    fun resetSession(newSessionId: Long = sessionId.incrementAndGet()): Long {
+        sessionId.set(newSessionId)
+        hasReceivedBeforeMixing.set(false)
+        lastBeforeMixingTimestampMs.set(0L)
+        localSequence.set(0L)
+        remoteSequence.set(0L)
+        lastRemoteUid = 0
+        lastRemoteWasFallback = false
+        localPipeline.setSessionId(newSessionId)
+        remotePipeline.setSessionId(newSessionId)
+        return newSessionId
+    }
+
+    fun currentSessionId(): Long = sessionId.get()
+
     override fun onRecordAudioFrame(
         channelId: String?,
         type: Int,
@@ -67,7 +94,6 @@ class AudioFrameBridge(
         renderTimeMs: Long,
         avSyncType: Int
     ): Boolean {
-        // Strict frame validation: reject corrupted or uninitialized audio buffers
         if (samplesPerSec !in 8000..48000 || channels !in 1..2 || bytesPerSample != 2 || buffer == null) {
             localPipeline.recordInvalidFrame()
             return true
@@ -76,7 +102,19 @@ class AudioFrameBridge(
         try {
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
-                localPipeline.onRawPcm(ownedBytes, 0, ownedBytes.size, samplesPerSec, channels)
+                val packet = AudioFramePacket(
+                    sessionId = sessionId.get(),
+                    source = AudioSource.LOCAL,
+                    participantUid = null,
+                    monotonicTimestampMs = monotonicClockMs(),
+                    sequenceNumber = localSequence.incrementAndGet(),
+                    sampleRate = samplesPerSec,
+                    channels = channels,
+                    pcmBytes = ownedBytes,
+                    isMixedFallback = false,
+                    discontinuity = false
+                )
+                localPipeline.onAudioFrame(packet)
             } else {
                 localPipeline.recordInvalidFrame()
             }
@@ -99,13 +137,17 @@ class AudioFrameBridge(
         avSyncType: Int,
         is_mute: Int
     ): Boolean {
+        val nowMs = monotonicClockMs()
         hasReceivedBeforeMixing.set(true)
-        if (uid != lastRemoteUid && uid != 0) {
+        lastBeforeMixingTimestampMs.set(nowMs)
+        val uidChanged = uid != lastRemoteUid && uid != 0
+        if (uidChanged) {
             lastRemoteUid = uid
             onRemoteUidDetected?.invoke(uid)
         }
+        val discontinuity = lastRemoteWasFallback || uidChanged
+        lastRemoteWasFallback = false
 
-        // Strict frame validation: reject corrupted or uninitialized audio buffers
         if (samplesPerSec !in 8000..48000 || channels !in 1..2 || bytesPerSample != 2 || buffer == null) {
             remotePipeline.recordInvalidFrame()
             return true
@@ -114,7 +156,19 @@ class AudioFrameBridge(
         try {
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
-                remotePipeline.onRawPcm(ownedBytes, 0, ownedBytes.size, samplesPerSec, channels)
+                val packet = AudioFramePacket(
+                    sessionId = sessionId.get(),
+                    source = AudioSource.REMOTE,
+                    participantUid = if (uid != 0) uid else null,
+                    monotonicTimestampMs = nowMs,
+                    sequenceNumber = remoteSequence.incrementAndGet(),
+                    sampleRate = samplesPerSec,
+                    channels = channels,
+                    pcmBytes = ownedBytes,
+                    isMixedFallback = false,
+                    discontinuity = discontinuity
+                )
+                remotePipeline.onAudioFrame(packet)
             } else {
                 remotePipeline.recordInvalidFrame()
             }
@@ -135,9 +189,11 @@ class AudioFrameBridge(
         renderTimeMs: Long,
         avSyncType: Int
     ): Boolean {
-        // Anti-duplication guard: If pre-mixing callbacks are active, completely ignore mixed playback
-        // to prevent double-feeding the remote ASR pipeline.
-        if (hasReceivedBeforeMixing.get()) {
+        val nowMs = monotonicClockMs()
+        val lastBeforeMixing = lastBeforeMixingTimestampMs.get()
+        // Suppress mixed playback while before-mixing is actively delivering frames;
+        // allow controlled fallback if before-mixing has been silent past BEFORE_MIXING_GRACE_MS.
+        if (hasReceivedBeforeMixing.get() && (nowMs - lastBeforeMixing) < BEFORE_MIXING_GRACE_MS) {
             return true
         }
 
@@ -146,10 +202,25 @@ class AudioFrameBridge(
             return true
         }
 
+        val switchedToFallback = !lastRemoteWasFallback && hasReceivedBeforeMixing.get()
+        lastRemoteWasFallback = true
+
         try {
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
-                remotePipeline.onRawPcm(ownedBytes, 0, ownedBytes.size, samplesPerSec, channels)
+                val packet = AudioFramePacket(
+                    sessionId = sessionId.get(),
+                    source = AudioSource.REMOTE,
+                    participantUid = null,
+                    monotonicTimestampMs = nowMs,
+                    sequenceNumber = remoteSequence.incrementAndGet(),
+                    sampleRate = samplesPerSec,
+                    channels = channels,
+                    pcmBytes = ownedBytes,
+                    isMixedFallback = true,
+                    discontinuity = switchedToFallback
+                )
+                remotePipeline.onAudioFrame(packet)
             } else {
                 remotePipeline.recordInvalidFrame()
             }

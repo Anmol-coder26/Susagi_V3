@@ -72,7 +72,7 @@ class TranscriptMerger(
 
         // Emit update to subscribers
         _transcriptUpdates.tryEmit(line)
-        CallDiagnostics.log("MERGER", "[${line.source.name}] Transcript emitted: '$trimmed' (final=${line.isFinal})")
+        CallDiagnostics.log("MERGER", "[${line.source.name}] Transcript emitted (final=${line.isFinal}, chars=${trimmed.length})")
     }
 
     /**

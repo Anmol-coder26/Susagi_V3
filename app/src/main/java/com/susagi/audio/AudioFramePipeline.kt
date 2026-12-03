@@ -42,14 +42,42 @@ class AudioFramePipeline(
     @Volatile var droppedChunks: Long = 0; private set
     @Volatile var sentChunks: Long = 0; private set
     @Volatile var receivedFramesCount: Long = 0; private set
+    @Volatile var validFramesCount: Long = 0; private set
     @Volatile var invalidFramesCount: Long = 0; private set
+    @Volatile var staleSessionFramesCount: Long = 0; private set
+    @Volatile var audioDurationReceivedMs: Long = 0; private set
+    @Volatile var lastFrameTimestampMs: Long = 0; private set
     @Volatile var lastSendError: String? = null; private set
     @Volatile var latestRms: Double = 0.0; private set
+    @Volatile private var activeSessionId: Long = 0L
 
     private var firstFrameLogged = false
     private var zeroRmsConsecutiveSeconds = 0
 
+    fun setSessionId(sessionId: Long) {
+        activeSessionId = sessionId
+        synchronized(accumulator) { accumulator.reset() }
+        resampler.reset()
+        queue.clear()
+    }
+
+    fun metricsSnapshot(): AudioPipelineMetrics = AudioPipelineMetrics(
+        sessionId = activeSessionId,
+        framesReceived = receivedFramesCount,
+        validFrames = validFramesCount,
+        invalidFrames = invalidFramesCount,
+        staleSessionFrames = staleSessionFramesCount,
+        queueDepth = queue.size,
+        droppedChunks = droppedChunks,
+        sentChunks = sentChunks,
+        audioDurationReceivedMs = audioDurationReceivedMs,
+        lastFrameTimestampMs = lastFrameTimestampMs,
+        latestRms = latestRms,
+        isDegraded = droppedChunks > 0L || lastSendError != null
+    )
+
     fun recordInvalidFrame() {
+        receivedFramesCount++
         invalidFramesCount++
     }
 
@@ -57,9 +85,13 @@ class AudioFramePipeline(
         if (running.getAndSet(true)) return
         firstFrameLogged = false
         receivedFramesCount = 0
+        validFramesCount = 0
         sentChunks = 0
         droppedChunks = 0
         invalidFramesCount = 0
+        staleSessionFramesCount = 0
+        audioDurationReceivedMs = 0
+        lastFrameTimestampMs = 0
         zeroRmsConsecutiveSeconds = 0
         resampler.reset()
         synchronized(accumulator) { accumulator.reset() }
@@ -114,6 +146,22 @@ class AudioFramePipeline(
         resampler.reset()
     }
 
+    fun onAudioFrame(packet: AudioFramePacket) {
+        if (!running.get()) return
+        if (activeSessionId != 0L && packet.sessionId != 0L && packet.sessionId != activeSessionId) {
+            staleSessionFramesCount++
+            return
+        }
+        lastFrameTimestampMs = packet.monotonicTimestampMs
+        onRawPcm(
+            data = packet.pcmBytes,
+            offset = 0,
+            length = packet.pcmBytes.size,
+            sampleRate = packet.sampleRate,
+            channels = packet.channels
+        )
+    }
+
     /**
      * Ingest raw PCM data from audio callback.
      * Thread-safe, non-blocking. Performs normalization, resampling, and 100ms slicing.
@@ -126,11 +174,13 @@ class AudioFramePipeline(
         channels: Int = 1
     ) {
         if (!running.get() || length <= 0) return
+        receivedFramesCount++
         if (sampleRate !in 8000..48000 || channels !in 1..2) {
             invalidFramesCount++
             return
         }
-        receivedFramesCount++
+        validFramesCount++
+        audioDurationReceivedMs += (length.toLong() * 1000L) / (sampleRate.toLong() * channels.toLong() * 2L)
 
         if (!firstFrameLogged) {
             firstFrameLogged = true
