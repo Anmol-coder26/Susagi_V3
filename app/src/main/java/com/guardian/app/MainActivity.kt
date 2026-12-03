@@ -49,18 +49,23 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        try {
-            com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (!task.isSuccessful) {
-                    android.util.Log.w("GuardianFCM", "Fetching FCM token failed", task.exception)
-                    return@addOnCompleteListener
+        val firebaseMessaging = com.guardian.app.auth.FirebaseAvailability.getMessagingOrNull(this)
+        if (firebaseMessaging == null) {
+            android.util.Log.i("GuardianFCM", "Firebase not configured/initialized; skipping FCM token registration")
+        } else {
+            try {
+                firebaseMessaging.token.addOnCompleteListener { task ->
+                    if (!task.isSuccessful) {
+                        android.util.Log.w("GuardianFCM", "Fetching FCM token failed", task.exception)
+                        return@addOnCompleteListener
+                    }
+                    val token = task.result
+                    android.util.Log.d("GuardianFCM", "Current FCM token: ${token.take(20)}...")
+                    com.guardian.app.fcm.GuardianFirebaseMessagingService().sendTokenToBackend(token)
                 }
-                val token = task.result
-                android.util.Log.d("GuardianFCM", "Current FCM token: ${token.take(20)}...")
-                com.guardian.app.fcm.GuardianFirebaseMessagingService().sendTokenToBackend(token)
+            } catch (e: Exception) {
+                android.util.Log.e("GuardianFCM", "Firebase messaging init fallback", e)
             }
-        } catch (e: Exception) {
-            android.util.Log.e("GuardianFCM", "Firebase messaging init fallback", e)
         }
         setContent {
             GuardianTheme {

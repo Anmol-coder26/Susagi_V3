@@ -43,7 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.auth.FirebaseAuth
+import com.guardian.app.auth.FirebaseAvailability
 import com.guardian.app.BuildConfig
 import com.guardian.app.ui.theme.GuardianTheme
 import kotlinx.coroutines.CoroutineScope
@@ -153,7 +153,7 @@ class OutgoingCallActivity : ComponentActivity() {
     private fun initiateCall() {
         scope.launch(Dispatchers.IO) {
             CallDiagnostics.log("SIG", "Initiating call to $calleeName (uid=$calleeUid)")
-            val user = FirebaseAuth.getInstance().currentUser
+            val user = FirebaseAvailability.getAuthOrNull(this@OutgoingCallActivity)?.currentUser
             val idToken = try {
                 user?.getIdToken(true)?.await()?.token
             } catch (e: Exception) {
@@ -207,7 +207,7 @@ class OutgoingCallActivity : ComponentActivity() {
         if (callId.isNotBlank()) {
             scope.launch(Dispatchers.IO) {
                 try {
-                    val user = FirebaseAuth.getInstance().currentUser
+                    val user = FirebaseAvailability.getAuthOrNull(this@OutgoingCallActivity)?.currentUser
                     val token = user?.getIdToken(true)?.await()?.token ?: ""
                     val url = "${BuildConfig.BACKEND_URL}/calls/$callId/cancel"
                     val request = Request.Builder()

@@ -5,7 +5,22 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
+}
+
+val googleServicesCandidates = listOf(
+    "google-services.json",
+    "src/debug/google-services.json",
+    "src/release/google-services.json",
+    "src/main/google-services.json"
+)
+val hasGoogleServicesConfig = googleServicesCandidates.any { project.file(it).exists() }
+if (hasGoogleServicesConfig) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn(
+        "NOTICE: google-services.json not found in app/. Skipping com.google.gms.google-services; " +
+            "Firebase Auth/FCM runtime features remain disabled until provisioned."
+    )
 }
 
 val localProperties = Properties().apply {
@@ -13,6 +28,21 @@ val localProperties = Properties().apply {
     if (localFile.exists()) {
         load(localFile.inputStream())
     }
+}
+
+fun resolveConfigValue(key: String, defaultValue: String = ""): String {
+    val prop = localProperties.getProperty(key)
+    if (!prop.isNullOrBlank()) return prop.trim()
+    val env = System.getenv(key)
+    if (!env.isNullOrBlank()) return env.trim()
+    return defaultValue
+}
+
+fun buildConfigStringLiteral(value: String): String {
+    val escaped = value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+    return "\"$escaped\""
 }
 
 android {
@@ -30,44 +60,46 @@ android {
         versionName = "3.0.0"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
 
-        val geminiKey = localProperties.getProperty("GEMINI_API_KEY") ?: ""
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        buildConfigField("boolean", "FIREBASE_CONFIGURED", hasGoogleServicesConfig.toString())
 
-        val geminiModel = localProperties.getProperty("GEMINI_MODEL")?.ifBlank { "gemini-1.5-flash" } ?: "gemini-1.5-flash"
-        buildConfigField("String", "GEMINI_MODEL", "\"$geminiModel\"")
+        val geminiKey = resolveConfigValue("GEMINI_API_KEY")
+        buildConfigField("String", "GEMINI_API_KEY", buildConfigStringLiteral(geminiKey))
 
-        val bhashiniStreamingUrl = localProperties.getProperty("BHASHINI_STREAMING_URL") ?: ""
-        buildConfigField("String", "BHASHINI_STREAMING_URL", "\"$bhashiniStreamingUrl\"")
+        val geminiModel = resolveConfigValue("GEMINI_MODEL", "gemini-1.5-flash")
+        buildConfigField("String", "GEMINI_MODEL", buildConfigStringLiteral(geminiModel))
 
-        val agoraAppId = localProperties.getProperty("AGORA_APP_ID") ?: System.getenv("AGORA_APP_ID") ?: ""
-        buildConfigField("String", "AGORA_APP_ID", "\"$agoraAppId\"")
+        val bhashiniStreamingUrl = resolveConfigValue("BHASHINI_STREAMING_URL")
+        buildConfigField("String", "BHASHINI_STREAMING_URL", buildConfigStringLiteral(bhashiniStreamingUrl))
 
-        val bhashiniUserId = localProperties.getProperty("BHASHINI_USER_ID") ?: ""
-        buildConfigField("String", "BHASHINI_USER_ID", "\"$bhashiniUserId\"")
+        val agoraAppId = resolveConfigValue("AGORA_APP_ID")
+        buildConfigField("String", "AGORA_APP_ID", buildConfigStringLiteral(agoraAppId))
 
-        val bhashiniUlcaKey = localProperties.getProperty("BHASHINI_ULCA_API_KEY") ?: ""
-        buildConfigField("String", "BHASHINI_ULCA_API_KEY", "\"$bhashiniUlcaKey\"")
+        val bhashiniUserId = resolveConfigValue("BHASHINI_USER_ID")
+        buildConfigField("String", "BHASHINI_USER_ID", buildConfigStringLiteral(bhashiniUserId))
 
-        val bhashiniInferenceKey = localProperties.getProperty("BHASHINI_INFERENCE_API_KEY") ?: ""
-        buildConfigField("String", "BHASHINI_INFERENCE_API_KEY", "\"$bhashiniInferenceKey\"")
+        val bhashiniUlcaKey = resolveConfigValue("BHASHINI_ULCA_API_KEY")
+        buildConfigField("String", "BHASHINI_ULCA_API_KEY", buildConfigStringLiteral(bhashiniUlcaKey))
 
-        val bhashiniPipelineId = localProperties.getProperty("BHASHINI_PIPELINE_ID") ?: ""
-        buildConfigField("String", "BHASHINI_PIPELINE_ID", "\"$bhashiniPipelineId\"")
+        val bhashiniInferenceKey = resolveConfigValue("BHASHINI_INFERENCE_API_KEY")
+        buildConfigField("String", "BHASHINI_INFERENCE_API_KEY", buildConfigStringLiteral(bhashiniInferenceKey))
 
-        val bhashiniSttEndpoint = localProperties.getProperty("BHASHINI_STT_ENDPOINT") ?: ""
-        buildConfigField("String", "BHASHINI_STT_ENDPOINT", "\"$bhashiniSttEndpoint\"")
+        val bhashiniPipelineId = resolveConfigValue("BHASHINI_PIPELINE_ID")
+        buildConfigField("String", "BHASHINI_PIPELINE_ID", buildConfigStringLiteral(bhashiniPipelineId))
 
-        val bhashiniRestEndpoint = localProperties.getProperty("BHASHINI_REST_ENDPOINT") ?: ""
-        buildConfigField("String", "BHASHINI_REST_ENDPOINT", "\"$bhashiniRestEndpoint\"")
+        val bhashiniSttEndpoint = resolveConfigValue("BHASHINI_STT_ENDPOINT")
+        buildConfigField("String", "BHASHINI_STT_ENDPOINT", buildConfigStringLiteral(bhashiniSttEndpoint))
 
-        val bhashiniTransport = localProperties.getProperty("BHASHINI_TRANSPORT") ?: "B"
-        buildConfigField("String", "BHASHINI_TRANSPORT", "\"$bhashiniTransport\"")
+        val bhashiniRestEndpoint = resolveConfigValue("BHASHINI_REST_ENDPOINT")
+        buildConfigField("String", "BHASHINI_REST_ENDPOINT", buildConfigStringLiteral(bhashiniRestEndpoint))
 
-        val ablyApiKey = localProperties.getProperty("ABLY_API_KEY") ?: ""
-        buildConfigField("String", "ABLY_API_KEY", "\"$ablyApiKey\"")
+        val bhashiniTransport = resolveConfigValue("BHASHINI_TRANSPORT", "B")
+        buildConfigField("String", "BHASHINI_TRANSPORT", buildConfigStringLiteral(bhashiniTransport))
 
-        val backendUrl = localProperties.getProperty("BACKEND_URL") ?: "http://10.0.2.2:3001"
-        buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        val ablyApiKey = resolveConfigValue("ABLY_API_KEY")
+        buildConfigField("String", "ABLY_API_KEY", buildConfigStringLiteral(ablyApiKey))
+
+        val backendUrl = resolveConfigValue("BACKEND_URL", "http://10.0.2.2:3001")
+        buildConfigField("String", "BACKEND_URL", buildConfigStringLiteral(backendUrl))
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")

@@ -49,7 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.auth.FirebaseAuth
+import com.guardian.app.auth.FirebaseAvailability
 import com.guardian.app.BuildConfig
 import com.guardian.app.ui.theme.GuardianTheme
 import kotlinx.coroutines.CoroutineScope
@@ -239,7 +239,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     private suspend fun sendStateApi(action: String) {
         try {
-            val user = FirebaseAuth.getInstance().currentUser
+            val user = FirebaseAvailability.getAuthOrNull(this)?.currentUser
             val token = user?.getIdToken(true)?.result?.token ?: ""
             val url = "${BuildConfig.BACKEND_URL}/calls/$callId/$action"
             val request = okhttp3.Request.Builder()

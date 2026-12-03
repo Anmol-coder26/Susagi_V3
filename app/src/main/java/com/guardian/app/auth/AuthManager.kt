@@ -5,11 +5,9 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.firebase.FirebaseException
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
-import com.google.firebase.messaging.FirebaseMessaging
 import com.guardian.app.BuildConfig
 import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.LogLevel
@@ -63,8 +61,9 @@ object AuthManager {
 
     fun getLocalUser(context: Context): UserProfile? {
         val prefs = getPrefs(context)
-        val uid = prefs.getString("uid", null) ?: FirebaseAuth.getInstance().currentUser?.uid ?: return null
-        val phone = prefs.getString("phoneNumber", null) ?: FirebaseAuth.getInstance().currentUser?.phoneNumber ?: ""
+        val firebaseUser = FirebaseAvailability.getAuthOrNull(context)?.currentUser
+        val uid = prefs.getString("uid", null) ?: firebaseUser?.uid ?: return null
+        val phone = prefs.getString("phoneNumber", null) ?: firebaseUser?.phoneNumber ?: ""
         val name = prefs.getString("displayName", "Guardian User") ?: "Guardian User"
         val fcm = prefs.getString("fcmToken", "") ?: ""
         return UserProfile(uid, phone, name, fcm)
@@ -77,15 +76,21 @@ object AuthManager {
         onVerificationCompleted: () -> Unit,
         onError: (message: String) -> Unit
     ) {
+        val firebaseAuth = FirebaseAvailability.getAuthOrNull(activity)
+        if (firebaseAuth == null) {
+            CallDiagnostics.log("SIG", "Phone Auth unavailable: ${FirebaseAvailability.NOT_CONFIGURED_MESSAGE}", LogLevel.WARN)
+            onError(FirebaseAvailability.NOT_CONFIGURED_MESSAGE)
+            return
+        }
         CallDiagnostics.log("SIG", "Initiating Phone Auth OTP for $phoneNumber")
-        val options = PhoneAuthOptions.newBuilder(FirebaseAuth.getInstance())
+        val options = PhoneAuthOptions.newBuilder(firebaseAuth)
             .setPhoneNumber(phoneNumber)
             .setTimeout(60L, TimeUnit.SECONDS)
             .setActivity(activity)
             .setCallbacks(object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
                 override fun onVerificationCompleted(credential: PhoneAuthCredential) {
                     CallDiagnostics.log("SIG", "Phone Auth instant verification completed")
-                    FirebaseAuth.getInstance().signInWithCredential(credential)
+                    firebaseAuth.signInWithCredential(credential)
                         .addOnCompleteListener { task ->
                             if (task.isSuccessful) {
                                 onVerificationCompleted()
@@ -115,8 +120,14 @@ object AuthManager {
         onSuccess: () -> Unit,
         onError: (message: String) -> Unit
     ) {
+        val firebaseAuth = FirebaseAvailability.getAuthOrNull()
+        if (firebaseAuth == null) {
+            CallDiagnostics.log("SIG", "OTP verification unavailable: ${FirebaseAvailability.NOT_CONFIGURED_MESSAGE}", LogLevel.WARN)
+            onError(FirebaseAvailability.NOT_CONFIGURED_MESSAGE)
+            return
+        }
         val credential = PhoneAuthProvider.getCredential(verificationId, code)
-        FirebaseAuth.getInstance().signInWithCredential(credential)
+        firebaseAuth.signInWithCredential(credential)
             .addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     CallDiagnostics.log("SIG", "OTP verification successful. User signed in.")
@@ -129,7 +140,7 @@ object AuthManager {
     }
 
     suspend fun registerWithBackend(context: Context, displayName: String = "Guardian User"): Boolean = withContext(Dispatchers.IO) {
-        val user = FirebaseAuth.getInstance().currentUser ?: return@withContext false
+        val user = FirebaseAvailability.getAuthOrNull(context)?.currentUser ?: return@withContext false
         val tokenResult = try {
             user.getIdToken(true).await()
         } catch (e: Exception) {
@@ -138,7 +149,7 @@ object AuthManager {
         } ?: return@withContext false
 
         val fcmToken = try {
-            FirebaseMessaging.getInstance().token.await()
+            FirebaseAvailability.getMessagingOrNull(context)?.token?.await() ?: ""
         } catch (e: Exception) {
             ""
         }
