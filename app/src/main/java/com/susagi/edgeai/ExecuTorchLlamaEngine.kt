@@ -4,9 +4,24 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+enum class LlamaEngineState {
+    UNAVAILABLE,
+    MODEL_INVALID,
+    LOADING,
+    LOADED,
+    GENERATING,
+    OPERATIONAL,
+    DEGRADED,
+    ERROR
+}
 
 /**
  * On-Device Llama Inference Engine using ExecuTorch on Arm hardware.
@@ -67,24 +82,27 @@ class ExecuTorchLlamaEngine(
                 return ""
             }
 
-            if (!prompt.isNullOrBlank() && prompt.contains(cleaned) && cleaned.length > 20) {
-                return ""
-            }
-
             return cleaned
         }
 
         /**
          * Detects if the generated output is a mirror/echo of the input prompt.
+         * Preserves valid answers that legitimately reuse words or phrases from the user's question.
          */
         fun isPromptEcho(output: String, prompt: String): Boolean {
             val cleanOut = sanitizeLlamaOutput(output, prompt)
             if (cleanOut.isBlank()) return true
-            val cleanPrompt = sanitizeLlamaOutput(prompt)
-            if (cleanPrompt.isBlank()) return false
-            if (cleanOut.equals(cleanPrompt, ignoreCase = true)) return true
-            if (cleanPrompt.startsWith(cleanOut, ignoreCase = true) && cleanOut.length > 25) return true
-            return false
+
+            val userTurnMarker = "<|start_header_id|>user<|end_header_id|>"
+            val userQuery = if (prompt.contains(userTurnMarker)) {
+                prompt.substringAfterLast(userTurnMarker)
+                    .substringBefore("<|eot_id|>")
+                    .trim()
+            } else {
+                sanitizeLlamaOutput(prompt)
+            }
+            if (userQuery.isBlank()) return false
+            return cleanOut.equals(userQuery, ignoreCase = true)
         }
     }
 
@@ -93,8 +111,16 @@ class ExecuTorchLlamaEngine(
     @Volatile
     private var isInitialized = false
 
+    @Volatile
+    var engineState: LlamaEngineState = LlamaEngineState.UNAVAILABLE
+        private set
+
+    private val nativeMutex = Mutex()
+    private val activeGenerationId = AtomicLong(0L)
+
     private var initLatencyMs: Long = 0L
     private var lastInferenceLatencyMs: Long = 0L
+    private var lastFirstTokenLatencyMs: Long = 0L
     private var totalInferences: Long = 0L
     private var lastTokensPerSec: Float = 0f
     private var lastError: String? = null
@@ -110,11 +136,18 @@ class ExecuTorchLlamaEngine(
 
     @Synchronized
     fun tryInitialize(): Boolean {
-        if (isInitialized && nativeLlmModule != null) return true
+        if (isInitialized && nativeLlmModule != null) {
+            if (engineState == LlamaEngineState.UNAVAILABLE || engineState == LlamaEngineState.LOADING) {
+                engineState = LlamaEngineState.LOADED
+            }
+            return true
+        }
 
         val startTime = System.currentTimeMillis()
+        engineState = LlamaEngineState.LOADING
         try {
             if (modelManager == null || !modelManager.isReady()) {
+                engineState = LlamaEngineState.UNAVAILABLE
                 logD("Llama model file not provisioned. Engine will operate with deterministic local heuristics.")
                 return false
             }
@@ -149,9 +182,11 @@ class ExecuTorchLlamaEngine(
             initLatencyMs = System.currentTimeMillis() - startTime
             isInitialized = (nativeLlmModule != null)
             if (isInitialized) {
+                engineState = LlamaEngineState.LOADED
                 logI("ExecuTorchLlamaEngine initialized in ${initLatencyMs}ms (Hardware: ${modelManager?.getHardwareSummary()?.get("cpu_abi")})")
                 return true
             } else {
+                engineState = LlamaEngineState.ERROR
                 logW("ExecuTorchLlamaEngine initialization failed: nativeLlmModule is null (model failed to load natively)")
                 return false
             }
@@ -160,6 +195,7 @@ class ExecuTorchLlamaEngine(
             logE("Initialization failed: ${t.message}", t)
             isInitialized = false
             nativeLlmModule = null
+            engineState = LlamaEngineState.ERROR
             return false
         }
     }
@@ -732,82 +768,118 @@ class ExecuTorchLlamaEngine(
         prompt: String,
         onToken: ((String) -> Unit)? = null
     ): GenerationResult = withContext(Dispatchers.Default) {
-        if (!isInitialized && modelManager?.isReady() == true) {
-            tryInitialize()
-        }
+        val requestGenId = activeGenerationId.incrementAndGet()
+        nativeMutex.withLock {
+            if (!isInitialized && modelManager?.isReady() == true) {
+                tryInitialize()
+            }
 
-        if (isReady && nativeLlmModule != null) {
-            val start = System.currentTimeMillis()
-            val rawAccumulator = StringBuilder()
-            val emittedAccumulator = StringBuilder()
-            var tokenCount = 0
-            var nativeError: String? = null
+            if (isReady && nativeLlmModule != null) {
+                val start = System.currentTimeMillis()
+                val rawAccumulator = StringBuilder()
+                val emittedAccumulator = StringBuilder()
+                var tokenCount = 0
+                var firstTokenMs = 0L
+                var nativeError: String? = null
+                val stopped = AtomicBoolean(false)
 
-            try {
-                val module = (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)
-                if (module != null) {
-                    // RESET CONTEXT BEFORE GENERATION to flush native KV cache
-                    try { module.resetContext() } catch (_: Throwable) {}
+                engineState = LlamaEngineState.GENERATING
+                try {
+                    val module = (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)
+                    if (module != null) {
+                        // RESET CONTEXT BEFORE GENERATION to flush native KV cache safely inside nativeMutex
+                        try { module.resetContext() } catch (_: Throwable) {}
 
-                    // Pass seqLen = 2048 and echo = false
-                    module.generate(prompt, 2048, object : org.pytorch.executorch.extension.llm.LlmCallback {
-                        override fun onResult(token: String) {
-                            rawAccumulator.append(token)
-                            tokenCount++
-                            if (token.contains("<|eot_id|>") || token.contains("<|end_of_text|>")) {
-                                try { module.stop() } catch (_: Throwable) {}
+                        val streamFilter = LlamaTokenStreamFilter(
+                            onTokenEmit = { cleanChunk ->
+                                if (activeGenerationId.get() == requestGenId && !stopped.get()) {
+                                    emittedAccumulator.append(cleanChunk)
+                                    onToken?.invoke(cleanChunk)
+                                }
+                            },
+                            onStopRequested = {
+                                if (stopped.compareAndSet(false, true)) {
+                                    try { module.stop() } catch (_: Throwable) {}
+                                }
                             }
-                        }
-
-                        override fun onError(code: Int, error: String) {
-                            nativeError = "ExecuTorch runtime error ($code): $error"
-                        }
-                    }, false)
-
-                    val totalLatency = System.currentTimeMillis() - start
-                    val tps = if (totalLatency > 0 && tokenCount > 0) (tokenCount.toFloat() / (totalLatency.toFloat() / 1000f)) else 0f
-
-                    val rawOutput = rawAccumulator.toString()
-                    val sanitized = sanitizeLlamaOutput(rawOutput, prompt)
-                    val isEcho = isPromptEcho(rawOutput, prompt) || (sanitized.isBlank() && rawOutput.isNotBlank())
-
-                    val isSuccess = nativeError == null && sanitized.isNotBlank() && !isEcho
-
-                    if (isSuccess) {
-                        onToken?.invoke(sanitized)
-                        return@withContext GenerationResult(
-                            text = sanitized,
-                            isSuccess = true,
-                            tokensGenerated = tokenCount,
-                            latencyMs = totalLatency,
-                            tokensPerSecond = tps,
-                            error = null,
-                            analysisSource = "LLAMA_EXECUTORCH_NATIVE"
                         )
-                    } else {
-                        val failReason = nativeError ?: if (isEcho) "Prompt echo detected - generation suppressed" else "Empty output from native model"
-                        return@withContext GenerationResult(
-                            text = "Native generation completed without valid tokens. Notice: $failReason",
-                            isSuccess = false,
-                            tokensGenerated = tokenCount,
-                            latencyMs = totalLatency,
-                            tokensPerSecond = tps,
-                            error = failReason,
-                            analysisSource = "GENERATION_ERROR"
-                        )
+
+                        // Pass seqLen = 2048 and echo = false
+                        module.generate(prompt, 2048, object : org.pytorch.executorch.extension.llm.LlmCallback {
+                            override fun onResult(token: String) {
+                                if (activeGenerationId.get() != requestGenId || stopped.get()) return
+                                if (tokenCount == 0) {
+                                    firstTokenMs = System.currentTimeMillis() - start
+                                }
+                                rawAccumulator.append(token)
+                                tokenCount++
+                                streamFilter.onToken(token)
+                            }
+
+                            override fun onError(code: Int, error: String) {
+                                nativeError = "ExecuTorch runtime error ($code): $error"
+                            }
+                        }, false)
+
+                        streamFilter.flushFinal()
+
+                        val totalLatency = System.currentTimeMillis() - start
+                        lastInferenceLatencyMs = totalLatency
+                        lastFirstTokenLatencyMs = firstTokenMs
+                        val tps = if (totalLatency > 0 && tokenCount > 0) (tokenCount.toFloat() / (totalLatency.toFloat() / 1000f)) else 0f
+                        lastTokensPerSec = tps
+
+                        val rawOutput = rawAccumulator.toString()
+                        val streamedOrSanitized = if (emittedAccumulator.isNotBlank()) {
+                            sanitizeLlamaOutput(emittedAccumulator.toString(), prompt)
+                        } else {
+                            sanitizeLlamaOutput(rawOutput, prompt)
+                        }
+                        val isEcho = isPromptEcho(rawOutput, prompt)
+                        val isSuccess = nativeError == null && streamedOrSanitized.isNotBlank() && !isEcho
+
+                        if (isSuccess) {
+                            engineState = LlamaEngineState.OPERATIONAL
+                            totalInferences++
+                            lastError = null
+                            return@withContext GenerationResult(
+                                text = streamedOrSanitized,
+                                isSuccess = true,
+                                tokensGenerated = tokenCount,
+                                latencyMs = totalLatency,
+                                tokensPerSecond = tps,
+                                error = null,
+                                analysisSource = "LLAMA_EXECUTORCH_NATIVE"
+                            )
+                        } else {
+                            val failReason = nativeError ?: if (isEcho) "Prompt echo detected - generation suppressed" else "Empty output from native model"
+                            lastError = failReason
+                            engineState = if (nativeError != null) LlamaEngineState.ERROR else LlamaEngineState.DEGRADED
+                            return@withContext GenerationResult(
+                                text = "Native generation completed without valid tokens. Notice: $failReason",
+                                isSuccess = false,
+                                tokensGenerated = tokenCount,
+                                latencyMs = totalLatency,
+                                tokensPerSecond = tps,
+                                error = failReason,
+                                analysisSource = "GENERATION_ERROR"
+                            )
+                        }
                     }
+                } catch (t: Throwable) {
+                    lastError = t.message
+                    engineState = LlamaEngineState.ERROR
+                    logW("Native ExecuTorch inference notice: ${t.message}.")
+                    return@withContext GenerationResult(
+                        text = "Native ExecuTorch execution error: ${t.message}",
+                        isSuccess = false,
+                        tokensGenerated = 0,
+                        latencyMs = System.currentTimeMillis() - start,
+                        tokensPerSecond = 0f,
+                        error = t.message,
+                        analysisSource = "GENERATION_ERROR"
+                    )
                 }
-            } catch (t: Throwable) {
-                logW("Native ExecuTorch inference notice: ${t.message}.")
-                return@withContext GenerationResult(
-                    text = "Native ExecuTorch execution error: ${t.message}",
-                    isSuccess = false,
-                    tokensGenerated = 0,
-                    latencyMs = System.currentTimeMillis() - start,
-                    tokensPerSecond = 0f,
-                    error = t.message,
-                    analysisSource = "GENERATION_ERROR"
-                )
             }
         }
 
@@ -831,8 +903,12 @@ class ExecuTorchLlamaEngine(
      * Halts ongoing native autoregressive token generation immediately.
      */
     fun stopGeneration() {
+        activeGenerationId.incrementAndGet()
         try {
             (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)?.stop()
+            if (isInitialized && engineState == LlamaEngineState.GENERATING) {
+                engineState = LlamaEngineState.LOADED
+            }
             logI("Native ExecuTorch LlmModule generation stopped")
         } catch (t: Throwable) {
             logW("Error stopping native LlmModule: ${t.message}")
@@ -843,8 +919,12 @@ class ExecuTorchLlamaEngine(
      * Resets native KV-cache context for a fresh conversational session.
      */
     fun resetContext() {
+        activeGenerationId.incrementAndGet()
         try {
             (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)?.resetContext()
+            if (isInitialized && engineState == LlamaEngineState.GENERATING) {
+                engineState = LlamaEngineState.LOADED
+            }
             logI("Native ExecuTorch LlmModule context reset")
         } catch (t: Throwable) {
             logW("Error resetting native LlmModule context: ${t.message}")
