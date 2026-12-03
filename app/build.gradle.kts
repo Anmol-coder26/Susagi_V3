@@ -18,15 +18,15 @@ val hasReleaseGoogleServices = hasCommonGoogleServices ||
 
 val requestedTasks = gradle.startParameter.taskNames.map { it.lowercase() }
 val requestsRelease = requestedTasks.any { it.contains("release") }
-val requestsDebug = requestedTasks.any { it.contains("debug") } || requestedTasks.isEmpty()
-val requestsUnspecifiedVariant = requestedTasks.isNotEmpty() && !requestsDebug && !requestsRelease
+val requestsDebug = requestedTasks.any { it.contains("debug") }
+val requestsUnspecifiedOrIdeSync = requestedTasks.isEmpty() || (!requestsDebug && !requestsRelease)
 
 val shouldApplyGoogleServices = when {
     hasDebugGoogleServices && hasReleaseGoogleServices -> true
     !hasDebugGoogleServices && !hasReleaseGoogleServices -> false
     requestsDebug && !requestsRelease -> hasDebugGoogleServices
     requestsRelease && !requestsDebug -> hasReleaseGoogleServices
-    requestsUnspecifiedVariant -> hasDebugGoogleServices || hasReleaseGoogleServices
+    requestsUnspecifiedOrIdeSync -> hasDebugGoogleServices || hasReleaseGoogleServices
     else -> true
 }
 if (shouldApplyGoogleServices) {

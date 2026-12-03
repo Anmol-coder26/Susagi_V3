@@ -8,18 +8,21 @@ import com.guardian.app.BuildConfig
 
 enum class ServiceAvailabilityState {
     NOT_CONFIGURED,
-    INITIALIZATION_FAILED,
+    INITIALIZING,
     AVAILABLE,
+    INITIALIZATION_FAILED,
     RUNTIME_ERROR
 }
 
 /**
  * Guards optional Firebase access when the app is built without variant google-services.json
- * and distinguishes NOT_CONFIGURED, INITIALIZATION_FAILED, AVAILABLE, and RUNTIME_ERROR.
+ * and distinguishes NOT_CONFIGURED, INITIALIZING, AVAILABLE, INITIALIZATION_FAILED, and RUNTIME_ERROR.
  */
 object FirebaseAvailability {
     const val NOT_CONFIGURED_MESSAGE =
         "Firebase is not configured in this build (missing google-services.json)."
+    const val INITIALIZING_MESSAGE =
+        "Firebase initialization is in progress."
     const val INITIALIZATION_FAILED_MESSAGE =
         "Firebase is configured in this build, but FirebaseApp failed to initialize."
     const val RUNTIME_ERROR_MESSAGE =
@@ -27,8 +30,9 @@ object FirebaseAvailability {
 
     fun statusMessage(state: ServiceAvailabilityState): String = when (state) {
         ServiceAvailabilityState.NOT_CONFIGURED -> NOT_CONFIGURED_MESSAGE
-        ServiceAvailabilityState.INITIALIZATION_FAILED -> INITIALIZATION_FAILED_MESSAGE
+        ServiceAvailabilityState.INITIALIZING -> INITIALIZING_MESSAGE
         ServiceAvailabilityState.AVAILABLE -> "Firebase is configured and available."
+        ServiceAvailabilityState.INITIALIZATION_FAILED -> INITIALIZATION_FAILED_MESSAGE
         ServiceAvailabilityState.RUNTIME_ERROR -> RUNTIME_ERROR_MESSAGE
     }
 

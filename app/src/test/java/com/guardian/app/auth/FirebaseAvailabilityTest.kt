@@ -51,8 +51,9 @@ class FirebaseAvailabilityTest {
     @Test
     fun `statusMessage maps each availability state to a distinct non-empty message`() {
         val messages = ServiceAvailabilityState.values().map { FirebaseAvailability.statusMessage(it) }
-        assertEquals(4, messages.toSet().size)
+        assertEquals(5, messages.toSet().size)
         assertEquals(FirebaseAvailability.NOT_CONFIGURED_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.NOT_CONFIGURED))
+        assertEquals(FirebaseAvailability.INITIALIZING_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.INITIALIZING))
         assertEquals(FirebaseAvailability.INITIALIZATION_FAILED_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.INITIALIZATION_FAILED))
         assertEquals(FirebaseAvailability.RUNTIME_ERROR_MESSAGE, FirebaseAvailability.statusMessage(ServiceAvailabilityState.RUNTIME_ERROR))
     }
