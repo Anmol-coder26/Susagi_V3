@@ -14,8 +14,8 @@ object CredentialIntent {
     private val verifyOrEnterAction = Regex("""\b(?:verify|confirm|provide|enter|submit|type|needed)\b|दर्ज""")
     private val verifiedSelfAppFrame = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
     private val externalLure = Regex("""https?://|www\.|\blink\b|\bform\b|\bwhatsapp\b|\bcaller\b|\bagent\b|\bofficer\b|\bfreeze\b|\bblock\b|\bunauthorized\b|\bstop (?:the |this )?transaction\b""")
-    private val caution = Regex("""\b(?:never|do not|don't|must not|mat|nahi)\b|मत|नहीं""")
-    private val attribution = Regex("""\b(?:(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)|example of a scam|fraud awareness|reported a scam)\b""")
+    private val caution = Regex("""\b(?:never|do not|don't|must not|mat|nahi)\b|मत|नहीं|(?:^|(?<=[\s।,;!?]))न(?=\s)""")
+    private val attribution = Regex("""\b(?:(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)|if someone calls demanding|example of a scam|fraud awareness|reported a scam)\b""")
 
     fun inspect(text: String): List<Finding> {
         if (text.length > 32768) return emptyList()

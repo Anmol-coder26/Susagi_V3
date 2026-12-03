@@ -66,7 +66,8 @@ object SafetyBarrier {
     private val credentials = Regex("""\b(?:otp|cvv|upi pin|atm pin|net[- ]banking password|authentication code|verification code|one[- ]time password|bank credentials)\b|ओटीपी""")
     private val disclose = Regex("""\b(?:share|send|tell|disclose|forward|verify|confirm|provide|enter|submit|needed|batao|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
     private val verifiedSelfAuthContext = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
-    private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:asks?\s+you\s+to\s+|ask\s+you\s+to\s+)?(?:(?:share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand|install|stay)[^.!?;।\n]{0,120})|नहीं मांगता""")
+    private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:asks?\s+you\s+to\s+)?(?:share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand)(?:,?\s+(?:a|your|any|the)\s+(?:qr\s+code|otp|pin|code|mandate|request|upi\s+collect\s+request))?(?:,?\s+(?:or|and)\s+(?:install\s+screen-sharing\s+apps,?\s+(?:or\s+)?stay\s+in\s+digital\s+arrest|share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand))*|नहीं मांगता""")
+    private val defensiveStayClause = Regex("""\bnever\s+asks?\s+you\s+to\b[^.!?;।\n]*\bstay in digital arrest\b""")
     private val negativeHindi = Regex("""(?:^|(?<=[\s।,;!?]))(?:मत|नहीं|न)\s+(?:भेजें|बताएं|बताइए|करें|डालें|मांगता)|(?:share|send|scan|bhejo|batao)\s+(?:mat|nahi)\s*(?:karo|karna)?|(?:^|(?<=[\s।,;!?]))(?:mat|nahi)\s+(?:bhejo|batao|batana|bataye|karo)""")
     private val splitClause = Regex("""[.!?;।\n]+""")
     private val reportedAttributionClause = Regex("""\b(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)\b""")
@@ -116,7 +117,7 @@ object SafetyBarrier {
             evidence.add(Evidence(Signal.ADVANCE_FEE))
         val request = negativeHindi.replace(warning.replace(normalized, ""), "")
         fun add(signal: Signal) { evidence.add(Evidence(signal)) }
-        val clauses = splitClause.split(request).filter { it.isNotBlank() }
+        val clauses = splitClause.split(normalized).filter { it.isNotBlank() }
         clauses.forEachIndexed { index, clause ->
             val nextClause = clauses.getOrNull(index + 1)
             when (PrizeIntent.inspect(clause, nextClause)) {
@@ -128,7 +129,8 @@ object SafetyBarrier {
             ContextualScamRules.inspect(clause, destinations.isNotEmpty() || direct != null, nextClause).forEach(::add)
         }
         // A routine mention of police must not lend authority to an unrelated payment instruction.
-        val arrestDemand = clauses.withIndex().any { (index, clause) ->
+        val arrestDemand = clauses.withIndex().any { (index, rawClause) ->
+            val clause = defensiveStayClause.replace(rawClause, "")
             val actionable = negativeHindi.replace(warning.replace(clause, ""), "")
             val sameClause = authority.containsMatchIn(clause) && coercion.containsMatchIn(actionable) ||
                 arrestIsolation.containsMatchIn(clause) && secrecyDemand.containsMatchIn(clause) ||
