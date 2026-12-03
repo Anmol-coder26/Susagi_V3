@@ -3,6 +3,7 @@ package com.susagi.audio
 import android.util.Log
 import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.LogLevel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +61,8 @@ class AudioFramePipeline(
     @Volatile var latestRms: Double = 0.0; private set
     @Volatile private var activeSessionId: Long = 0L
 
+    private val workerLock = Any()
+    private val sessionEpoch = AtomicLong(0L)
     private val fallbackSequence = AtomicLong(0L)
     private var firstFrameLogged = false
     private var zeroRmsConsecutiveSeconds = 0
@@ -75,27 +78,29 @@ class AudioFramePipeline(
     private var pendingDiscontinuity: Boolean = false
 
     fun setSessionId(sessionId: Long) {
-        sessionInvalidated.set(false)
-        activeSessionId = sessionId
-        ingestionQueue.clear()
-        outputQueue.clear()
-        synchronized(accumulator) {
+        synchronized(workerLock) {
+            sessionEpoch.incrementAndGet()
+            sessionInvalidated.set(false)
+            activeSessionId = sessionId
+            ingestionQueue.clear()
+            outputQueue.clear()
             accumulator.reset()
             resetSegmentMetadata()
+            resampler.reset()
         }
-        resampler.reset()
     }
 
     fun invalidateSession() {
-        sessionInvalidated.set(true)
-        activeSessionId = -1L
-        ingestionQueue.clear()
-        outputQueue.clear()
-        synchronized(accumulator) {
+        synchronized(workerLock) {
+            sessionEpoch.incrementAndGet()
+            sessionInvalidated.set(true)
+            activeSessionId = -1L
+            ingestionQueue.clear()
+            outputQueue.clear()
             accumulator.reset()
             resetSegmentMetadata()
+            resampler.reset()
         }
-        resampler.reset()
     }
 
     private fun resetSegmentMetadata() {
@@ -153,18 +158,20 @@ class AudioFramePipeline(
         workerJob = scope.launch {
             while (isActive && running.get()) {
                 val packet = ingestionQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                val capturedEpoch = sessionEpoch.get()
                 if (sessionInvalidated.get()) continue
                 if (activeSessionId > 0L && packet.sessionId > 0L && packet.sessionId != activeSessionId) {
                     staleSessionFramesCount++
                     continue
                 }
-                processPacketOnWorker(packet)
+                processPacketOnWorker(packet, capturedEpoch)
             }
         }
 
         senderJob = scope.launch {
             while (isActive && running.get()) {
                 val chunk = outputQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                val capturedEpoch = sessionEpoch.get()
                 if (sessionInvalidated.get()) continue
                 if (activeSessionId > 0L && chunk.sessionId > 0L && chunk.sessionId != activeSessionId) {
                     continue
@@ -172,10 +179,14 @@ class AudioFramePipeline(
                 try {
                     val rms = calculateRms(chunk.pcmBytes)
                     latestRms = rms
+                    if (sessionInvalidated.get() || sessionEpoch.get() != capturedEpoch) continue
                     onNormalizedChunkReady?.invoke(chunk)
+                    if (sessionInvalidated.get() || sessionEpoch.get() != capturedEpoch) continue
                     onChunkReady(chunk.pcmBytes)
                     sentChunks++
                     lastSendError = null
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastSendError = e.message
                     Log.w("AudioFramePipeline[$label]", "Audio chunk delivery error: ${e.message}", e)
@@ -296,8 +307,14 @@ class AudioFramePipeline(
         onAudioFrame(packet)
     }
 
-    private fun processPacketOnWorker(packet: AudioFramePacket) {
-        synchronized(accumulator) {
+    private fun processPacketOnWorker(packet: AudioFramePacket, capturedEpoch: Long) {
+        synchronized(workerLock) {
+            if (sessionInvalidated.get() || sessionEpoch.get() != capturedEpoch) return
+            if (activeSessionId > 0L && packet.sessionId > 0L && packet.sessionId != activeSessionId) {
+                staleSessionFramesCount++
+                return
+            }
+
             // Do not concatenate audio across different sessions, participants, fallback switches, or discontinuities
             val boundaryChanged = accumulator.size() > 0 && (
                 currentSegSessionId != packet.sessionId ||
@@ -331,6 +348,10 @@ class AudioFramePipeline(
             var start = 0
             val chunkDurationMs = (chunkBytes.toLong() * 1000L) / 32000L
             while (buf.size - start >= chunkBytes) {
+                if (sessionInvalidated.get() || sessionEpoch.get() != capturedEpoch) {
+                    accumulator.reset()
+                    return
+                }
                 val pcmChunk = buf.copyOfRange(start, start + chunkBytes)
                 start += chunkBytes
 
@@ -355,6 +376,7 @@ class AudioFramePipeline(
                     outputQueue.poll()
                     outputQueue.offer(normalizedChunk)
                     droppedChunks++
+                    pendingDiscontinuity = true
                 }
             }
             val remainder = buf.copyOfRange(start, buf.size)

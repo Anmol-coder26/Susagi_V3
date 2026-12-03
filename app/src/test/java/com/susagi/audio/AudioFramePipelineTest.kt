@@ -153,4 +153,71 @@ class AudioFramePipelineTest {
 
         pipeline.stop()
     }
+
+    @Test
+    fun testInvalidateSession_preventsLateWorkerEmissionAndPreservesCancellationSemantics() = runBlocking {
+        val enteredConsumer = java.util.concurrent.CountDownLatch(1)
+        val releaseConsumer = java.util.concurrent.CountDownLatch(1)
+        val emittedAfterInvalidation = CopyOnWriteArrayList<Long>()
+
+        val pipeline = AudioFramePipeline(
+            label = "local",
+            chunkBytes = 3200,
+            queueCapacityChunks = 10
+        ) {}
+        pipeline.onNormalizedChunkReady = { chunk ->
+            if (chunk.sessionId == 1L) {
+                enteredConsumer.countDown()
+                releaseConsumer.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            } else {
+                emittedAfterInvalidation.add(chunk.sessionId)
+            }
+        }
+
+        pipeline.start()
+        pipeline.setSessionId(1L)
+
+        // First chunk enters consumer; second chunk sits in queue
+        repeat(2) { seq ->
+            pipeline.onAudioFrame(
+                AudioFramePacket(
+                    sessionId = 1L,
+                    source = AudioSource.LOCAL,
+                    monotonicTimestampMs = 1000L + seq * 100L,
+                    sequenceNumber = seq.toLong() + 1L,
+                    sampleRate = 16000,
+                    channels = 1,
+                    pcmBytes = ByteArray(3200) { 1 }
+                )
+            )
+        }
+
+        assertTrue(enteredConsumer.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        pipeline.invalidateSession()
+        releaseConsumer.countDown()
+
+        // Start session 2 and send 1 valid chunk
+        pipeline.setSessionId(2L)
+        pipeline.onAudioFrame(
+            AudioFramePacket(
+                sessionId = 2L,
+                source = AudioSource.LOCAL,
+                monotonicTimestampMs = 2000L,
+                sequenceNumber = 1L,
+                sampleRate = 16000,
+                channels = 1,
+                pcmBytes = ByteArray(3200) { 2 }
+            )
+        )
+
+        val deadline = System.currentTimeMillis() + 2000L
+        while (emittedAfterInvalidation.isEmpty() && System.currentTimeMillis() < deadline) {
+            delay(20)
+        }
+
+        assertEquals(listOf(2L), emittedAfterInvalidation.toList())
+        org.junit.Assert.assertNull("Cancellation must not be recorded as lastSendError", pipeline.lastSendError)
+
+        pipeline.stop()
+    }
 }

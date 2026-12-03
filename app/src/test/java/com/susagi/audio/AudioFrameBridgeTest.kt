@@ -280,4 +280,34 @@ class AudioFrameBridgeTest {
         localPipeline.stop()
         remotePipeline.stop()
     }
+
+    @Test
+    fun testExtractOwnedPcm_rejectsIncompleteOverflowAndMisalignedBuffers() {
+        // 1. Insufficient available bytes (expects 640 bytes, buffer only has 320)
+        val truncated = ByteBuffer.allocateDirect(320).apply {
+            put(ByteArray(320) { 1 })
+            flip()
+        }
+        org.junit.Assert.assertNull(
+            "Truncated buffer must be rejected instead of partially copied",
+            AudioFrameBridge.extractOwnedPcm(truncated, samplesPerChannel = 320, channels = 1, bytesPerSample = 2)
+        )
+
+        // 2. Integer overflow guard (samplesPerChannel = Int.MAX_VALUE)
+        val smallBuf = ByteBuffer.allocateDirect(16)
+        org.junit.Assert.assertNull(
+            "Overflowing byte count must be rejected safely",
+            AudioFrameBridge.extractOwnedPcm(smallBuf, samplesPerChannel = Int.MAX_VALUE, channels = 2, bytesPerSample = 2)
+        )
+
+        // 3. Misaligned odd-byte buffer (321 bytes for 160 samples * 1ch * 2B = 320 expected; wait: 161 samples = 322 > 321)
+        val misaligned = ByteBuffer.allocateDirect(321).apply {
+            put(ByteArray(321) { 1 })
+            flip()
+        }
+        org.junit.Assert.assertNull(
+            "Insufficient/misaligned buffer must be rejected",
+            AudioFrameBridge.extractOwnedPcm(misaligned, samplesPerChannel = 161, channels = 1, bytesPerSample = 2)
+        )
+    }
 }

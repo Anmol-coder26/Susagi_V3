@@ -54,16 +54,18 @@ class AudioFrameBridge(
             if (expectedBytesLong <= 0L || expectedBytesLong > Int.MAX_VALUE.toLong()) {
                 return null
             }
+            val expectedBytes = expectedBytesLong.toInt()
             return try {
                 val dup = buffer.duplicate()
                 dup.position(0)
                 val available = dup.remaining()
-                val rawLength = minOf(expectedBytesLong.toInt(), available)
-                val alignedLength = rawLength - (rawLength % frameBytes)
-                if (alignedLength <= 0) return null
+                // Reject incomplete/truncated or misaligned buffers rather than silently accepting partial frames
+                if (available < expectedBytes || (expectedBytes % frameBytes) != 0) {
+                    return null
+                }
 
-                val ownedBytes = ByteArray(alignedLength)
-                dup.get(ownedBytes, 0, alignedLength)
+                val ownedBytes = ByteArray(expectedBytes)
+                dup.get(ownedBytes, 0, expectedBytes)
                 ownedBytes
             } catch (e: Exception) {
                 null
