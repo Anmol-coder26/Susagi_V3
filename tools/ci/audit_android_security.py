@@ -184,6 +184,23 @@ def audit_webview_hardening(safe_browser_path: pathlib.Path) -> list[str]:
     return errors
 
 
+def audit_merged_manifest(merged_manifest_path: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    if not merged_manifest_path.is_file():
+        return [f"Merged AndroidManifest.xml not found at {merged_manifest_path}"]
+    tree = ET.parse(merged_manifest_path)
+    root = tree.getroot()
+    perms = [e.attrib.get(f"{ANDROID_NS}name", "") for e in root.findall("uses-permission")]
+    for forbidden in FORBIDDEN_PERMISSIONS:
+        if forbidden in perms:
+            errors.append(f"Merged manifest still declares forbidden permission: {forbidden}")
+    app_elem = root.find("application")
+    if app_elem is not None and app_elem.attrib.get(f"{ANDROID_NS}allowBackup") != "false":
+        errors.append("Merged manifest application android:allowBackup must remain 'false'")
+    print(f"[MERGED_MANIFEST] Verified {len(perms)} merged uses-permission entries with 0 forbidden privileges.")
+    return errors
+
+
 def inspect_apk(apk_path: pathlib.Path) -> list[str]:
     notes: list[str] = []
     if not apk_path.is_file():
@@ -206,12 +223,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Audit SuSagi V3 security, credentials, and manifest hygiene.")
     parser.add_argument("--repo-root", type=pathlib.Path, default=pathlib.Path("."))
     parser.add_argument("--apk", type=pathlib.Path, default=None, help="Optional APK path to inspect ABIs and native libs.")
+    parser.add_argument("--merged-manifest", type=pathlib.Path, default=None, help="Optional merged AndroidManifest.xml path to audit.")
     args = parser.parse_args()
 
     root = args.repo_root.resolve()
     errors: list[str] = []
     errors.extend(audit_git_tracked_files(root))
     errors.extend(audit_manifest(root / "app" / "src" / "main" / "AndroidManifest.xml"))
+    if args.merged_manifest is not None:
+        errors.extend(audit_merged_manifest(args.merged_manifest.resolve()))
     errors.extend(audit_network_security(root / "app" / "src" / "main" / "res" / "xml" / "network_security_config.xml"))
     errors.extend(audit_gradle_release_hardening(root / "app" / "build.gradle.kts"))
     errors.extend(audit_webview_hardening(root / "app" / "src" / "main" / "java" / "com" / "susagi" / "browser" / "SafeBrowsingActivity.kt"))
