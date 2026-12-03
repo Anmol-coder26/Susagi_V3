@@ -15,13 +15,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * WhisperSttTransport
  *
  * Implements [SttTransport] for 100% on-device speech recognition via ExecuTorch Whisper.
- * Audio chunks from Agora VoIP (local mic or remote caller) are queued asynchronously
- * without blocking real-time audio threads, segmented by VAD, and transcribed by [WhisperSttEngine].
+ * Audio chunks from Agora VoIP (local mic or remote caller) are queued on a bounded non-blocking
+ * queue without stalling real-time audio threads, segmented by VAD, and transcribed by [WhisperSttEngine].
  */
 class WhisperSttTransport(
     private val context: Context,
@@ -31,11 +33,16 @@ class WhisperSttTransport(
 
     companion object {
         private const val TAG = "WhisperSttTransport"
+        const val MAX_QUEUED_CHUNKS = 48
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val audioChannel = Channel<ByteArray>(capacity = Channel.BUFFERED)
+    private val audioChannel = Channel<ByteArray>(capacity = MAX_QUEUED_CHUNKS)
     private val isRunning = AtomicBoolean(false)
+    private val sessionGeneration = AtomicLong(0L)
+    private val currentQueueDepth = AtomicInteger(0)
+    private val droppedChunksCount = AtomicLong(0L)
+    private val droppedAudioDurationMs = AtomicLong(0L)
 
     private var listener: SttTransportListener? = null
     private var activeLanguage: String = "hi"
@@ -52,12 +59,21 @@ class WhisperSttTransport(
     override val isConnected: Boolean
         get() = isRunning.get() && engine.isReady
 
+    val queueDepth: Int get() = currentQueueDepth.get()
+    val droppedChunks: Long get() = droppedChunksCount.get()
+    val droppedAudioMs: Long get() = droppedAudioDurationMs.get()
+
     override fun connect(url: String, authToken: String?, language: String, listener: SttTransportListener) {
+        val activeSession = sessionGeneration.incrementAndGet()
         this.listener = listener
-        this.activeLanguage = language
+        this.activeLanguage = WhisperDecoder.normalizeLanguageCode(language)
+        audioProcessor.reset()
+        currentQueueDepth.set(0)
+        droppedChunksCount.set(0L)
+        droppedAudioDurationMs.set(0L)
         isRunning.set(true)
 
-        CallDiagnostics.log("STT-WHISPER", "[$label] Connecting Whisper STT transport (lang=$language)")
+        CallDiagnostics.log("STT-WHISPER", "[$label] Connecting Whisper STT transport (lang=$activeLanguage)")
 
         scope.launch {
             try {
@@ -65,41 +81,59 @@ class WhisperSttTransport(
                     CallDiagnostics.log("STT-WHISPER", "[$label] Preloading ExecuTorch Whisper engine...")
                     val loaded = engine.load()
                     if (!loaded) {
-                        CallDiagnostics.log("STT-WHISPER", "[$label] Whisper model not loaded on device yet.", LogLevel.WARN)
+                        CallDiagnostics.log("STT-WHISPER", "[$label] Whisper model not ready: ${engine.engineState}", LogLevel.WARN)
                     }
                 }
-                listener.onOpen()
+                if (isRunning.get() && sessionGeneration.get() == activeSession) {
+                    listener.onOpen()
+                }
             } catch (t: Throwable) {
                 CallDiagnostics.log("STT-WHISPER", "[$label] Connection error: ${t.message}", LogLevel.ERROR)
-                listener.onError(t)
+                if (sessionGeneration.get() == activeSession) {
+                    listener.onError(t)
+                }
             }
         }
 
-        startProcessingWorker()
+        startProcessingWorker(activeSession)
     }
 
     override fun sendStart(language: String) {
-        this.activeLanguage = language
-        CallDiagnostics.log("STT-WHISPER", "[$label] Updated language to $language")
+        this.activeLanguage = WhisperDecoder.normalizeLanguageCode(language)
+        CallDiagnostics.log("STT-WHISPER", "[$label] Updated language to $activeLanguage")
     }
 
     override fun sendAudio(data: ByteArray): Boolean {
         if (!isRunning.get() || data.isEmpty()) return false
-        // Non-blocking trySend to preserve real-time audio thread latency
         val result = audioChannel.trySend(data)
-        return result.isSuccess
+        if (result.isSuccess) {
+            currentQueueDepth.incrementAndGet()
+            return true
+        }
+        val drops = droppedChunksCount.incrementAndGet()
+        val chunkMs = (data.size.toLong() * 1000L) / 32000L
+        droppedAudioDurationMs.addAndGet(chunkMs)
+        if (drops == 1L || drops % 25L == 0L) {
+            CallDiagnostics.log(
+                "STT-WHISPER",
+                "[$label] Degraded: Whisper queue full ($MAX_QUEUED_CHUNKS), dropped $drops chunks (${droppedAudioDurationMs.get()}ms)",
+                LogLevel.WARN
+            )
+        }
+        return false
     }
 
-    private fun startProcessingWorker() {
+    private fun startProcessingWorker(activeSession: Long) {
         workerJob?.cancel()
         workerJob = scope.launch {
             CallDiagnostics.log("STT-WHISPER", "[$label] Audio processing worker started")
             for (chunk in audioChannel) {
-                if (!isRunning.get()) break
+                currentQueueDepth.updateAndGet { if (it > 0) it - 1 else 0 }
+                if (!isRunning.get() || sessionGeneration.get() != activeSession) break
                 try {
                     val wavFile = audioProcessor.processPcmChunk(chunk)
                     if (wavFile != null) {
-                        transcribeWavSegment(wavFile)
+                        transcribeWavSegment(wavFile, activeSession)
                     }
                 } catch (t: Throwable) {
                     Log.e(TAG, "[$label] Audio processing error: ${t.message}", t)
@@ -108,12 +142,14 @@ class WhisperSttTransport(
         }
     }
 
-    private suspend fun transcribeWavSegment(wavFile: File) {
+    private suspend fun transcribeWavSegment(wavFile: File, activeSession: Long) {
         try {
+            if (!isRunning.get() || sessionGeneration.get() != activeSession) return
             CallDiagnostics.log("STT-WHISPER", "[$label] Transcribing turn segment (${wavFile.length()} bytes)...")
             val result = engine.transcribeWav(wavFile, language = activeLanguage)
+            if (!isRunning.get() || sessionGeneration.get() != activeSession) return
             if (result.isSuccess && result.text.isNotBlank()) {
-                CallDiagnostics.log("STT-WHISPER", "[$label] Whisper Recognized (${result.latencyMs}ms, RTF ${"%.2f".format(result.realTimeFactor)}x): \"${result.text}\"")
+                CallDiagnostics.log("STT-WHISPER", "[$label] Whisper recognized (${result.latencyMs}ms, RTF ${"%.2f".format(result.realTimeFactor)}x)")
                 listener?.onTranscript(result.text, isFinal = true)
             } else if (!result.isSuccess) {
                 CallDiagnostics.log("STT-WHISPER", "[$label] Whisper transcription error: ${result.errorMessage}", LogLevel.WARN)
@@ -127,21 +163,16 @@ class WhisperSttTransport(
 
     override fun close() {
         if (!isRunning.getAndSet(false)) return
+        sessionGeneration.incrementAndGet()
+        engine.cancelActiveSession()
         CallDiagnostics.log("STT-WHISPER", "[$label] Closing Whisper transport")
 
-        // Flush any remaining audio turn
-        scope.launch {
-            try {
-                val remainingWav = audioProcessor.flush()
-                if (remainingWav != null) {
-                    transcribeWavSegment(remainingWav)
-                }
-            } catch (_: Exception) {}
-            finally {
-                audioProcessor.cleanupTempFiles()
-                listener?.onClose(1000, "Whisper transport closed")
-                scope.cancel()
-            }
-        }
+        workerJob?.cancel()
+        audioChannel.close()
+        audioProcessor.reset()
+        audioProcessor.cleanupTempFiles()
+        listener?.onClose(1000, "Whisper transport closed")
+        listener = null
+        scope.cancel()
     }
 }

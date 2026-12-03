@@ -52,6 +52,12 @@ class WhisperSttEngine(
     @Volatile
     private var isModuleLoaded = false
 
+    @Volatile
+    var engineState: WhisperEngineState = WhisperEngineState.UNAVAILABLE
+        private set
+
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
     private var initLatencyMs: Long = 0L
     private var lastInferenceLatencyMs: Long = 0L
     private var lastAudioDurationMs: Long = 0L
@@ -65,18 +71,38 @@ class WhisperSttEngine(
     val isReady: Boolean
         get() = isModuleLoaded && modelManager.isReady()
 
+    fun cancelActiveSession() {
+        sessionGeneration.incrementAndGet()
+        audioProcessor.reset()
+        if (isModuleLoaded && engineState == WhisperEngineState.TRANSCRIBING) {
+            engineState = WhisperEngineState.LOADED
+        }
+    }
+
     /**
      * Initializes and loads the ExecuTorch AsrModule on Arm hardware.
      */
     @Synchronized
     fun load(): Boolean {
-        if (isModuleLoaded && asrModule != null) return true
+        if (isModuleLoaded && asrModule != null) {
+            engineState = WhisperEngineState.LOADED
+            return true
+        }
 
         val startTime = System.currentTimeMillis()
+        engineState = WhisperEngineState.LOADING
         try {
             if (!modelManager.isReady()) {
                 lastError = "Whisper model assets missing (model, preprocessor, or tokenizer)"
+                engineState = WhisperEngineState.UNAVAILABLE
                 logD(lastError!!)
+                return false
+            }
+            val (assetsValid, validationError) = modelManager.validateAssetsForNativeLoad()
+            if (!assetsValid) {
+                lastError = validationError ?: "Whisper model asset failed pre-flight validation"
+                engineState = WhisperEngineState.MODEL_INVALID
+                logW(lastError!!)
                 return false
             }
 
@@ -96,6 +122,7 @@ class WhisperSttEngine(
             val loadStatus = module.load()
             if (loadStatus != 0) {
                 lastError = "AsrModule native load() returned non-zero status code: $loadStatus"
+                engineState = WhisperEngineState.ERROR
                 logE(lastError!!)
                 module.close()
                 return false
@@ -103,12 +130,14 @@ class WhisperSttEngine(
 
             asrModule = module
             isModuleLoaded = true
+            engineState = WhisperEngineState.LOADED
             initLatencyMs = System.currentTimeMillis() - startTime
             lastError = null
             logI("Whisper AsrModule successfully loaded in ${initLatencyMs}ms")
             return true
         } catch (t: Throwable) {
             lastError = "Failed to load AsrModule: ${t.message}"
+            engineState = WhisperEngineState.ERROR
             logE(lastError!!, t)
             isModuleLoaded = false
             asrModule = null
@@ -124,8 +153,10 @@ class WhisperSttEngine(
         language: String = "hi",
         maxTokens: Long = 128L
     ): WhisperInferenceResult = withContext(Dispatchers.IO) {
+        val normalizedLanguage = WhisperDecoder.normalizeLanguageCode(language)
+        val requestGeneration = sessionGeneration.get()
         inferenceMutex.withLock {
-            if (!wavFile.exists() || wavFile.length() < 44L) {
+            if (requestGeneration != sessionGeneration.get()) {
                 return@withContext WhisperInferenceResult(
                     text = "",
                     latencyMs = 0L,
@@ -134,7 +165,23 @@ class WhisperSttEngine(
                     tokensGenerated = 0,
                     tokensPerSecond = 0f,
                     isSuccess = false,
-                    errorMessage = "WAV file does not exist or is empty"
+                    errorMessage = "Transcription cancelled by newer session",
+                    language = normalizedLanguage,
+                    state = engineState
+                )
+            }
+            if (!WhisperAudioProcessor.isValidWavFile(wavFile)) {
+                return@withContext WhisperInferenceResult(
+                    text = "",
+                    latencyMs = 0L,
+                    audioDurationMs = 0L,
+                    realTimeFactor = 0f,
+                    tokensGenerated = 0,
+                    tokensPerSecond = 0f,
+                    isSuccess = false,
+                    errorMessage = "WAV file missing, empty, or invalid RIFF/WAVE header",
+                    language = normalizedLanguage,
+                    state = engineState
                 )
             }
 
@@ -149,7 +196,9 @@ class WhisperSttEngine(
                         tokensGenerated = 0,
                         tokensPerSecond = 0f,
                         isSuccess = false,
-                        errorMessage = lastError ?: "Whisper model not initialized"
+                        errorMessage = lastError ?: "Whisper model not initialized",
+                        language = normalizedLanguage,
+                        state = engineState
                     )
                 }
             }
@@ -162,8 +211,12 @@ class WhisperSttEngine(
                 tokensGenerated = 0,
                 tokensPerSecond = 0f,
                 isSuccess = false,
-                errorMessage = "AsrModule reference lost"
+                errorMessage = "AsrModule reference lost",
+                language = normalizedLanguage,
+                state = WhisperEngineState.ERROR
             )
+
+            engineState = WhisperEngineState.TRANSCRIBING
 
             val tokenCount = java.util.concurrent.atomic.AtomicInteger(0)
             val tokenBuffer = StringBuilder()
@@ -218,9 +271,11 @@ class WhisperSttEngine(
                     totalTranscriptions++
                     lastTranscript = cleanedText
                     lastError = null
-                    logI("Whisper transcription completed in ${latencyMs}ms (RTF: ${"%.2f".format(rtf)}x, ${effectiveTokens} tokens): $cleanedText")
+                    engineState = WhisperEngineState.LOADED
+                    logI("Whisper transcription completed in ${latencyMs}ms (lang=$normalizedLanguage, RTF=${"%.2f".format(rtf)}x, tokens=$effectiveTokens, chars=${cleanedText.length})")
                 } else {
                     lastError = callbackError ?: if (cleanedText.isBlank()) "Empty transcription generated" else "Inference failed"
+                    engineState = if (callbackError != null) WhisperEngineState.DEGRADED else WhisperEngineState.LOADED
                     logW("Whisper transcription failed or yielded empty result (isSuccess=false): $lastError")
                 }
 
@@ -232,12 +287,15 @@ class WhisperSttEngine(
                     tokensGenerated = tokens,
                     tokensPerSecond = tokensPerSec,
                     isSuccess = isSuccess,
-                    errorMessage = if (!isSuccess) lastError else null
+                    errorMessage = if (!isSuccess) lastError else null,
+                    language = normalizedLanguage,
+                    state = engineState
                 )
             } catch (t: Throwable) {
                 val elapsedNs = SystemClock.elapsedRealtimeNanos() - startNs
                 val latencyMs = elapsedNs / 1_000_000L
                 lastError = "Inference exception: ${t.message}"
+                engineState = WhisperEngineState.ERROR
                 logE(lastError!!, t)
 
                 WhisperInferenceResult(
@@ -248,7 +306,9 @@ class WhisperSttEngine(
                     tokensGenerated = 0,
                     tokensPerSecond = 0f,
                     isSuccess = false,
-                    errorMessage = lastError
+                    errorMessage = lastError,
+                    language = normalizedLanguage,
+                    state = engineState
                 )
             }
         }
@@ -288,34 +348,39 @@ class WhisperSttEngine(
      */
     @Synchronized
     fun close() {
-        try {
-            asrModule?.close()
-        } catch (e: Exception) {
-            logW("Error closing AsrModule: ${e.message}")
-        } finally {
-            asrModule = null
-            isModuleLoaded = false
-            audioProcessor.cleanupTempFiles()
-            logI("WhisperSttEngine closed and resources released.")
+            try {
+                asrModule?.close()
+            } catch (e: Exception) {
+                logW("Error closing AsrModule: ${e.message}")
+            } finally {
+                sessionGeneration.incrementAndGet()
+                asrModule = null
+                isModuleLoaded = false
+                engineState = WhisperEngineState.UNAVAILABLE
+                audioProcessor.reset()
+                audioProcessor.cleanupTempFiles()
+                logI("WhisperSttEngine closed and resources released.")
+            }
         }
-    }
 
-    fun getDiagnostics(): WhisperDiagnostics {
-        return WhisperDiagnostics(
-            isModelLoaded = isModuleLoaded,
-            modelSizeBytes = if (modelManager.modelFile.exists()) modelManager.modelFile.length() else 0L,
-            modelFileName = modelManager.modelFile.name,
-            hasPreprocessor = modelManager.preprocessorFile.exists(),
-            hasTokenizer = modelManager.tokenizerFile.exists(),
-            lastInferenceLatencyMs = lastInferenceLatencyMs,
-            audioDurationMs = lastAudioDurationMs,
-            realTimeFactor = lastRtf,
-            tokensGenerated = lastTokensGenerated,
-            tokensPerSecond = lastTokensPerSec,
-            totalTranscriptions = totalTranscriptions,
-            activeEngine = ENGINE_NAME,
-            lastTranscript = lastTranscript,
-            lastError = lastError
-        )
-    }
+        fun getDiagnostics(): WhisperDiagnostics {
+            return WhisperDiagnostics(
+                isModelLoaded = isModuleLoaded,
+                modelSizeBytes = if (modelManager.modelFile.exists()) modelManager.modelFile.length() else 0L,
+                modelFileName = modelManager.modelFile.name,
+                hasPreprocessor = modelManager.preprocessorFile.exists(),
+                hasTokenizer = modelManager.tokenizerFile.exists(),
+                lastInferenceLatencyMs = lastInferenceLatencyMs,
+                audioDurationMs = lastAudioDurationMs,
+                realTimeFactor = lastRtf,
+                tokensGenerated = lastTokensGenerated,
+                tokensPerSecond = lastTokensPerSec,
+                totalTranscriptions = totalTranscriptions,
+                activeEngine = ENGINE_NAME,
+                lastTranscript = lastTranscript,
+                lastError = lastError,
+                state = engineState,
+                initLatencyMs = initLatencyMs
+            )
+        }
 }

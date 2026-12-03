@@ -237,6 +237,40 @@ class WhisperModelManager(private val context: Context) {
     }
 
     /**
+     * Checks ExecuTorch FlatBuffer magic ("ET12" at bytes 4..7) before native JNI load.
+     */
+    fun hasValidExecuTorchMagic(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 1024L) return false
+        return try {
+            val header = ByteArray(16)
+            val read = file.inputStream().use { it.read(header) }
+            read >= 8 &&
+                header[4] == 0x45.toByte() && // 'E'
+                header[5] == 0x54.toByte() && // 'T'
+                header[6] == 0x31.toByte() && // '1'
+                header[7] == 0x32.toByte()    // '2'
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Validates asset presence, minimum bounds, and ET12 magic headers before native load.
+     */
+    fun validateAssetsForNativeLoad(): Pair<Boolean, String?> {
+        if (!isReady()) {
+            return false to "Whisper model assets missing (model, preprocessor, or tokenizer)"
+        }
+        if (!hasValidExecuTorchMagic(modelFile)) {
+            return false to "Whisper model failed ET12 FlatBuffer header check: ${modelFile.name}"
+        }
+        if (!hasValidExecuTorchMagic(preprocessorFile)) {
+            return false to "Whisper preprocessor failed ET12 FlatBuffer header check: ${preprocessorFile.name}"
+        }
+        return true to null
+    }
+
+    /**
      * Imports a file from an Android content Uri into the whisper directory.
      */
     suspend fun importFromUri(uri: Uri, targetFileName: String): Result<File> = withContext(Dispatchers.IO) {
