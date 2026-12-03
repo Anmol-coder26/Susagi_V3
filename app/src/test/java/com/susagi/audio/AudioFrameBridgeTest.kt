@@ -235,4 +235,49 @@ class AudioFrameBridgeTest {
         localPipeline.stop()
         remotePipeline.stop()
     }
+
+    @Test
+    fun testInvalidateSession_rejectsLateCallbacksAndMalformedBeforeMixingDoesNotSuppressFallback() = runBlocking {
+        var clockNow = 1000L
+        val localPipeline = AudioFramePipeline("local") {}
+        val remotePipeline = AudioFramePipeline("remote") {}
+        localPipeline.start()
+        remotePipeline.start()
+
+        val bridge = AudioFrameBridge(localPipeline, remotePipeline).apply {
+            monotonicClockMs = { clockNow }
+        }
+        bridge.resetSession(10L)
+
+        // 1. Malformed before-mixing frame (invalid sample rate 0) must NOT suppress valid fallback
+        val frame = ByteBuffer.allocateDirect(320)
+        frame.put(ByteArray(320) { 1 })
+        frame.flip()
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 0, frame, 0L, 0, 0)
+        assertEquals(1L, remotePipeline.invalidFramesCount)
+
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, remotePipeline.validFramesCount)
+
+        // 2. Invalidate session on hang-up -> late callbacks must be rejected
+        bridge.invalidateSession()
+        frame.position(0)
+        bridge.onRecordAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        frame.position(0)
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 16000, frame, 0L, 0, 0)
+
+        assertEquals(0L, localPipeline.validFramesCount)
+        assertEquals(1L, remotePipeline.validFramesCount)
+
+        // 3. Rapid restart with new session ID accepts new frames cleanly
+        val session2 = bridge.resetSession(11L)
+        assertEquals(11L, session2)
+        frame.position(0)
+        bridge.onRecordAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, localPipeline.validFramesCount)
+
+        localPipeline.stop()
+        remotePipeline.stop()
+    }
 }

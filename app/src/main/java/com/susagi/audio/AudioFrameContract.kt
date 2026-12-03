@@ -53,6 +53,55 @@ data class AudioFramePacket(
     }
 }
 
+/**
+ * Session-aware normalized 16kHz mono PCM16 audio chunk emitted by [AudioFramePipeline]
+ * after off-thread resampling, accumulation, and participant/session boundary enforcement.
+ */
+data class NormalizedAudioChunk(
+    val sessionId: Long,
+    val source: AudioSource,
+    val participantUid: Int? = null,
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val durationMs: Long,
+    val sequenceStart: Long,
+    val sequenceEnd: Long,
+    val discontinuity: Boolean = false,
+    val isMixedFallback: Boolean = false,
+    val pcmBytes: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is NormalizedAudioChunk) return false
+        return sessionId == other.sessionId &&
+            source == other.source &&
+            participantUid == other.participantUid &&
+            startTimestampMs == other.startTimestampMs &&
+            endTimestampMs == other.endTimestampMs &&
+            durationMs == other.durationMs &&
+            sequenceStart == other.sequenceStart &&
+            sequenceEnd == other.sequenceEnd &&
+            discontinuity == other.discontinuity &&
+            isMixedFallback == other.isMixedFallback &&
+            pcmBytes.contentEquals(other.pcmBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = sessionId.hashCode()
+        result = 31 * result + source.hashCode()
+        result = 31 * result + (participantUid ?: 0)
+        result = 31 * result + startTimestampMs.hashCode()
+        result = 31 * result + endTimestampMs.hashCode()
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + sequenceStart.hashCode()
+        result = 31 * result + sequenceEnd.hashCode()
+        result = 31 * result + discontinuity.hashCode()
+        result = 31 * result + isMixedFallback.hashCode()
+        result = 31 * result + pcmBytes.contentHashCode()
+        return result
+    }
+}
+
 data class AudioPipelineMetrics(
     val sessionId: Long,
     val framesReceived: Long,

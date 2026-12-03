@@ -24,6 +24,7 @@ class AudioFrameBridge(
 
     internal var monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 
+    private val isSessionActive = AtomicBoolean(true)
     private val hasReceivedBeforeMixing = AtomicBoolean(false)
     private val lastBeforeMixingTimestampMs = AtomicLong(0L)
     private val sessionId = AtomicLong(1L)
@@ -37,8 +38,7 @@ class AudioFrameBridge(
 
         /**
          * Safely extracts an independent, deep-copied PCM byte array from Agora's native ByteBuffer.
-         * Decouples caller buffer memory from downstream queues, ensuring subsequent native mutations
-         * cannot corrupt speech recognition or VAD processing.
+         * Enforces safe arithmetic and frame alignment so partial/misaligned frames are rejected.
          */
         fun extractOwnedPcm(
             buffer: ByteBuffer?,
@@ -49,16 +49,21 @@ class AudioFrameBridge(
             if (buffer == null || samplesPerChannel <= 0 || channels !in 1..2 || bytesPerSample != 2) {
                 return null
             }
-            val expectedBytes = samplesPerChannel * channels * bytesPerSample
+            val frameBytes = channels * bytesPerSample
+            val expectedBytesLong = samplesPerChannel.toLong() * frameBytes.toLong()
+            if (expectedBytesLong <= 0L || expectedBytesLong > Int.MAX_VALUE.toLong()) {
+                return null
+            }
             return try {
                 val dup = buffer.duplicate()
                 dup.position(0)
                 val available = dup.remaining()
-                val readLength = minOf(expectedBytes, available)
-                if (readLength <= 0) return null
+                val rawLength = minOf(expectedBytesLong.toInt(), available)
+                val alignedLength = rawLength - (rawLength % frameBytes)
+                if (alignedLength <= 0) return null
 
-                val ownedBytes = ByteArray(readLength)
-                dup.get(ownedBytes, 0, readLength)
+                val ownedBytes = ByteArray(alignedLength)
+                dup.get(ownedBytes, 0, alignedLength)
                 ownedBytes
             } catch (e: Exception) {
                 null
@@ -67,7 +72,7 @@ class AudioFrameBridge(
     }
 
     /**
-     * Resets per-call session state to prevent stale audio or permanent fallback suppression across calls.
+     * Starts or resets a call-protection session with a fresh session ID.
      */
     fun resetSession(newSessionId: Long = sessionId.incrementAndGet()): Long {
         sessionId.set(newSessionId)
@@ -79,10 +84,25 @@ class AudioFrameBridge(
         lastRemoteWasFallback = false
         localPipeline.setSessionId(newSessionId)
         remotePipeline.setSessionId(newSessionId)
+        isSessionActive.set(true)
         return newSessionId
     }
 
+    /**
+     * Invalidates the active session on hang-up / consent withdrawal so late native callbacks are rejected.
+     */
+    fun invalidateSession() {
+        isSessionActive.set(false)
+        hasReceivedBeforeMixing.set(false)
+        lastBeforeMixingTimestampMs.set(0L)
+        lastRemoteUid = 0
+        lastRemoteWasFallback = false
+        localPipeline.invalidateSession()
+        remotePipeline.invalidateSession()
+    }
+
     fun currentSessionId(): Long = sessionId.get()
+    fun isSessionActive(): Boolean = isSessionActive.get()
 
     override fun onRecordAudioFrame(
         channelId: String?,
@@ -95,6 +115,8 @@ class AudioFrameBridge(
         renderTimeMs: Long,
         avSyncType: Int
     ): Boolean {
+        if (!isSessionActive.get()) return true
+        val activeSession = sessionId.get()
         if (samplesPerSec !in 8000..48000 || channels !in 1..2 || bytesPerSample != 2 || buffer == null) {
             localPipeline.recordInvalidFrame()
             return true
@@ -104,7 +126,7 @@ class AudioFrameBridge(
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
                 val packet = AudioFramePacket(
-                    sessionId = sessionId.get(),
+                    sessionId = activeSession,
                     source = AudioSource.LOCAL,
                     participantUid = null,
                     monotonicTimestampMs = monotonicClockMs(),
@@ -138,17 +160,8 @@ class AudioFrameBridge(
         avSyncType: Int,
         is_mute: Int
     ): Boolean {
-        val nowMs = monotonicClockMs()
-        hasReceivedBeforeMixing.set(true)
-        lastBeforeMixingTimestampMs.set(nowMs)
-        val uidChanged = uid != lastRemoteUid && uid != 0
-        if (uidChanged) {
-            lastRemoteUid = uid
-            onRemoteUidDetected?.invoke(uid)
-        }
-        val discontinuity = lastRemoteWasFallback || uidChanged
-        lastRemoteWasFallback = false
-
+        if (!isSessionActive.get()) return true
+        val activeSession = sessionId.get()
         if (samplesPerSec !in 8000..48000 || channels !in 1..2 || bytesPerSample != 2 || buffer == null) {
             remotePipeline.recordInvalidFrame()
             return true
@@ -157,8 +170,20 @@ class AudioFrameBridge(
         try {
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
+                val nowMs = monotonicClockMs()
+                // Only valid preferred-source frames refresh the before-mixing availability timestamp.
+                hasReceivedBeforeMixing.set(true)
+                lastBeforeMixingTimestampMs.set(nowMs)
+                val uidChanged = uid != lastRemoteUid && uid != 0
+                if (uidChanged) {
+                    lastRemoteUid = uid
+                    onRemoteUidDetected?.invoke(uid)
+                }
+                val discontinuity = lastRemoteWasFallback || uidChanged
+                lastRemoteWasFallback = false
+
                 val packet = AudioFramePacket(
-                    sessionId = sessionId.get(),
+                    sessionId = activeSession,
                     source = AudioSource.REMOTE,
                     participantUid = if (uid != 0) uid else null,
                     monotonicTimestampMs = nowMs,
@@ -190,9 +215,11 @@ class AudioFrameBridge(
         renderTimeMs: Long,
         avSyncType: Int
     ): Boolean {
+        if (!isSessionActive.get()) return true
+        val activeSession = sessionId.get()
         val nowMs = monotonicClockMs()
         val lastBeforeMixing = lastBeforeMixingTimestampMs.get()
-        // Suppress mixed playback while before-mixing is actively delivering frames;
+        // Suppress mixed playback while before-mixing is actively delivering valid frames;
         // allow controlled fallback if before-mixing has been silent past BEFORE_MIXING_GRACE_MS.
         if (hasReceivedBeforeMixing.get() && (nowMs - lastBeforeMixing) < BEFORE_MIXING_GRACE_MS) {
             return true
@@ -203,14 +230,13 @@ class AudioFrameBridge(
             return true
         }
 
-        val switchedToFallback = !lastRemoteWasFallback && hasReceivedBeforeMixing.get()
-        lastRemoteWasFallback = true
-
         try {
             val ownedBytes = extractOwnedPcm(buffer, samplesPerChannel, channels, bytesPerSample)
             if (ownedBytes != null && ownedBytes.isNotEmpty()) {
+                val switchedToFallback = !lastRemoteWasFallback && hasReceivedBeforeMixing.get()
+                lastRemoteWasFallback = true
                 val packet = AudioFramePacket(
-                    sessionId = sessionId.get(),
+                    sessionId = activeSession,
                     source = AudioSource.REMOTE,
                     participantUid = null,
                     monotonicTimestampMs = nowMs,

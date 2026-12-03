@@ -7,7 +7,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -17,13 +16,15 @@ import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
 /**
  * AudioFramePipeline
  *
- * Normalizes, resamples, and repacketizes PCM audio into exact 100ms chunks (3,200 bytes @ 16kHz mono PCM16).
- * Safe, bounded, and non-blocking when called from real-time audio threads.
+ * Non-blocking audio ingestion + background resampling, downmixing, and 100ms chunking
+ * (3,200 bytes @ 16kHz mono PCM16). Preserves session, participant, timestamp, and discontinuity
+ * metadata end-to-end without performing resampling or accumulation on the RTC callback thread.
  */
 class AudioFramePipeline(
     val label: String,                               // "local" or "remote"
@@ -31,10 +32,18 @@ class AudioFramePipeline(
     queueCapacityChunks: Int = 30,                   // ~3 seconds max queue depth
     private val onChunkReady: suspend (ByteArray) -> Unit
 ) {
+    var onNormalizedChunkReady: (suspend (NormalizedAudioChunk) -> Unit)? = null
+
+    private val sourceTag: AudioSource =
+        if (label.contains("remote", ignoreCase = true)) AudioSource.REMOTE else AudioSource.LOCAL
+
     private val resampler = PcmResampler(targetSampleRate = 16000)
-    private val queue = ArrayBlockingQueue<ByteArray>(queueCapacityChunks)
+    private val ingestionQueue = ArrayBlockingQueue<AudioFramePacket>(maxOf(queueCapacityChunks * 4, 64))
+    private val outputQueue = ArrayBlockingQueue<NormalizedAudioChunk>(queueCapacityChunks)
     private val accumulator = ByteArrayOutputStream(chunkBytes * 2)
     private val running = AtomicBoolean(false)
+    private val sessionInvalidated = AtomicBoolean(false)
+    private var workerJob: Job? = null
     private var senderJob: Job? = null
     private var statsJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -51,14 +60,53 @@ class AudioFramePipeline(
     @Volatile var latestRms: Double = 0.0; private set
     @Volatile private var activeSessionId: Long = 0L
 
+    private val fallbackSequence = AtomicLong(0L)
     private var firstFrameLogged = false
     private var zeroRmsConsecutiveSeconds = 0
 
+    // Current segment metadata tracked on the background worker thread
+    private var currentSegSessionId: Long = 0L
+    private var currentSegUid: Int? = null
+    private var currentSegMixedFallback: Boolean = false
+    private var currentSegStartTsMs: Long = 0L
+    private var currentSegEndTsMs: Long = 0L
+    private var currentSegSeqStart: Long = 0L
+    private var currentSegSeqEnd: Long = 0L
+    private var pendingDiscontinuity: Boolean = false
+
     fun setSessionId(sessionId: Long) {
+        sessionInvalidated.set(false)
         activeSessionId = sessionId
-        synchronized(accumulator) { accumulator.reset() }
+        ingestionQueue.clear()
+        outputQueue.clear()
+        synchronized(accumulator) {
+            accumulator.reset()
+            resetSegmentMetadata()
+        }
         resampler.reset()
-        queue.clear()
+    }
+
+    fun invalidateSession() {
+        sessionInvalidated.set(true)
+        activeSessionId = -1L
+        ingestionQueue.clear()
+        outputQueue.clear()
+        synchronized(accumulator) {
+            accumulator.reset()
+            resetSegmentMetadata()
+        }
+        resampler.reset()
+    }
+
+    private fun resetSegmentMetadata() {
+        currentSegSessionId = 0L
+        currentSegUid = null
+        currentSegMixedFallback = false
+        currentSegStartTsMs = 0L
+        currentSegEndTsMs = 0L
+        currentSegSeqStart = 0L
+        currentSegSeqEnd = 0L
+        pendingDiscontinuity = false
     }
 
     fun metricsSnapshot(): AudioPipelineMetrics = AudioPipelineMetrics(
@@ -67,7 +115,7 @@ class AudioFramePipeline(
         validFrames = validFramesCount,
         invalidFrames = invalidFramesCount,
         staleSessionFrames = staleSessionFramesCount,
-        queueDepth = queue.size,
+        queueDepth = outputQueue.size + ingestionQueue.size,
         droppedChunks = droppedChunks,
         sentChunks = sentChunks,
         audioDurationReceivedMs = audioDurationReceivedMs,
@@ -83,6 +131,7 @@ class AudioFramePipeline(
 
     fun start() {
         if (running.getAndSet(true)) return
+        sessionInvalidated.set(false)
         firstFrameLogged = false
         receivedFramesCount = 0
         validFramesCount = 0
@@ -94,16 +143,37 @@ class AudioFramePipeline(
         lastFrameTimestampMs = 0
         zeroRmsConsecutiveSeconds = 0
         resampler.reset()
-        synchronized(accumulator) { accumulator.reset() }
-        queue.clear()
+        synchronized(accumulator) {
+            accumulator.reset()
+            resetSegmentMetadata()
+        }
+        ingestionQueue.clear()
+        outputQueue.clear()
+
+        workerJob = scope.launch {
+            while (isActive && running.get()) {
+                val packet = ingestionQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                if (sessionInvalidated.get()) continue
+                if (activeSessionId > 0L && packet.sessionId > 0L && packet.sessionId != activeSessionId) {
+                    staleSessionFramesCount++
+                    continue
+                }
+                processPacketOnWorker(packet)
+            }
+        }
 
         senderJob = scope.launch {
             while (isActive && running.get()) {
-                val chunk = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                val chunk = outputQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                if (sessionInvalidated.get()) continue
+                if (activeSessionId > 0L && chunk.sessionId > 0L && chunk.sessionId != activeSessionId) {
+                    continue
+                }
                 try {
-                    val rms = calculateRms(chunk)
+                    val rms = calculateRms(chunk.pcmBytes)
                     latestRms = rms
-                    onChunkReady(chunk)
+                    onNormalizedChunkReady?.invoke(chunk)
+                    onChunkReady(chunk.pcmBytes)
                     sentChunks++
                     lastSendError = null
                 } catch (e: Exception) {
@@ -139,32 +209,59 @@ class AudioFramePipeline(
 
     fun stop() {
         running.set(false)
+        workerJob?.cancel()
         senderJob?.cancel()
         statsJob?.cancel()
-        synchronized(accumulator) { accumulator.reset() }
-        queue.clear()
+        ingestionQueue.clear()
+        outputQueue.clear()
+        synchronized(accumulator) {
+            accumulator.reset()
+            resetSegmentMetadata()
+        }
         resampler.reset()
     }
 
+    /**
+     * Non-blocking RTC callback entry point: validates metadata and enqueues owned [AudioFramePacket].
+     */
     fun onAudioFrame(packet: AudioFramePacket) {
-        if (!running.get()) return
-        if (activeSessionId != 0L && packet.sessionId != 0L && packet.sessionId != activeSessionId) {
+        if (!running.get() || sessionInvalidated.get()) return
+        if (activeSessionId > 0L && packet.sessionId > 0L && packet.sessionId != activeSessionId) {
             staleSessionFramesCount++
             return
         }
+        receivedFramesCount++
+        val frameAlign = packet.channels * 2
+        if (packet.sampleRate !in 8000..48000 ||
+            packet.channels !in 1..2 ||
+            packet.pcmBytes.isEmpty() ||
+            (packet.pcmBytes.size % frameAlign) != 0
+        ) {
+            invalidFramesCount++
+            return
+        }
+        validFramesCount++
         lastFrameTimestampMs = packet.monotonicTimestampMs
-        onRawPcm(
-            data = packet.pcmBytes,
-            offset = 0,
-            length = packet.pcmBytes.size,
-            sampleRate = packet.sampleRate,
-            channels = packet.channels
-        )
+        audioDurationReceivedMs += (packet.pcmBytes.size.toLong() * 1000L) /
+            (packet.sampleRate.toLong() * packet.channels.toLong() * 2L)
+
+        if (!firstFrameLogged) {
+            firstFrameLogged = true
+            CallDiagnostics.log(
+                "PCM",
+                "[$label] First frame received: length=${packet.pcmBytes.size} bytes, rate=${packet.sampleRate} Hz, ch=${packet.channels}"
+            )
+        }
+
+        if (!ingestionQueue.offer(packet)) {
+            ingestionQueue.poll()
+            ingestionQueue.offer(packet)
+            droppedChunks++
+        }
     }
 
     /**
-     * Ingest raw PCM data from audio callback.
-     * Thread-safe, non-blocking. Performs normalization, resampling, and 100ms slicing.
+     * Backward-compatible raw PCM ingestion: copies slice and delegates to [onAudioFrame].
      */
     fun onRawPcm(
         data: ByteArray,
@@ -173,43 +270,98 @@ class AudioFramePipeline(
         sampleRate: Int = 16000,
         channels: Int = 1
     ) {
-        if (!running.get() || length <= 0) return
-        receivedFramesCount++
-        if (sampleRate !in 8000..48000 || channels !in 1..2) {
+        if (!running.get() || sessionInvalidated.get()) return
+        if (offset < 0 || length <= 0 || offset + length > data.size || sampleRate !in 8000..48000 || channels !in 1..2) {
+            receivedFramesCount++
             invalidFramesCount++
             return
         }
-        validFramesCount++
-        audioDurationReceivedMs += (length.toLong() * 1000L) / (sampleRate.toLong() * channels.toLong() * 2L)
-
-        if (!firstFrameLogged) {
-            firstFrameLogged = true
-            CallDiagnostics.log("PCM", "[$label] First frame received: length=$length bytes, rate=$sampleRate Hz, ch=$channels")
+        val frameAlign = channels * 2
+        if (length % frameAlign != 0) {
+            receivedFramesCount++
+            invalidFramesCount++
+            return
         }
+        val ownedCopy = data.copyOfRange(offset, offset + length)
+        val packet = AudioFramePacket(
+            sessionId = if (activeSessionId > 0L) activeSessionId else 0L,
+            source = sourceTag,
+            participantUid = null,
+            monotonicTimestampMs = System.nanoTime() / 1_000_000L,
+            sequenceNumber = fallbackSequence.incrementAndGet(),
+            sampleRate = sampleRate,
+            channels = channels,
+            pcmBytes = ownedCopy
+        )
+        onAudioFrame(packet)
+    }
 
-        // 1. Resample & downmix to 16kHz mono PCM16 bytes
-        val normalizedBytes = resampler.resample(data, offset, length, sampleRate, channels)
-        if (normalizedBytes.isEmpty()) return
-
-        // 2. Accumulate and carve into 100ms chunks (3,200 bytes)
+    private fun processPacketOnWorker(packet: AudioFramePacket) {
         synchronized(accumulator) {
+            // Do not concatenate audio across different sessions, participants, fallback switches, or discontinuities
+            val boundaryChanged = accumulator.size() > 0 && (
+                currentSegSessionId != packet.sessionId ||
+                    currentSegUid != packet.participantUid ||
+                    currentSegMixedFallback != packet.isMixedFallback ||
+                    packet.discontinuity
+                )
+            if (boundaryChanged) {
+                accumulator.reset()
+                resampler.reset()
+                pendingDiscontinuity = true
+                currentSegStartTsMs = 0L
+            }
+
+            val normalizedBytes = resampler.resample(packet.pcmBytes, 0, packet.pcmBytes.size, packet.sampleRate, packet.channels)
+            if (normalizedBytes.isEmpty()) return
+
+            if (accumulator.size() == 0) {
+                currentSegSessionId = packet.sessionId
+                currentSegUid = packet.participantUid
+                currentSegMixedFallback = packet.isMixedFallback
+                currentSegStartTsMs = packet.monotonicTimestampMs
+                currentSegSeqStart = packet.sequenceNumber
+                if (packet.discontinuity) pendingDiscontinuity = true
+            }
+            currentSegEndTsMs = packet.monotonicTimestampMs
+            currentSegSeqEnd = packet.sequenceNumber
+
             accumulator.write(normalizedBytes)
             val buf = accumulator.toByteArray()
             var start = 0
+            val chunkDurationMs = (chunkBytes.toLong() * 1000L) / 32000L
             while (buf.size - start >= chunkBytes) {
-                val chunk = buf.copyOfRange(start, start + chunkBytes)
+                val pcmChunk = buf.copyOfRange(start, start + chunkBytes)
                 start += chunkBytes
 
-                if (!queue.offer(chunk)) {
-                    // Queue full under network congestion: drop oldest chunk to maintain real-time posture
-                    queue.poll()
-                    queue.offer(chunk)
+                val normalizedChunk = NormalizedAudioChunk(
+                    sessionId = currentSegSessionId,
+                    source = packet.source,
+                    participantUid = currentSegUid,
+                    startTimestampMs = currentSegStartTsMs,
+                    endTimestampMs = maxOf(currentSegEndTsMs, currentSegStartTsMs + chunkDurationMs),
+                    durationMs = chunkDurationMs,
+                    sequenceStart = currentSegSeqStart,
+                    sequenceEnd = currentSegSeqEnd,
+                    discontinuity = pendingDiscontinuity,
+                    isMixedFallback = currentSegMixedFallback,
+                    pcmBytes = pcmChunk
+                )
+                pendingDiscontinuity = false
+                currentSegStartTsMs = normalizedChunk.endTimestampMs
+                currentSegSeqStart = currentSegSeqEnd
+
+                if (!outputQueue.offer(normalizedChunk)) {
+                    outputQueue.poll()
+                    outputQueue.offer(normalizedChunk)
                     droppedChunks++
                 }
             }
             val remainder = buf.copyOfRange(start, buf.size)
             accumulator.reset()
-            accumulator.write(remainder)
+            if (remainder.isNotEmpty()) {
+                accumulator.write(remainder)
+            }
         }
     }
 

@@ -97,4 +97,60 @@ class AudioFramePipelineTest {
 
         pipeline.stop()
     }
+
+    @Test
+    fun testNormalizedChunks_preserveMetadataAndIsolateParticipantBoundaries() = runBlocking {
+        val normalizedChunks = CopyOnWriteArrayList<NormalizedAudioChunk>()
+        val pipeline = AudioFramePipeline(
+            label = "remote",
+            chunkBytes = 3200,
+            queueCapacityChunks = 10
+        ) {}
+        pipeline.onNormalizedChunkReady = { chunk ->
+            normalizedChunks.add(chunk)
+        }
+
+        pipeline.start()
+        pipeline.setSessionId(42L)
+
+        // Push 1600 bytes (50ms) from participant UID 101 -> incomplete chunk, held in accumulator
+        pipeline.onAudioFrame(
+            AudioFramePacket(
+                sessionId = 42L,
+                source = AudioSource.REMOTE,
+                participantUid = 101,
+                monotonicTimestampMs = 1000L,
+                sequenceNumber = 1L,
+                sampleRate = 16000,
+                channels = 1,
+                pcmBytes = ByteArray(1600) { 1 }
+            )
+        )
+
+        // Push 3200 bytes (100ms) from a DIFFERENT participant UID 202 -> must NOT concatenate with UID 101's 1600 bytes
+        pipeline.onAudioFrame(
+            AudioFramePacket(
+                sessionId = 42L,
+                source = AudioSource.REMOTE,
+                participantUid = 202,
+                monotonicTimestampMs = 1050L,
+                sequenceNumber = 2L,
+                sampleRate = 16000,
+                channels = 1,
+                pcmBytes = ByteArray(3200) { 2 }
+            )
+        )
+
+        delay(200)
+
+        assertEquals(1, normalizedChunks.size)
+        val emitted = normalizedChunks[0]
+        assertEquals(42L, emitted.sessionId)
+        assertEquals(AudioSource.REMOTE, emitted.source)
+        assertEquals(202, emitted.participantUid)
+        assertTrue("Participant boundary change must flag discontinuity", emitted.discontinuity)
+        assertTrue("Emitted chunk must contain only UID 202 bytes", emitted.pcmBytes.all { it == 2.toByte() })
+
+        pipeline.stop()
+    }
 }
