@@ -30,7 +30,7 @@ class ContextualPhishingUnificationTest {
         val warning = "Never verify or share your 6-digit OTP code with anyone claiming to be from your bank."
 
         val barrier = SafetyBarrier.analyzeMessage(warning)
-        assertEquals(Risk.LOW, barrier.risk)
+        assertEquals("Unexpected barrier evidence: ${barrier.evidence}", Risk.LOW, barrier.risk)
 
         val report = KeywordScorer.score(warning)
         assertEquals(RiskStatus.Low, report.status)
