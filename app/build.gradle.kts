@@ -5,7 +5,53 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
+}
+
+val hasCommonGoogleServices = listOf(
+    "google-services.json",
+    "src/main/google-services.json"
+).any { project.file(it).exists() }
+val hasDebugGoogleServices = hasCommonGoogleServices ||
+    project.file("src/debug/google-services.json").exists()
+val hasReleaseGoogleServices = hasCommonGoogleServices ||
+    project.file("src/release/google-services.json").exists()
+
+val requestedTasks = gradle.startParameter.taskNames.map { it.lowercase() }
+val requestsRelease = requestedTasks.any { it.contains("release") }
+val requestsDebug = requestedTasks.any { it.contains("debug") }
+val requestsUnspecifiedOrIdeSync = requestedTasks.isEmpty() || (!requestsDebug && !requestsRelease)
+
+val shouldApplyGoogleServices = when {
+    hasDebugGoogleServices && hasReleaseGoogleServices -> true
+    !hasDebugGoogleServices && !hasReleaseGoogleServices -> false
+    requestsDebug && !requestsRelease -> hasDebugGoogleServices
+    requestsRelease && !requestsDebug -> hasReleaseGoogleServices
+    requestsUnspecifiedOrIdeSync -> hasDebugGoogleServices || hasReleaseGoogleServices
+    else -> true
+}
+if (shouldApplyGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
+    tasks.configureEach {
+        if (name == "processDebugGoogleServices" && !hasDebugGoogleServices) {
+            actions.clear()
+            doFirst { outputs.files.forEach { it.mkdirs() } }
+        } else if (name == "processReleaseGoogleServices" && !hasReleaseGoogleServices) {
+            actions.clear()
+            doFirst { outputs.files.forEach { it.mkdirs() } }
+        }
+    }
+}
+if (!hasDebugGoogleServices) {
+    logger.warn(
+        "NOTICE: Debug google-services.json not found. Debug Firebase Auth/FCM features " +
+            "will report NOT_CONFIGURED at runtime until provisioned."
+    )
+}
+if (!hasReleaseGoogleServices) {
+    logger.warn(
+        "NOTICE: Release google-services.json not found. Release Firebase Auth/FCM features " +
+            "will report NOT_CONFIGURED at runtime until provisioned."
+    )
 }
 
 val localProperties = Properties().apply {
@@ -13,6 +59,21 @@ val localProperties = Properties().apply {
     if (localFile.exists()) {
         load(localFile.inputStream())
     }
+}
+
+fun resolveConfigValue(key: String, defaultValue: String = ""): String {
+    val prop = localProperties.getProperty(key)
+    if (!prop.isNullOrBlank()) return prop.trim()
+    val env = System.getenv(key)
+    if (!env.isNullOrBlank()) return env.trim()
+    return defaultValue
+}
+
+fun buildConfigStringLiteral(value: String): String {
+    val escaped = value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+    return "\"$escaped\""
 }
 
 android {
@@ -30,44 +91,44 @@ android {
         versionName = "3.0.0"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
 
-        val geminiKey = localProperties.getProperty("GEMINI_API_KEY") ?: ""
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        val geminiKey = resolveConfigValue("GEMINI_API_KEY")
+        buildConfigField("String", "GEMINI_API_KEY", buildConfigStringLiteral(geminiKey))
 
-        val geminiModel = localProperties.getProperty("GEMINI_MODEL")?.ifBlank { "gemini-1.5-flash" } ?: "gemini-1.5-flash"
-        buildConfigField("String", "GEMINI_MODEL", "\"$geminiModel\"")
+        val geminiModel = resolveConfigValue("GEMINI_MODEL", "gemini-1.5-flash")
+        buildConfigField("String", "GEMINI_MODEL", buildConfigStringLiteral(geminiModel))
 
-        val bhashiniStreamingUrl = localProperties.getProperty("BHASHINI_STREAMING_URL") ?: ""
-        buildConfigField("String", "BHASHINI_STREAMING_URL", "\"$bhashiniStreamingUrl\"")
+        val bhashiniStreamingUrl = resolveConfigValue("BHASHINI_STREAMING_URL")
+        buildConfigField("String", "BHASHINI_STREAMING_URL", buildConfigStringLiteral(bhashiniStreamingUrl))
 
-        val agoraAppId = localProperties.getProperty("AGORA_APP_ID") ?: System.getenv("AGORA_APP_ID") ?: ""
-        buildConfigField("String", "AGORA_APP_ID", "\"$agoraAppId\"")
+        val agoraAppId = resolveConfigValue("AGORA_APP_ID")
+        buildConfigField("String", "AGORA_APP_ID", buildConfigStringLiteral(agoraAppId))
 
-        val bhashiniUserId = localProperties.getProperty("BHASHINI_USER_ID") ?: ""
-        buildConfigField("String", "BHASHINI_USER_ID", "\"$bhashiniUserId\"")
+        val bhashiniUserId = resolveConfigValue("BHASHINI_USER_ID")
+        buildConfigField("String", "BHASHINI_USER_ID", buildConfigStringLiteral(bhashiniUserId))
 
-        val bhashiniUlcaKey = localProperties.getProperty("BHASHINI_ULCA_API_KEY") ?: ""
-        buildConfigField("String", "BHASHINI_ULCA_API_KEY", "\"$bhashiniUlcaKey\"")
+        val bhashiniUlcaKey = resolveConfigValue("BHASHINI_ULCA_API_KEY")
+        buildConfigField("String", "BHASHINI_ULCA_API_KEY", buildConfigStringLiteral(bhashiniUlcaKey))
 
-        val bhashiniInferenceKey = localProperties.getProperty("BHASHINI_INFERENCE_API_KEY") ?: ""
-        buildConfigField("String", "BHASHINI_INFERENCE_API_KEY", "\"$bhashiniInferenceKey\"")
+        val bhashiniInferenceKey = resolveConfigValue("BHASHINI_INFERENCE_API_KEY")
+        buildConfigField("String", "BHASHINI_INFERENCE_API_KEY", buildConfigStringLiteral(bhashiniInferenceKey))
 
-        val bhashiniPipelineId = localProperties.getProperty("BHASHINI_PIPELINE_ID") ?: ""
-        buildConfigField("String", "BHASHINI_PIPELINE_ID", "\"$bhashiniPipelineId\"")
+        val bhashiniPipelineId = resolveConfigValue("BHASHINI_PIPELINE_ID")
+        buildConfigField("String", "BHASHINI_PIPELINE_ID", buildConfigStringLiteral(bhashiniPipelineId))
 
-        val bhashiniSttEndpoint = localProperties.getProperty("BHASHINI_STT_ENDPOINT") ?: ""
-        buildConfigField("String", "BHASHINI_STT_ENDPOINT", "\"$bhashiniSttEndpoint\"")
+        val bhashiniSttEndpoint = resolveConfigValue("BHASHINI_STT_ENDPOINT")
+        buildConfigField("String", "BHASHINI_STT_ENDPOINT", buildConfigStringLiteral(bhashiniSttEndpoint))
 
-        val bhashiniRestEndpoint = localProperties.getProperty("BHASHINI_REST_ENDPOINT") ?: ""
-        buildConfigField("String", "BHASHINI_REST_ENDPOINT", "\"$bhashiniRestEndpoint\"")
+        val bhashiniRestEndpoint = resolveConfigValue("BHASHINI_REST_ENDPOINT")
+        buildConfigField("String", "BHASHINI_REST_ENDPOINT", buildConfigStringLiteral(bhashiniRestEndpoint))
 
-        val bhashiniTransport = localProperties.getProperty("BHASHINI_TRANSPORT") ?: "B"
-        buildConfigField("String", "BHASHINI_TRANSPORT", "\"$bhashiniTransport\"")
+        val bhashiniTransport = resolveConfigValue("BHASHINI_TRANSPORT", "B")
+        buildConfigField("String", "BHASHINI_TRANSPORT", buildConfigStringLiteral(bhashiniTransport))
 
-        val ablyApiKey = localProperties.getProperty("ABLY_API_KEY") ?: ""
-        buildConfigField("String", "ABLY_API_KEY", "\"$ablyApiKey\"")
+        val ablyApiKey = resolveConfigValue("ABLY_API_KEY")
+        buildConfigField("String", "ABLY_API_KEY", buildConfigStringLiteral(ablyApiKey))
 
-        val backendUrl = localProperties.getProperty("BACKEND_URL") ?: "http://10.0.2.2:3001"
-        buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        val backendUrl = resolveConfigValue("BACKEND_URL", "http://10.0.2.2:3001")
+        buildConfigField("String", "BACKEND_URL", buildConfigStringLiteral(backendUrl))
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -99,11 +160,13 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", hasDebugGoogleServices.toString())
         }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("release")
+            buildConfigField("boolean", "FIREBASE_CONFIGURED", hasReleaseGoogleServices.toString())
 
             // Strict Client Hardening: Prohibit embedding unrestricted cloud API keys into release APKs.
             // Secret-dependent requests (Gemini AI, Bhashini STT) are brokered through the secure backend proxy (BACKEND_URL).

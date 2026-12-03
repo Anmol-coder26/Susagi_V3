@@ -46,8 +46,8 @@ class GuardianFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d("GuardianFCM", "New FCM token: ${token.take(20)}...")
-        CallDiagnostics.log("SIG", "New FCM token generated: ${token.take(15)}...")
+        Log.d("GuardianFCM", "New FCM token received (redacted)")
+        CallDiagnostics.log("SIG", "New FCM token generated (redacted)")
         sendTokenToBackend(token)
     }
 

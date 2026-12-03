@@ -2,7 +2,7 @@ package com.guardian.app.contacts
 
 import android.content.Context
 import android.provider.ContactsContract
-import com.google.firebase.auth.FirebaseAuth
+import com.guardian.app.auth.FirebaseAvailability
 import com.guardian.app.BuildConfig
 import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.LogLevel
@@ -66,7 +66,7 @@ object ContactsManager {
     }
 
     suspend fun lookupGuardianContacts(context: Context, localContacts: List<GuardianContact>): Pair<List<GuardianContact>, List<GuardianContact>> = withContext(Dispatchers.IO) {
-        val user = FirebaseAuth.getInstance().currentUser
+        val user = FirebaseAvailability.getAuthOrNull(context)?.currentUser
         val tokenResult = try {
             user?.getIdToken(true)?.await()
         } catch (e: Exception) {

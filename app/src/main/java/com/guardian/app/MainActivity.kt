@@ -49,18 +49,31 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        try {
-            com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (!task.isSuccessful) {
-                    android.util.Log.w("GuardianFCM", "Fetching FCM token failed", task.exception)
-                    return@addOnCompleteListener
+        val firebaseState = com.guardian.app.auth.FirebaseAvailability.checkState(this)
+        val firebaseMessaging = if (firebaseState == com.guardian.app.auth.ServiceAvailabilityState.AVAILABLE) {
+            com.guardian.app.auth.FirebaseAvailability.getMessagingOrNull(this)
+        } else {
+            null
+        }
+        if (firebaseMessaging == null) {
+            android.util.Log.i(
+                "GuardianFCM",
+                "Skipping FCM token registration ($firebaseState): ${com.guardian.app.auth.FirebaseAvailability.statusMessage(firebaseState)}"
+            )
+        } else {
+            try {
+                firebaseMessaging.token.addOnCompleteListener { task ->
+                    if (!task.isSuccessful) {
+                        android.util.Log.w("GuardianFCM", "Fetching FCM token failed", task.exception)
+                        return@addOnCompleteListener
+                    }
+                    val token = task.result
+                    android.util.Log.d("GuardianFCM", "FCM token refreshed (redacted)")
+                    com.guardian.app.fcm.GuardianFirebaseMessagingService().sendTokenToBackend(token)
                 }
-                val token = task.result
-                android.util.Log.d("GuardianFCM", "Current FCM token: ${token.take(20)}...")
-                com.guardian.app.fcm.GuardianFirebaseMessagingService().sendTokenToBackend(token)
+            } catch (e: Exception) {
+                android.util.Log.e("GuardianFCM", "Firebase messaging init fallback", e)
             }
-        } catch (e: Exception) {
-            android.util.Log.e("GuardianFCM", "Firebase messaging init fallback", e)
         }
         setContent {
             GuardianTheme {
