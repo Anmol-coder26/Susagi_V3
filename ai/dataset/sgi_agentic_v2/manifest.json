@@ -1,0 +1,32 @@
+{
+  "dataset_revision": "sgi_agentic_v2.0",
+  "for_ml_owner": "Harsh",
+  "stable_contract_note": "Group-isolated 80/10/10-style multi-turn trajectory dataset; review_status marked honestly pending human spot-review.",
+  "total_records": 560,
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 315,
+      "families": 9,
+      "sha256": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d"
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 105,
+      "families": 3,
+      "sha256": "f0688bcf59028dd0e5bd7c2c4789c3846d1670ae606f3afed7b8ebd5f3a84a43"
+    },
+    "test": {
+      "file": "test.jsonl",
+      "count": 105,
+      "families": 3,
+      "sha256": "d1426542360b75eef35701bee70137d892bac80b46a057db48477f427b5f2278"
+    },
+    "adversarial": {
+      "file": "adversarial_eval.jsonl",
+      "count": 35,
+      "families": 1,
+      "sha256": "f175a7cf2a5510543a40ca9db5e4a040353a5d057eb9fb15e35db431c0658348"
+    }
+  }
+}

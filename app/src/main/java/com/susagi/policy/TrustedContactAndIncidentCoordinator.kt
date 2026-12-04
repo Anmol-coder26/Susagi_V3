@@ -4,10 +4,13 @@ import com.susagi.correlation.CorrelatedIncident
 import java.util.UUID
 
 /**
- * Exact 7-state delivery lifecycle required for real Trusted Contact messaging (Directive 014 Sec 12).
+ * Exact 9-state delivery & authorization lifecycle required for real Trusted Contact messaging (Directive 017 Part 19).
  * Prevents reporting transport success solely on unverified stubs or HTTP 200 without provider acceptance.
  */
 enum class AlertDeliveryLifecycleState {
+    ALERT_RECOMMENDED,
+    ALERT_AUTHORIZED,
+    PROVIDER_UNCONFIGURED,
     PREPARED,
     QUEUED,
     PROVIDER_ACCEPTED,
@@ -40,14 +43,16 @@ data class ManagedAlertRecord(
 )
 
 /**
- * Coordinated Trusted Contact alert coordinator (does not modify Harsh-owned transport modules).
- * Enforces opt-in, verified consent, revocation, idempotency, cooldown/rate limits, and PII redaction.
+ * Thread-safe Trusted Contact alert coordinator (does not modify Harsh-owned transport modules).
+ * Enforces opt-in, verified consent, revocation, idempotency, cooldown/rate limits, and redaction
+ * across BOTH summary text and detectedSignals.
  */
 class TrustedContactAlertCoordinator(
     private val config: AlertPolicyConfig = AlertPolicyConfig(),
     private val transport: TrustedContactTransport? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val lock = Any()
     private val historyByRecipient = mutableMapOf<String, MutableList<Long>>()
     private val processedIdempotencyKeys = mutableMapOf<String, ManagedAlertRecord>()
 
@@ -55,7 +60,16 @@ class TrustedContactAlertCoordinator(
         return rawText
             .replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
             .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
+            .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[VPA_REDACTED]")
             .take(220)
+    }
+
+    fun sanitizeSignals(signals: List<String>): List<String> {
+        return signals
+            .map { redactSummary(it).trim() }
+            .filter { it.isNotBlank() && it.length <= 64 }
+            .distinct()
+            .take(5)
     }
 
     suspend fun dispatchProtectedAlert(
@@ -65,49 +79,68 @@ class TrustedContactAlertCoordinator(
         rawSummary: String,
         idempotencyKey: String = UUID.randomUUID().toString()
     ): ManagedAlertRecord {
-        processedIdempotencyKeys[idempotencyKey]?.let { return it }
-
-        if (!config.ownerOptInEnabled) {
-            return record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, rawSummary, "OWNER_OPT_IN_DISABLED")
-        }
-        if (recipient.revoked || !recipient.verifiedConsent) {
-            return record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, rawSummary, "RECIPIENT_NOT_CONSENTED_OR_REVOKED")
-        }
-
-        val now = clockMs()
-        val recent = historyByRecipient.getOrPut(recipient.recipientId) { mutableListOf() }
-        recent.removeAll { (now - it) > 3_600_000L }
-        if (recent.any { (now - it) < config.cooldownMs }) {
-            return record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, rawSummary, "DUPLICATE_COOLDOWN_ACTIVE")
-        }
-        if (recent.size >= config.maxAlertsPerHour) {
-            return record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, rawSummary, "HOURLY_RATE_LIMIT_EXCEEDED")
-        }
-
+        val sanitizedSignals = sanitizeSignals(detectedSignals)
         val redacted = redactSummary(rawSummary)
-        val t = transport ?: return record(
-            idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.UNKNOWN, null, redacted, "TRANSPORT_UNCONFIGURED"
-        )
+
+        val activeTransport = transport
+        synchronized(lock) {
+            processedIdempotencyKeys[idempotencyKey]?.let { return it }
+
+            if (!config.ownerOptInEnabled) {
+                return recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, "OWNER_OPT_IN_DISABLED")
+            }
+            if (recipient.revoked || !recipient.verifiedConsent) {
+                return recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, "RECIPIENT_NOT_CONSENTED_OR_REVOKED")
+            }
+
+            val now = clockMs()
+            val recent = historyByRecipient.getOrPut(recipient.recipientId) { mutableListOf() }
+            recent.removeAll { (now - it) > 3_600_000L }
+            if (recent.any { (now - it) < config.cooldownMs }) {
+                return recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, "DUPLICATE_COOLDOWN_ACTIVE")
+            }
+            if (recent.size >= config.maxAlertsPerHour) {
+                return recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, "HOURLY_RATE_LIMIT_EXCEEDED")
+            }
+            if (activeTransport == null) {
+                return recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.PROVIDER_UNCONFIGURED, null, redacted, "TRANSPORT_UNCONFIGURED")
+            }
+            // Reserve slot atomically before suspending network call to prevent concurrent duplicate send race
+            recent.add(now)
+        }
 
         val payload = TrustedContactDispatchPayload(
             recipientId = recipient.recipientId,
-            threatCategory = threatCategory,
-            detectedSignals = detectedSignals.take(5),
+            threatCategory = redactSummary(threatCategory),
+            detectedSignals = sanitizedSignals,
             safeSummary = redacted
         )
-        return when (val outcome = t.sendAlert(payload)) {
-            is TrustedContactDeliveryOutcome.SentVerified -> {
-                recent.add(now)
-                record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.PROVIDER_ACCEPTED, outcome.providerMessageId, redacted, "PROVIDER_ACCEPTED")
+        val outcome = try {
+            activeTransport?.sendAlert(payload)
+                ?: TrustedContactDeliveryOutcome.BlockedUnconfigured("TRANSPORT_UNCONFIGURED")
+        } catch (e: Exception) {
+            TrustedContactDeliveryOutcome.Failed("TRANSPORT_EXCEPTION:${e.message ?: "error"}")
+        }
+
+        return synchronized(lock) {
+            when (outcome) {
+                is TrustedContactDeliveryOutcome.SentVerified -> {
+                    val providerId = outcome.providerMessageId.trim()
+                    if (providerId.isBlank() || providerId.equals("console-stub", ignoreCase = true)) {
+                        recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.PROVIDER_UNCONFIGURED, null, redacted, "CONSOLE_STUB_OR_MISSING_PROVIDER_ID")
+                    } else {
+                        recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.PROVIDER_ACCEPTED, providerId, redacted, "PROVIDER_ACCEPTED")
+                    }
+                }
+                is TrustedContactDeliveryOutcome.BlockedUnconfigured ->
+                    recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.PROVIDER_UNCONFIGURED, null, redacted, outcome.reason)
+                is TrustedContactDeliveryOutcome.Failed ->
+                    recordLocked(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, outcome.reason)
             }
-            is TrustedContactDeliveryOutcome.BlockedUnconfigured ->
-                record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.UNKNOWN, null, redacted, outcome.reason)
-            is TrustedContactDeliveryOutcome.Failed ->
-                record(idempotencyKey, recipient.recipientId, AlertDeliveryLifecycleState.FAILED, null, redacted, outcome.reason)
         }
     }
 
-    private fun record(
+    private fun recordLocked(
         idempotencyKey: String,
         recipientId: String,
         state: AlertDeliveryLifecycleState,
@@ -115,7 +148,7 @@ class TrustedContactAlertCoordinator(
         summary: String,
         reason: String
     ): ManagedAlertRecord {
-        val rec = ManagedAlertRecord(idempotencyKey, recipientId, state, providerId, redactSummary(summary), reason)
+        val rec = ManagedAlertRecord(idempotencyKey, recipientId, state, providerId, summary, reason)
         processedIdempotencyKeys[idempotencyKey] = rec
         return rec
     }

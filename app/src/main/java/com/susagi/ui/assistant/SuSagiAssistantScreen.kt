@@ -165,12 +165,33 @@ fun SuSagiAssistantScreen(
     val modelManager = remember { ModelManager(ctx) }
     val llamaEngine = remember { ExecuTorchLlamaEngine(ctx, modelManager) }
     val incidentStore = remember { com.susagi.history.IncidentHistoryStore.getInstance(ctx) }
+    val inAppNavExecutor = remember {
+        object : com.susagi.agent.policy.NavigationActionExecutor {
+            override fun executeDestinationAction(
+                canonicalDestination: String,
+                actionType: com.susagi.agent.policy.CentralActionType,
+                authorization: com.susagi.agent.policy.CentralActionAuthorization
+            ): com.susagi.agent.policy.BlockExecutionOutcome {
+                val nav = com.susagi.intelligence.NavigationPolicy.evaluateDestination(canonicalDestination)
+                return com.susagi.agent.policy.BlockExecutionOutcome(
+                    confirmedBlocked = !nav.shouldLaunchDestination,
+                    executorMechanism = "InAppAssistantNavigationGate",
+                    details = nav.reason
+                )
+            }
+        }
+    }
     val agentOrchestrator = remember {
         com.susagi.agent.orchestration.GuardianAgentOrchestrator(
-            toolRouter = com.susagi.intelligence.GuardianToolRouter(incidentStore),
+            modelClient = com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter(llamaEngine),
+            toolRegistry = com.susagi.agent.tools.SecurityToolRegistry(
+                router = com.susagi.intelligence.GuardianToolRouter(incidentStore),
+                knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
+                historyStore = incidentStore
+            ),
             knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
             incidentHistoryStore = incidentStore,
-            edgeInferenceEngine = llamaEngine
+            navigationExecutor = inAppNavExecutor
         )
     }
     val capabilityController = remember { com.susagi.intelligence.IntelligenceCapabilityController.getInstance(ctx) }
@@ -305,22 +326,29 @@ fun SuSagiAssistantScreen(
                 listOf("kya", "nahi", "karo", "bhejo", "paise", "khata").any { it in trimmed.lowercase() } -> "hinglish"
                 else -> "en"
             }
+            // Explicit user-triggered Assistant Analyze button supplies explicit owner consent for this session only
             val trace = agentOrchestrator.investigate(
                 com.susagi.agent.orchestration.SecurityObservation(
                     inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
                     source = "assistant_analyze_message",
                     language = inferredLang,
-                    rawContent = trimmed
+                    rawContent = trimmed,
+                    authorizationContext = com.susagi.agent.policy.AuthorizationContext(
+                        explicitOwnerConsent = true,
+                        userConfirmedAction = true,
+                        sessionActive = true,
+                        protectionSettingEnabled = true
+                    )
                 )
             )
-            val toolSummary = trace.toolCalls.joinToString(" -> ") { "${it.toolName.name}:${if (it.succeeded) "OK" else "ERR"}" }
+            val toolSummary = trace.toolCallsExecuted.joinToString(" -> ") { it.toolId }
             val riskBandStr = trace.canonicalAssessment.riskBand.name
-            val body = "${trace.finalExplanation}\n\nAgent Trace: $toolSummary | Model: ${trace.aiModelUsed}"
+            val userBody = "${trace.finalExplanation}\n\nMode: ${trace.aiModelUsed}"
             val toolMsg = AssistantMessage(
                 isUser = false,
                 isToolResult = true,
-                toolName = "SGI Agent (${trace.executionResult.status.name})",
-                text = body,
+                toolName = "SGI Agent (${trace.completionStatus.name})",
+                text = userBody,
                 threatCategory = trace.canonicalAssessment.threatCategory,
                 riskBand = riskBandStr,
                 evidence = trace.canonicalAssessment.detectedEvidence,
@@ -329,8 +357,8 @@ fun SuSagiAssistantScreen(
             messages.add(toolMsg)
             lastThreatReport = toolMsg
             conversationManager.addToolResult(
-                toolName = "SGIAgentOrchestrator",
-                summary = body.take(300),
+                toolName = "SGIAgentOrchestrator($toolSummary)",
+                summary = userBody.take(300),
                 evidence = trace.canonicalAssessment.detectedEvidence,
                 threatCategory = trace.canonicalAssessment.threatCategory,
                 riskBand = riskBandStr

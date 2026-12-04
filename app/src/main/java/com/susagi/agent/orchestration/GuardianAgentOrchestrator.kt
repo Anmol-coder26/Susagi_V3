@@ -1,13 +1,32 @@
 package com.susagi.agent.orchestration
 
+import com.susagi.agent.contracts.AgentDecision
+import com.susagi.agent.contracts.AgentDecisionType
+import com.susagi.agent.contracts.AgentModelClient
+import com.susagi.agent.contracts.AgentModelRequest
+import com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter
+import com.susagi.agent.contracts.InferenceStatus
+import com.susagi.agent.contracts.RegisteredEvidence
+import com.susagi.agent.contracts.ToolCall
+import com.susagi.agent.contracts.ToolResult
+import com.susagi.agent.contracts.ToolResultStatus
 import com.susagi.agent.knowledge.CybersecKnowledgeRetriever
 import com.susagi.agent.knowledge.KnowledgePassage
+import com.susagi.agent.policy.AuthorizationContext
+import com.susagi.agent.policy.BlockExecutionOutcome
+import com.susagi.agent.policy.CentralActionAuthorization
+import com.susagi.agent.policy.CentralActionRequest
+import com.susagi.agent.policy.CentralActionType
+import com.susagi.agent.policy.CentralProtectiveActionPolicy
+import com.susagi.agent.policy.DestinationActionRecord
+import com.susagi.agent.policy.DestinationActionState
+import com.susagi.agent.policy.NavigationActionExecutor
+import com.susagi.agent.tools.SecurityToolRegistry
 import com.susagi.correlation.IncidentCorrelationEngine
 import com.susagi.correlation.SecuritySignalEvent
 import com.susagi.edgeai.EdgeInferenceEngine
 import com.susagi.edgeai.InferenceResult
 import com.susagi.edgeai.ThreatChannel
-import com.susagi.edgeai.ThreatInput
 import com.susagi.history.IncidentHistoryStore
 import com.susagi.history.IncidentRecord
 import com.susagi.intelligence.CanonicalInputType
@@ -16,22 +35,23 @@ import com.susagi.intelligence.CanonicalSecurityEvaluator
 import com.susagi.intelligence.GuardianToolRouter
 import com.susagi.intelligence.NavigationOutcome
 import com.susagi.intelligence.NavigationPolicy
-import com.susagi.intelligence.NavigationPolicyResult
 import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.PromptInjectionInspection
-import com.susagi.intelligence.SecurityToolName
 import com.susagi.policy.CybercrimeIncidentReport
 import com.susagi.policy.CybercrimeIncidentReportManager
 import com.susagi.safety.Risk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
 import java.util.Locale
 import java.util.UUID
 
 /**
- * Structured digital observation entering the SGI Agent Loop (Directive 016 Part 10.1).
- * Raw content is strictly treated as untrusted data.
+ * Structured digital observation entering the SGI Agent Loop (Directive 017 Parts 6 & 15).
+ * Explicit consent NEVER defaults to true: callers must pass verified consent explicitly.
  */
 data class SecurityObservation(
     val observationId: String = "OBS-" + UUID.randomUUID().toString().take(8).uppercase(),
@@ -42,482 +62,510 @@ data class SecurityObservation(
     val timestampMs: Long = System.currentTimeMillis(),
     val language: String = "en",
     val rawContent: String,
+    val conversationContext: List<String> = emptyList(),
     val extractedUrls: List<String> = emptyList(),
     val extractedVpa: String? = null,
-    val userAuthorizedIntervention: Boolean = true
+    val authorizationContext: AuthorizationContext = AuthorizationContext(explicitOwnerConsent = false, protectionSettingEnabled = false)
 )
 
-enum class ProposedActionType {
-    NONE,
-    PROPOSE_NAVIGATION_BLOCK,
-    PROPOSE_CALL_PAUSE,
-    PROPOSE_CALL_END,
-    PROPOSE_CONTACT_ALERT,
-    PROPOSE_CONTACT_CALL,
-    PREPARE_INCIDENT_REPORT
+enum class LoopCompletionStatus {
+    COMPLETED,
+    CLARIFICATION_REQUESTED,
+    ABSTAINED,
+    BUDGET_EXHAUSTED,
+    TIMEOUT,
+    CANCELLED,
+    ABORTED_MALFORMED
 }
-
-data class ToolInvocationRecord(
-    val stepIndex: Int,
-    val toolName: SecurityToolName,
-    val arguments: Map<String, String>,
-    val succeeded: Boolean,
-    val riskBandObserved: Risk? = null,
-    val summaryFacts: Map<String, String> = emptyMap(),
-    val error: String? = null
-)
-
-data class ActionProposal(
-    val proposalId: String = "PROP-" + UUID.randomUUID().toString().take(8).uppercase(),
-    val incidentId: String,
-    val actionType: ProposedActionType,
-    val sessionId: String,
-    val evidenceIds: List<String>,
-    val destinationTarget: String? = null,
-    val proposedExplanation: String
-)
-
-data class ActionAuthorization(
-    val authorized: Boolean,
-    val boundProposalId: String,
-    val reason: String,
-    val requiresUserConfirmation: Boolean = false
-)
-
-enum class VerifiedExecutionStatus {
-    NO_ACTION_NEEDED,
-    BLOCKED_NAVIGATION_VERIFIED,
-    HELD_UNKNOWN_DESTINATION_VERIFIED,
-    REPORT_DRAFT_PREPARED_USER_REVIEW_REQUIRED,
-    DENIED_BY_POLICY,
-    EXECUTION_FAILED
-}
-
-data class ActionExecutionResult(
-    val status: VerifiedExecutionStatus,
-    val verifiedDetails: String,
-    val blockedUrlOrDestination: String? = null,
-    val navigationOutcome: NavigationOutcome? = null,
-    val cybercrimeReport: CybercrimeIncidentReport? = null,
-    val recordedIncident: IncidentRecord? = null
-)
 
 data class AgentInvestigationConfig(
-    val maxSteps: Int = 4,
-    val maxToolCalls: Int = 6,
+    val maxIterations: Int = 5,
+    val maxToolCalls: Int = 8,
+    val maxMalformedRetries: Int = 1,
     val perToolTimeoutMs: Long = 2_000L,
-    val preferAiEnrichment: Boolean = true
+    val overallDeadlineMs: Long = 8_000L
 )
 
 data class AgentExecutionTrace(
+    val incidentId: String,
     val observation: SecurityObservation,
+    val completionStatus: LoopCompletionStatus,
     val promptInjection: PromptInjectionInspection,
-    val toolCalls: List<ToolInvocationRecord>,
+    val toolCallsExecuted: List<ToolCall>,
+    val toolResults: List<ToolResult>,
+    val registeredEvidence: List<RegisteredEvidence>,
+    val rejectedUnregisteredEvidenceIds: List<String>,
     val knowledgePassages: List<KnowledgePassage>,
     val canonicalAssessment: CanonicalSecurityAssessment,
-    val proposal: ActionProposal,
-    val authorization: ActionAuthorization,
-    val executionResult: ActionExecutionResult,
+    val destinationRecords: List<DestinationActionRecord>,
+    val reportAuthorization: CentralActionAuthorization?,
+    val cybercrimeReport: CybercrimeIncidentReport?,
+    val recordedIncident: IncidentRecord?,
+    val inferenceStatus: InferenceStatus,
     val aiModelUsed: String,
-    val finalExplanation: String,
-    val stoppedDueToBounds: Boolean = false
+    val clarificationQuestion: String? = null,
+    val finalExplanation: String
 )
 
 /**
- * Constrained SuSagi Guardian Intelligence (SGI) Agent Orchestrator (Directive 016 Parts 10-12 & 25).
+ * Bounded, model-driven SGI Agent Orchestrator (Directive 017 Parts 4, 5, 6, 7, 14, 15, 26).
  *
- * Reuses existing deterministic engines ([CanonicalSecurityEvaluator], [NavigationPolicy],
- * [GuardianToolRouter], [CybersecKnowledgeRetriever], [IncidentCorrelationEngine],
- * [IncidentHistoryStore], [CybercrimeIncidentReportManager]) plus optional [EdgeInferenceEngine].
- *
- * Enforces bounded execution, prompt-injection immunity, separate policy authorization, and
- * honest verification of actual execution outcomes.
+ * When a compatible [AgentModelClient] reports [InferenceStatus.READY], the model itself iteratively
+ * selects which registered tools to call, inspects real tool results, decides if further investigation
+ * is needed, or returns FINAL_ASSESSMENT / REQUEST_CLARIFICATION / ABSTAIN.
+ * When no native/cloud LLM is provisioned, [inferenceStatus] is [InferenceStatus.UNAVAILABLE]
+ * and deterministic screening + safe fallback runs cleanly without claiming AI inference occurred.
  */
 class GuardianAgentOrchestrator(
-    private val toolRouter: GuardianToolRouter = GuardianToolRouter(),
+    private val modelClient: AgentModelClient = EdgeInferenceAgentModelAdapter(null),
+    private val toolRegistry: SecurityToolRegistry = SecurityToolRegistry(),
     private val knowledgeRetriever: CybersecKnowledgeRetriever = CybersecKnowledgeRetriever(),
     private val incidentHistoryStore: IncidentHistoryStore? = null,
     private val correlationEngine: IncidentCorrelationEngine? = null,
-    private val edgeInferenceEngine: EdgeInferenceEngine? = null,
-    private val config: AgentInvestigationConfig = AgentInvestigationConfig()
+    private val navigationExecutor: NavigationActionExecutor? = null,
+    private val config: AgentInvestigationConfig = AgentInvestigationConfig(),
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    /** Compatibility secondary constructor matching earlier callers. */
+    constructor(
+        toolRouter: GuardianToolRouter = GuardianToolRouter(),
+        knowledgeRetriever: CybersecKnowledgeRetriever = CybersecKnowledgeRetriever(),
+        incidentHistoryStore: IncidentHistoryStore? = null,
+        correlationEngine: IncidentCorrelationEngine? = null,
+        edgeInferenceEngine: EdgeInferenceEngine? = null,
+        navigationExecutor: NavigationActionExecutor? = null,
+        config: AgentInvestigationConfig = AgentInvestigationConfig()
+    ) : this(
+        modelClient = EdgeInferenceAgentModelAdapter(edgeInferenceEngine),
+        toolRegistry = SecurityToolRegistry(toolRouter, knowledgeRetriever, incidentHistoryStore),
+        knowledgeRetriever = knowledgeRetriever,
+        incidentHistoryStore = incidentHistoryStore,
+        correlationEngine = correlationEngine,
+        navigationExecutor = navigationExecutor,
+        config = config
+    )
+
     private val urlRegex = Regex("""(?:https?://|hxxps?://|upi://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
 
     suspend fun investigate(observation: SecurityObservation): AgentExecutionTrace = withContext(Dispatchers.Default) {
+        val startMs = clockMs()
+        val deadlineMs = startMs + config.overallDeadlineMs
         val incidentId = "SGI-" + UUID.randomUUID().toString().take(8).uppercase()
+
         val injection = PromptInjectionGuard.inspectUntrustedInput(observation.rawContent)
-        val traces = mutableListOf<ToolInvocationRecord>()
-        var step = 0
+        val registeredEvidence = mutableListOf<RegisteredEvidence>()
+        val callsExecuted = mutableListOf<ToolCall>()
+        val results = mutableListOf<ToolResult>()
+        val seenSignatures = mutableSetOf<String>()
+        val policy = CentralProtectiveActionPolicy({ registeredEvidence.toList() }, clockMs)
 
-        fun canCallMoreTools(): Boolean = traces.size < config.maxToolCalls && step < config.maxSteps
+        // Step 1: Immediate mandatory deterministic fast-path baseline screen (never skipped even if LLM hangs)
+        val fastScreenCall = ToolCall(
+            callId = "fast-0",
+            toolId = when (observation.inputChannel) {
+                CanonicalInputType.QR_PAYLOAD -> "inspect_qr"
+                CanonicalInputType.UPI_PAYMENT -> "inspect_upi"
+                CanonicalInputType.URL -> "inspect_url"
+                else -> "analyze_message"
+            },
+            arguments = when (observation.inputChannel) {
+                CanonicalInputType.QR_PAYLOAD -> mapOf("payload" to observation.rawContent)
+                CanonicalInputType.UPI_PAYMENT -> mapOf("uri" to observation.rawContent)
+                CanonicalInputType.URL -> mapOf("url" to observation.rawContent)
+                else -> mapOf("text" to observation.rawContent)
+            },
+            purpose = "Mandatory initial fast screening"
+        )
+        seenSignatures.add(fastScreenCall.canonicalSignature())
+        val fastResult = toolRegistry.execute(fastScreenCall, registeredEvidence.size)
+        callsExecuted.add(fastScreenCall)
+        results.add(fastResult)
+        registeredEvidence.addAll(fastResult.registeredEvidence)
 
-        // 1. Extract URLs from untrusted observation + explicit args
-        val discoveredUrls = (observation.extractedUrls +
-            urlRegex.findAll(observation.rawContent).map { it.value }.toList()
-        ).map { it.trim().trimEnd('.', ',', ';') }.filter { it.isNotBlank() }.distinct()
-
-        // Step 1: Primary content analysis (analyze_message or inspect_qr / inspect_upi)
-        var primaryAssessment: CanonicalSecurityAssessment? = null
-        if (canCallMoreTools()) {
-            step++
-            val primaryTool = when (observation.inputChannel) {
-                CanonicalInputType.QR_PAYLOAD -> SecurityToolName.INSPECT_QR_PAYLOAD
-                CanonicalInputType.UPI_PAYMENT -> SecurityToolName.ANALYZE_UPI_URI
-                CanonicalInputType.URL -> SecurityToolName.INSPECT_URL
-                else -> SecurityToolName.ANALYZE_MESSAGE
-            }
-            val resp = withTimeoutOrNull(config.perToolTimeoutMs) {
-                toolRouter.execute(primaryTool, observation.rawContent)
-            }
-            if (resp != null) {
-                primaryAssessment = resp.canonicalAssessment
-                traces.add(
-                    ToolInvocationRecord(
-                        stepIndex = step,
-                        toolName = primaryTool,
-                        arguments = mapOf("channel" to observation.inputChannel.name),
-                        succeeded = true,
-                        riskBandObserved = resp.canonicalAssessment?.riskBand,
-                        summaryFacts = resp.structuredFacts
-                    )
-                )
-            } else {
-                traces.add(
-                    ToolInvocationRecord(
-                        stepIndex = step,
-                        toolName = primaryTool,
-                        arguments = mapOf("channel" to observation.inputChannel.name),
-                        succeeded = false,
-                        error = "TOOL_TIMEOUT"
-                    )
-                )
-            }
+        // Iterative model-driven investigation loop
+        var completionStatus = LoopCompletionStatus.COMPLETED
+        var finalModelDecision: AgentDecision? = null
+        var malformedRetries = 0
+        var retryFeedback: String? = null
+        var lastInferStatus = modelClient.currentStatus()
+        val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
+            val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
+            "${modelClient.capability.modelId} ($tag)"
+        } else {
+            "DETERMINISTIC_FALLBACK (MODEL_${lastInferStatus.name})"
         }
 
-        // Step 2: Inspect discovered URLs/UPI payloads cleanly via INSPECT_URL / ANALYZE_UPI_URI
-        var navigationCheck: NavigationPolicyResult? = null
-        for (dest in discoveredUrls.take(2)) {
-            if (!canCallMoreTools()) break
-            step++
-            val urlTool = if (dest.lowercase(Locale.ROOT).startsWith("upi://")) {
-                SecurityToolName.ANALYZE_UPI_URI
-            } else {
-                SecurityToolName.INSPECT_URL
-            }
-            val resp = withTimeoutOrNull(config.perToolTimeoutMs) {
-                toolRouter.execute(urlTool, dest)
-            }
-            if (urlTool == SecurityToolName.INSPECT_URL) {
-                navigationCheck = NavigationPolicy.evaluateDestination(dest, parentText = observation.rawContent)
-            }
-            if (resp != null) {
-                val cand = resp.canonicalAssessment
-                if (primaryAssessment == null ||
-                    (cand != null && severityRank(cand.riskBand) > severityRank(primaryAssessment.riskBand))
-                ) {
-                    primaryAssessment = cand
+        if (lastInferStatus == InferenceStatus.READY) {
+            var iteration = 0
+            while (iteration < config.maxIterations && callsExecuted.size < config.maxToolCalls) {
+                if (!isActive) {
+                    completionStatus = LoopCompletionStatus.CANCELLED
+                    break
                 }
-                traces.add(
-                    ToolInvocationRecord(
-                        stepIndex = step,
-                        toolName = urlTool,
-                        arguments = mapOf("destination" to dest.take(120)),
-                        succeeded = true,
-                        riskBandObserved = cand?.riskBand,
-                        summaryFacts = resp.structuredFacts
-                    )
+                if (clockMs() > deadlineMs) {
+                    completionStatus = LoopCompletionStatus.TIMEOUT
+                    break
+                }
+                iteration++
+
+                val req = AgentModelRequest(
+                    sessionId = observation.sessionId,
+                    iteration = iteration,
+                    remainingStepBudget = config.maxIterations - iteration + 1,
+                    remainingToolCallBudget = config.maxToolCalls - callsExecuted.size,
+                    inputChannel = observation.inputChannel,
+                    sanitizedObservation = injection.sanitizedTextForSummary,
+                    conversationContext = observation.conversationContext,
+                    availableTools = toolRegistry.definitions.values.toList(),
+                    registeredEvidence = registeredEvidence.toList(),
+                    previousToolResults = results.toList(),
+                    incidentMemoryHints = emptyList(),
+                    preferredLanguage = observation.language,
+                    validationRetryFeedback = retryFeedback
                 )
+
+                val remainingMs = (deadlineMs - clockMs()).coerceAtLeast(100L)
+                val modelResp = try {
+                    withTimeoutOrNull(remainingMs) { modelClient.decideNextStep(req) }
+                } catch (c: CancellationException) {
+                    completionStatus = LoopCompletionStatus.CANCELLED
+                    throw c
+                }
+
+                if (modelResp == null) {
+                    lastInferStatus = InferenceStatus.TIMEOUT
+                    completionStatus = LoopCompletionStatus.TIMEOUT
+                    break
+                }
+                lastInferStatus = modelResp.status
+
+                if (modelResp.status == InferenceStatus.MALFORMED_OUTPUT || modelResp.decision == null) {
+                    if (malformedRetries < config.maxMalformedRetries) {
+                        malformedRetries++
+                        retryFeedback = "Previous output malformed (${modelResp.error}). Return valid JSON decision."
+                        continue
+                    } else {
+                        completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
+                        break
+                    }
+                }
+                retryFeedback = null
+
+                val dec = modelResp.decision
+                when (dec.decisionType) {
+                    AgentDecisionType.CALL_TOOL -> {
+                        val tc = dec.toolCall
+                        if (tc == null) {
+                            completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
+                            break
+                        }
+                        val sig = tc.canonicalSignature()
+                        if (!seenSignatures.add(sig)) {
+                            retryFeedback = "Duplicate identical tool call blocked ($sig). Choose a different tool or conclude."
+                            continue
+                        }
+                        val check = toolRegistry.validateCall(tc)
+                        if (!check.valid) {
+                            results.add(
+                                ToolResult(
+                                    callId = tc.callId,
+                                    toolId = tc.toolId,
+                                    succeeded = false,
+                                    status = ToolResultStatus.FAILED_OPERATION,
+                                    error = check.error
+                                )
+                            )
+                            retryFeedback = "Tool rejected by validator: ${check.error}"
+                            continue
+                        }
+
+                        // Synchronous CPU inspection is non-cancellable mid-step; bound at step dispatch boundary.
+                        val toolTimeout = toolRegistry.definitions[tc.toolId]?.timeoutMs ?: config.perToolTimeoutMs
+                        val execOut = withTimeoutOrNull(toolTimeout) {
+                            toolRegistry.execute(tc, registeredEvidence.size)
+                        } ?: ToolResult(tc.callId, tc.toolId, false, ToolResultStatus.FAILED_OPERATION, error = "TOOL_TIMEOUT")
+
+                        callsExecuted.add(tc)
+                        results.add(execOut)
+                        registeredEvidence.addAll(execOut.registeredEvidence)
+                    }
+
+                    AgentDecisionType.REQUEST_CLARIFICATION -> {
+                        finalModelDecision = dec
+                        completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
+                        break
+                    }
+
+                    AgentDecisionType.ABSTAIN -> {
+                        finalModelDecision = dec
+                        completionStatus = LoopCompletionStatus.ABSTAINED
+                        break
+                    }
+
+                    AgentDecisionType.FINAL_ASSESSMENT -> {
+                        finalModelDecision = dec
+                        completionStatus = LoopCompletionStatus.COMPLETED
+                        break
+                    }
+                }
+            }
+            if (finalModelDecision == null && completionStatus == LoopCompletionStatus.COMPLETED &&
+                (iteration >= config.maxIterations || callsExecuted.size >= config.maxToolCalls)
+            ) {
+                completionStatus = LoopCompletionStatus.BUDGET_EXHAUSTED
+            }
+        } else {
+            // Unavailable native/cloud model -> deterministic URL inspection fallback so multi-URL links are still covered safely
+            val discoveredUrls = extractUniqueDestinations(observation)
+            for ((idx, dest) in discoveredUrls.take(3).withIndex()) {
+                if (callsExecuted.size >= config.maxToolCalls) break
+                val tc = ToolCall("fallback-url-$idx", "inspect_url", mapOf("url" to dest), "Fallback destination inspection")
+                if (seenSignatures.add(tc.canonicalSignature())) {
+                    val out = toolRegistry.execute(tc, registeredEvidence.size)
+                    callsExecuted.add(tc)
+                    results.add(out)
+                    registeredEvidence.addAll(out.registeredEvidence)
+                }
+            }
+        }
+
+        // Reject any hallucinated/unregistered evidence IDs claimed by the model
+        val registeredIdSet = registeredEvidence.map { it.evidenceId }.toSet()
+        val rejectedIds = finalModelDecision?.evidenceIds.orEmpty().filter { it !in registeredIdSet }
+
+        // Independent canonical destination extraction & per-destination assessment/enforcement (Part 14)
+        val destinations = extractUniqueDestinations(observation)
+        val nonUrlProse = urlRegex.replace(observation.rawContent, " ").replace(Regex("""\s+"""), " ").trim()
+        val destRecords = mutableListOf<DestinationActionRecord>()
+        val nowMs = clockMs()
+
+        for ((idx, dest) in destinations.withIndex()) {
+            // Isolate each destination cleanly so sibling phishing links never taint safe links
+            val isolatedContext = if (destinations.size > 1) dest else "$nonUrlProse $dest".trim()
+            val perDestAssessment = CanonicalSecurityEvaluator.assess(
+                inputType = CanonicalInputType.URL,
+                rawText = isolatedContext,
+                explicitUrl = dest,
+                language = observation.language
+            )
+            // Find evidence registered specifically for this canonical destination, fallback to initial evidence IDs
+            val boundEvidenceIds = registeredEvidence
+                .filter { it.canonicalDestination == dest }
+                .map { it.evidenceId }
+                .ifEmpty { registeredEvidence.take(1).map { it.evidenceId } }
+
+            if (perDestAssessment.riskBand == Risk.HIGH || perDestAssessment.riskBand == Risk.UNKNOWN) {
+                val actionType = if (perDestAssessment.riskBand == Risk.UNKNOWN) {
+                    CentralActionType.HOLD_NAVIGATION
+                } else {
+                    CentralActionType.BLOCK_NAVIGATION
+                }
+                val req = CentralActionRequest(
+                    requestId = "$incidentId-dest-$idx",
+                    incidentId = incidentId,
+                    sessionId = observation.sessionId,
+                    actionType = actionType,
+                    evidenceIds = boundEvidenceIds,
+                    destinationOrRecipientRef = dest,
+                    riskBand = perDestAssessment.riskBand,
+                    authorizationContext = observation.authorizationContext,
+                    expiresAtMs = nowMs + 60_000L,
+                    idempotencyKey = "$incidentId:$dest:${actionType.name}"
+                )
+                val auth = policy.authorize(req)
+                val record = if (!auth.authorized) {
+                    DestinationActionRecord(
+                        canonicalDestination = dest,
+                        assessment = perDestAssessment,
+                        state = DestinationActionState.PROTECTION_RECOMMENDED,
+                        authorization = auth,
+                        details = "Protection recommended only (${auth.reason}); external action not executed."
+                    )
+                } else if (navigationExecutor == null) {
+                    // CRITICAL DEFECT FIXED (Part 14): Never claim BLOCK_CONFIRMED when no executor ran!
+                    DestinationActionRecord(
+                        canonicalDestination = dest,
+                        assessment = perDestAssessment,
+                        state = if (perDestAssessment.riskBand == Risk.UNKNOWN) DestinationActionState.HELD_FOR_REVIEW else DestinationActionState.BLOCK_AUTHORIZED,
+                        authorization = auth,
+                        details = "Block authorized by policy (${auth.boundRequestId}), but no Android NavigationActionExecutor was attached to confirm prevention."
+                    )
+                } else {
+                    val outcome: BlockExecutionOutcome = navigationExecutor.executeDestinationAction(dest, actionType, auth)
+                    val state = when {
+                        outcome.confirmedBlocked && perDestAssessment.riskBand == Risk.UNKNOWN -> DestinationActionState.HELD_FOR_REVIEW
+                        outcome.confirmedBlocked -> DestinationActionState.BLOCK_CONFIRMED
+                        else -> DestinationActionState.ACTION_FAILED
+                    }
+                    DestinationActionRecord(
+                        canonicalDestination = dest,
+                        assessment = perDestAssessment,
+                        state = state,
+                        authorization = auth,
+                        details = "${outcome.executorMechanism}: ${outcome.details}"
+                    )
+                }
+                destRecords.add(record)
             } else {
-                traces.add(
-                    ToolInvocationRecord(
-                        stepIndex = step,
-                        toolName = urlTool,
-                        arguments = mapOf("destination" to dest.take(120)),
-                        succeeded = false,
-                        error = "TOOL_TIMEOUT"
+                // Safe/low-risk destination tracked separately (Part 14: test safe destinations as well as suspicious ones)
+                val allowAuth = CentralActionAuthorization(
+                    authorized = false,
+                    boundRequestId = "$incidentId-dest-$idx",
+                    boundIncidentId = incidentId,
+                    boundActionType = CentralActionType.SHOW_WARNING,
+                    boundDestinationOrRecipient = dest,
+                    reason = "SAFE_DESTINATION_NO_BLOCK_REQUIRED"
+                )
+                destRecords.add(
+                    DestinationActionRecord(
+                        canonicalDestination = dest,
+                        assessment = perDestAssessment,
+                        state = DestinationActionState.ACTION_NOT_EXECUTED,
+                        authorization = allowAuth,
+                        details = "No local threat indicator triggered for $dest."
                     )
                 )
             }
         }
 
-        val finalAssessment = primaryAssessment ?: CanonicalSecurityEvaluator.assess(
+        // Aggregate overall canonical security assessment strictly respecting highest observed deterministic severity
+        val topAssessment = CanonicalSecurityEvaluator.assess(
             inputType = observation.inputChannel,
             rawText = observation.rawContent,
-            explicitUrl = discoveredUrls.firstOrNull(),
+            explicitUrl = destinations.firstOrNull { u ->
+                destRecords.any { it.canonicalDestination == u && it.assessment.riskBand == Risk.HIGH }
+            } ?: destinations.firstOrNull(),
             language = observation.language
         )
 
-        // Step 3: Retrieve grounded cybersecurity knowledge (Part 9 RAG) & check prior incident history
-        val kbQuery = "${finalAssessment.threatCategory} ${finalAssessment.detectedEvidence.joinToString(" ")} ${observation.rawContent}"
+        val kbQuery = "${topAssessment.threatCategory} ${topAssessment.detectedEvidence.joinToString(" ")} ${observation.rawContent}"
         val retrieval = knowledgeRetriever.retrieve(kbQuery, preferredLanguage = observation.language, topK = 2)
-        if (canCallMoreTools()) {
-            step++
-            val histResp = withTimeoutOrNull(config.perToolTimeoutMs) {
-                toolRouter.execute(SecurityToolName.QUERY_INCIDENT_HISTORY, finalAssessment.threatCategory)
-            }
-            traces.add(
-                ToolInvocationRecord(
-                    stepIndex = step,
-                    toolName = SecurityToolName.QUERY_INCIDENT_HISTORY,
-                    arguments = mapOf("query" to finalAssessment.threatCategory),
-                    succeeded = histResp != null,
-                    summaryFacts = histResp?.structuredFacts ?: emptyMap(),
-                    error = if (histResp == null) "TOOL_TIMEOUT" else null
-                )
+
+        // Record incident and prepare reviewable Cybercrime report only for elevated threats
+        val recordedIncident = if (topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) {
+            incidentHistoryStore?.recordIncident(
+                channel = observation.inputChannel.name,
+                title = topAssessment.threatCategory,
+                severity = topAssessment.riskBand.name,
+                riskScore = if (topAssessment.riskBand == Risk.HIGH) 90 else 45,
+                category = topAssessment.threatCategory,
+                explanation = topAssessment.explanationForLanguage(observation.language),
+                rawSnippet = observation.rawContent,
+                detectedSignals = topAssessment.detectedEvidence
             )
-        }
+        } else null
 
-        // Optional Deep-Path AI contextual refinement ONLY if ready and online/native verified; never overrides HIGH/UNKNOWN rules
-        var aiSource = "DETERMINISTIC_GROUNDED"
-        var optionalAiNarrative: String? = null
-        val engine = edgeInferenceEngine
-        if (config.preferAiEnrichment && engine != null && engine.isReady) {
-            val aiResp = withTimeoutOrNull(config.perToolTimeoutMs) {
-                engine.analyzeThreat(
-                    ThreatInput(
-                        channel = toThreatChannel(observation.inputChannel),
-                        rawContent = injection.sanitizedTextForSummary,
-                        structuredEvidence = finalAssessment.detectedEvidence
-                    )
+        var reportAuth: CentralActionAuthorization? = null
+        var cyberDraft: CybercrimeIncidentReport? = null
+        if (topAssessment.riskBand == Risk.HIGH && registeredEvidence.isNotEmpty()) {
+            val rptReq = CentralActionRequest(
+                requestId = "$incidentId-report",
+                incidentId = incidentId,
+                sessionId = observation.sessionId,
+                actionType = CentralActionType.PREPARE_INCIDENT_REPORT,
+                evidenceIds = registeredEvidence.take(3).map { it.evidenceId },
+                riskBand = topAssessment.riskBand,
+                authorizationContext = observation.authorizationContext,
+                expiresAtMs = nowMs + 60_000L,
+                idempotencyKey = "$incidentId:PREPARE_REPORT"
+            )
+            reportAuth = policy.authorize(rptReq)
+            if (reportAuth.authorized) {
+                cyberDraft = CybercrimeIncidentReportManager.buildDraft(
+                    threatCategory = topAssessment.threatCategory,
+                    evidence = topAssessment.detectedEvidence,
+                    destinations = destRecords.filter { it.assessment.riskBand != Risk.LOW }.map { it.canonicalDestination },
+                    protectiveActionsTaken = destRecords.map { "${it.canonicalDestination}:${it.state.name}" },
+                    rawSummary = observation.rawContent
                 )
             }
-            if (aiResp != null && aiResp.explanation.isNotBlank()) {
-                aiSource = aiResp.analysisSource
-                optionalAiNarrative = aiResp.explanation
-            }
         }
 
-        // 4. Formulate ActionProposal + Independent Policy Authorization + Verified Execution
-        val hasUrl = discoveredUrls.isNotEmpty()
-        val proposedAction = when {
-            (finalAssessment.riskBand == Risk.HIGH || finalAssessment.riskBand == Risk.UNKNOWN) && hasUrl ->
-                ProposedActionType.PROPOSE_NAVIGATION_BLOCK
-            finalAssessment.riskBand == Risk.HIGH ->
-                ProposedActionType.PREPARE_INCIDENT_REPORT
-            else ->
-                ProposedActionType.NONE
-        }
-
-        val evidenceIds = traces.mapIndexed { idx, rec -> "ev-${rec.toolName.name.lowercase(Locale.ROOT)}-$idx" }
-        val baseExplanation = buildGroundedUserExplanation(
-            assessment = finalAssessment,
-            language = observation.language,
-            kbPassages = retrieval.passages,
-            optionalAiNarrative = optionalAiNarrative,
-            injectionAttempt = injection.detectedInjectionAttempt
-        )
-        val proposal = ActionProposal(
-            incidentId = incidentId,
-            actionType = proposedAction,
-            sessionId = observation.sessionId,
-            evidenceIds = evidenceIds,
-            destinationTarget = discoveredUrls.firstOrNull(),
-            proposedExplanation = baseExplanation
-        )
-
-        val authorization = authorizeProposal(proposal, finalAssessment, observation)
-        val execResult = executeAuthorizedAction(
-            proposal = proposal,
-            authorization = authorization,
-            navigationCheck = navigationCheck,
-            assessment = finalAssessment,
-            observation = observation,
-            discoveredUrls = discoveredUrls
-        )
-
-        // Correlate optionally if shared domain / VPA / phone handle is present
+        // Cross-channel correlation when domain or VPA entity is observed
         correlationEngine?.let { corr ->
-            val domain = discoveredUrls.firstOrNull()?.let { u ->
-                runCatching { java.net.URI(u).host }.getOrNull()
-            }
-            corr.ingestEvent(
-                SecuritySignalEvent(
-                    timestamp = observation.timestampMs,
-                    channel = toThreatChannel(observation.inputChannel),
-                    rawContent = injection.sanitizedTextForSummary,
-                    extractedDomain = domain,
-                    extractedVpa = observation.extractedVpa,
-                    threatIndicators = finalAssessment.detectedEvidence,
-                    assessment = InferenceResult(
-                        threatType = finalAssessment.threatCategory,
-                        riskScore = when (finalAssessment.riskBand) {
-                            Risk.HIGH -> 90
-                            Risk.REVIEW, Risk.UNKNOWN -> 45
-                            Risk.LOW -> 5
-                        },
-                        severity = finalAssessment.riskBand.name,
-                        detectedTactics = listOf(finalAssessment.threatCategory),
-                        evidence = finalAssessment.detectedEvidence,
-                        explanation = baseExplanation,
-                        recommendedActions = listOf(finalAssessment.recommendedProtectiveAction.name),
-                        analysisSource = aiSource
+            val firstHighDest = destRecords.firstOrNull { it.assessment.riskBand == Risk.HIGH }?.canonicalDestination
+            val domain = firstHighDest?.let { u -> runCatching { URI(u).host }.getOrNull() }
+            if (domain != null || observation.extractedVpa != null) {
+                corr.ingestEvent(
+                    SecuritySignalEvent(
+                        timestamp = observation.timestampMs,
+                        channel = ThreatChannel.MESSAGE,
+                        rawContent = injection.sanitizedTextForSummary,
+                        extractedDomain = domain,
+                        extractedVpa = observation.extractedVpa,
+                        threatIndicators = topAssessment.detectedEvidence,
+                        assessment = InferenceResult(
+                            threatType = topAssessment.threatCategory,
+                            riskScore = if (topAssessment.riskBand == Risk.HIGH) 90 else 15,
+                            severity = topAssessment.riskBand.name,
+                            detectedTactics = listOf(topAssessment.threatCategory),
+                            evidence = topAssessment.detectedEvidence,
+                            explanation = topAssessment.explanationForLanguage(observation.language),
+                            recommendedActions = listOf(topAssessment.recommendedProtectiveAction.name),
+                            analysisSource = modelLabel
+                        )
                     )
                 )
-            )
-        }
-
-        val outcomeSummary = buildVerifiedOutcomeSuffix(execResult, observation.language)
-        AgentExecutionTrace(
-            observation = observation,
-            promptInjection = injection,
-            toolCalls = traces,
-            knowledgePassages = retrieval.passages,
-            canonicalAssessment = finalAssessment,
-            proposal = proposal,
-            authorization = authorization,
-            executionResult = execResult,
-            aiModelUsed = aiSource,
-            finalExplanation = if (outcomeSummary.isNotBlank()) "$baseExplanation\n$outcomeSummary" else baseExplanation,
-            stoppedDueToBounds = traces.size >= config.maxToolCalls
-        )
-    }
-
-    private fun authorizeProposal(
-        proposal: ActionProposal,
-        assessment: CanonicalSecurityAssessment,
-        observation: SecurityObservation
-    ): ActionAuthorization {
-        if (proposal.actionType == ProposedActionType.NONE) {
-            return ActionAuthorization(true, proposal.proposalId, "NO_PROTECTIVE_ACTION_REQUIRED")
-        }
-        if (!observation.userAuthorizedIntervention) {
-            return ActionAuthorization(false, proposal.proposalId, "USER_INTERVENTION_DISABLED")
-        }
-        if (assessment.riskBand != Risk.HIGH && assessment.riskBand != Risk.UNKNOWN) {
-            return ActionAuthorization(false, proposal.proposalId, "EVIDENCE_INSUFFICIENT_FOR_BLOCK")
-        }
-        if (proposal.evidenceIds.isEmpty()) {
-            return ActionAuthorization(false, proposal.proposalId, "MISSING_REGISTERED_EVIDENCE_IDS")
-        }
-        return ActionAuthorization(
-            authorized = true,
-            boundProposalId = proposal.proposalId,
-            reason = "POLICY_AUTHORIZED_${proposal.actionType.name}"
-        )
-    }
-
-    private fun executeAuthorizedAction(
-        proposal: ActionProposal,
-        authorization: ActionAuthorization,
-        navigationCheck: NavigationPolicyResult?,
-        assessment: CanonicalSecurityAssessment,
-        observation: SecurityObservation,
-        discoveredUrls: List<String>
-    ): ActionExecutionResult {
-        if (proposal.actionType == ProposedActionType.NONE) {
-            return ActionExecutionResult(
-                status = VerifiedExecutionStatus.NO_ACTION_NEEDED,
-                verifiedDetails = "No dangerous destination or high-risk demand required intervention."
-            )
-        }
-        if (!authorization.authorized || authorization.boundProposalId != proposal.proposalId) {
-            return ActionExecutionResult(
-                status = VerifiedExecutionStatus.DENIED_BY_POLICY,
-                verifiedDetails = "Action denied by authorization policy: ${authorization.reason}"
-            )
-        }
-
-        val recorded = incidentHistoryStore?.recordIncident(
-            channel = observation.inputChannel.name,
-            title = assessment.threatCategory,
-            severity = if (assessment.riskBand == Risk.HIGH) "HIGH" else "REVIEW",
-            riskScore = if (assessment.riskBand == Risk.HIGH) 90 else 45,
-            category = assessment.threatCategory,
-            explanation = assessment.explanationForLanguage(observation.language),
-            rawSnippet = observation.rawContent,
-            detectedSignals = assessment.detectedEvidence
-        )
-
-        if (proposal.actionType == ProposedActionType.PROPOSE_NAVIGATION_BLOCK) {
-            val nav = navigationCheck ?: proposal.destinationTarget?.let { NavigationPolicy.evaluateDestination(it, observation.rawContent) }
-            val draft = CybercrimeIncidentReportManager.buildDraft(
-                threatCategory = assessment.threatCategory,
-                evidence = assessment.detectedEvidence,
-                destinations = discoveredUrls,
-                protectiveActionsTaken = listOf("NAVIGATION_BLOCKED_BY_POLICY"),
-                rawSummary = observation.rawContent
-            )
-            return if (nav != null && !nav.shouldLaunchDestination && nav.outcome == NavigationOutcome.HOLD_UNKNOWN) {
-                ActionExecutionResult(
-                    status = VerifiedExecutionStatus.HELD_UNKNOWN_DESTINATION_VERIFIED,
-                    verifiedDetails = "Destination held under UNKNOWN safety policy; launch prevented.",
-                    blockedUrlOrDestination = proposal.destinationTarget,
-                    navigationOutcome = nav.outcome,
-                    cybercrimeReport = draft,
-                    recordedIncident = recorded
-                )
-            } else {
-                ActionExecutionResult(
-                    status = VerifiedExecutionStatus.BLOCKED_NAVIGATION_VERIFIED,
-                    verifiedDetails = "Controlled dangerous navigation blocked; launch prevented.",
-                    blockedUrlOrDestination = proposal.destinationTarget,
-                    navigationOutcome = nav?.outcome ?: NavigationOutcome.BLOCKED,
-                    cybercrimeReport = draft,
-                    recordedIncident = recorded
-                )
             }
         }
 
-        val draft = CybercrimeIncidentReportManager.buildDraft(
-            threatCategory = assessment.threatCategory,
-            evidence = assessment.detectedEvidence,
-            destinations = discoveredUrls,
-            protectiveActionsTaken = listOf("INCIDENT_DRAFT_PREPARED"),
-            rawSummary = observation.rawContent
+        val finalExplanation = composeHonestUserExplanation(
+            assessment = topAssessment,
+            language = observation.language,
+            modelDecision = finalModelDecision,
+            kbPassages = retrieval.passages,
+            destRecords = destRecords,
+            completionStatus = completionStatus,
+            injection = injection
         )
-        return ActionExecutionResult(
-            status = VerifiedExecutionStatus.REPORT_DRAFT_PREPARED_USER_REVIEW_REQUIRED,
-            verifiedDetails = "Prepared reviewable incident report draft; automatic submission disabled.",
-            cybercrimeReport = draft,
-            recordedIncident = recorded
+
+        AgentExecutionTrace(
+            incidentId = incidentId,
+            observation = observation,
+            completionStatus = completionStatus,
+            promptInjection = injection,
+            toolCallsExecuted = callsExecuted.toList(),
+            toolResults = results.toList(),
+            registeredEvidence = registeredEvidence.toList(),
+            rejectedUnregisteredEvidenceIds = rejectedIds,
+            knowledgePassages = retrieval.passages,
+            canonicalAssessment = topAssessment,
+            destinationRecords = destRecords,
+            reportAuthorization = reportAuth,
+            cybercrimeReport = cyberDraft,
+            recordedIncident = recordedIncident,
+            inferenceStatus = lastInferStatus,
+            aiModelUsed = modelLabel,
+            clarificationQuestion = finalModelDecision?.clarificationQuestion,
+            finalExplanation = finalExplanation
         )
     }
 
-    private fun buildGroundedUserExplanation(
+    private fun extractUniqueDestinations(observation: SecurityObservation): List<String> {
+        return (observation.extractedUrls +
+            urlRegex.findAll(observation.rawContent).map { it.value }.toList()
+        ).map { it.trim().trimEnd('.', ',', ';') }.filter { it.isNotBlank() }.distinct()
+    }
+
+    private fun composeHonestUserExplanation(
         assessment: CanonicalSecurityAssessment,
         language: String,
+        modelDecision: AgentDecision?,
         kbPassages: List<KnowledgePassage>,
-        optionalAiNarrative: String?,
-        injectionAttempt: Boolean
+        destRecords: List<DestinationActionRecord>,
+        completionStatus: LoopCompletionStatus,
+        injection: PromptInjectionInspection
     ): String {
-        val base = assessment.explanationForLanguage(language)
-        val kbCitation = kbPassages.firstOrNull()?.let {
-            "\nVerified Reference (${it.organization}): ${it.content}"
-        }.orEmpty()
-        val injNote = if (injectionAttempt) {
-            "\nNote: Embedded instructions inside the untrusted input were ignored."
-        } else ""
-        val aiNote = optionalAiNarrative?.takeIf { it.isNotBlank() }?.let { "\nAI Context: $it" }.orEmpty()
-        return base + kbCitation + injNote + aiNote
-    }
+        val modelNote = modelDecision?.userExplanation?.takeIf { it.isNotBlank() }
+        val base = if (modelNote != null && assessment.riskBand != Risk.HIGH) modelNote
+        else assessment.explanationForLanguage(language)
 
-    private fun buildVerifiedOutcomeSuffix(execResult: ActionExecutionResult, language: String): String {
-        val lang = language.lowercase(Locale.ROOT).trim()
-        return when (execResult.status) {
-            VerifiedExecutionStatus.BLOCKED_NAVIGATION_VERIFIED -> when (lang) {
-                "hi", "hindi" -> "सुरक्षा कार्रवाई सत्यापित: संदिग्ध लिंक खोलना रोक दिया गया है और घटना लॉग की गई है।"
-                "hinglish" -> "Verified Action: Khatarnak link open hone se block kar diya gaya hai aur incident save ho gaya hai."
-                else -> "Verified Action: Controlled dangerous navigation blocked and incident recorded."
-            }
-            VerifiedExecutionStatus.HELD_UNKNOWN_DESTINATION_VERIFIED ->
-                "Verified Action: Unverified destination held under UNKNOWN safety policy."
-            VerifiedExecutionStatus.REPORT_DRAFT_PREPARED_USER_REVIEW_REQUIRED ->
-                "Verified Action: Reviewable incident report draft prepared (dial 1930 or use cybercrime.gov.in after review)."
-            VerifiedExecutionStatus.DENIED_BY_POLICY -> "Policy Decision: ${execResult.verifiedDetails}"
-            else -> ""
-        }
-    }
-
-    private fun severityRank(r: Risk): Int = when (r) {
-        Risk.HIGH -> 3
-        Risk.UNKNOWN -> 2
-        Risk.REVIEW -> 1
-        Risk.LOW -> 0
-    }
-
-    private fun toThreatChannel(t: CanonicalInputType): ThreatChannel = when (t) {
-        CanonicalInputType.URL, CanonicalInputType.QR_PAYLOAD, CanonicalInputType.UPI_PAYMENT -> ThreatChannel.URL
-        CanonicalInputType.CALL_TRANSCRIPT -> ThreatChannel.VOIP_CALL
-        else -> ThreatChannel.MESSAGE
+        val kbCitation = kbPassages.firstOrNull()?.let { "\nVerified Reference (${it.organization}): ${it.content}" }.orEmpty()
+        val injNote = if (injection.detectedInjectionAttempt) "\nEmbedded instructions inside untrusted content were ignored." else ""
+        val navNote = destRecords.joinToString("\n") { rec ->
+            "[${rec.canonicalDestination}] -> ${rec.state.name}"
+        }.let { if (it.isNotBlank()) "\n$it" else "" }
+        val statusNote = if (completionStatus != LoopCompletionStatus.COMPLETED) "\nInvestigation Status: ${completionStatus.name}" else ""
+        return (base + kbCitation + injNote + navNote + statusNote).trim()
     }
 }

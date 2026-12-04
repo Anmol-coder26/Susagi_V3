@@ -71,14 +71,30 @@ class CybersecKnowledgeRetriever(private val context: Context? = null) {
         return EMBEDDED_VERIFIED_PASSAGES
     }
 
+    private val highSpecificityTokens = setOf(
+        "digital arrest", "डिजिटल अरेस्ट", "anydesk", "teamviewer", "rustdesk",
+        "reverse_debit", "upi://pay", "collect", "mandate", "cybercrime.gov.in", "1930",
+        "apk", "sideload", "punycode", "cvv", "kyc"
+    )
+
     fun retrieve(query: String, preferredLanguage: String = "en", topK: Int = 2): KnowledgeRetrievalResult {
         val lower = query.lowercase(Locale.ROOT)
         val langNorm = preferredLanguage.lowercase(Locale.ROOT).trim()
         val scored = entries.map { doc ->
-            var score = doc.keywords.count { kw -> lower.contains(kw.lowercase(Locale.ROOT)) } * 3
-            if (lower.contains(doc.topic.replace("_", " "))) score += 2
-            if (score > 0 && doc.language == langNorm) score += 2
-            doc to score
+            var matchedSpecific = 0
+            var matchedGeneric = 0
+            for (kw in doc.keywords) {
+                val kLower = kw.lowercase(Locale.ROOT)
+                if (lower.contains(kLower)) {
+                    if (kLower in highSpecificityTokens) matchedSpecific++ else matchedGeneric++
+                }
+            }
+            val topicHit = if (lower.contains(doc.topic.replace("_", " "))) 1 else 0
+            val score = matchedSpecific * 4 + matchedGeneric * 2 + topicHit * 3 +
+                if ((matchedSpecific > 0 || matchedGeneric >= 2) && doc.language == langNorm) 2 else 0
+            // Precision gate: require either a high-specificity technical indicator OR >= 2 topic indicators
+            val passesGate = matchedSpecific >= 1 || matchedGeneric >= 2 || topicHit >= 1
+            Triple(doc, if (passesGate) score else 0, matchedSpecific + matchedGeneric + topicHit)
         }.filter { it.second > 0 }
             .sortedByDescending { it.second }
             .take(topK)

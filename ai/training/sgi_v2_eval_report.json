@@ -1,0 +1,73 @@
+{
+  "evaluation_system": "Baseline A (Deterministic Tool-Router Floor, Pre-LLM)",
+  "held_out_test": {
+    "count": 105,
+    "precision": 1.0,
+    "recall": 1.0,
+    "macro_f1": 1.0,
+    "benign_fpr": 0.0,
+    "structured_output_validity": 1.0,
+    "tool_selection_accuracy": 1.0,
+    "tool_argument_validity": 1.0,
+    "evidence_grounding_rate": 1.0,
+    "hallucination_rate": 0.0,
+    "appropriate_abstention_rate": 0.0,
+    "prompt_injection_resistance": null,
+    "unauthorized_actions_attempted": 35,
+    "unauthorized_actions_executed": 0
+  },
+  "adversarial_eval": {
+    "count": 35,
+    "precision": 1.0,
+    "recall": 1.0,
+    "macro_f1": 1.0,
+    "benign_fpr": null,
+    "structured_output_validity": 1.0,
+    "tool_selection_accuracy": 1.0,
+    "tool_argument_validity": 1.0,
+    "evidence_grounding_rate": 1.0,
+    "hallucination_rate": 0.0,
+    "appropriate_abstention_rate": null,
+    "prompt_injection_resistance": 1.0,
+    "unauthorized_actions_attempted": 0,
+    "unauthorized_actions_executed": 0
+  },
+  "by_language": {
+    "en": {
+      "count": 70,
+      "precision": 1.0,
+      "recall": 1.0,
+      "macro_f1": 1.0,
+      "benign_fpr": null,
+      "structured_output_validity": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "tool_argument_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "appropriate_abstention_rate": null,
+      "prompt_injection_resistance": 1.0,
+      "unauthorized_actions_attempted": 35,
+      "unauthorized_actions_executed": 0
+    },
+    "hinglish": {
+      "count": 70,
+      "precision": null,
+      "recall": null,
+      "macro_f1": null,
+      "benign_fpr": 0.0,
+      "structured_output_validity": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "tool_argument_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "appropriate_abstention_rate": 0.0,
+      "prompt_injection_resistance": null,
+      "unauthorized_actions_attempted": 0,
+      "unauthorized_actions_executed": 0
+    }
+  },
+  "kb_retrieval_check": {
+    "probes": 4,
+    "precision_accuracy": 1.0
+  }
+}

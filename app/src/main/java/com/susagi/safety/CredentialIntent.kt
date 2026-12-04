@@ -15,6 +15,7 @@ object CredentialIntent {
     private val verifiedSelfAppFrame = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
     private val externalLure = Regex("""https?://|www\.|\blink\b|\bform\b|\bwhatsapp\b|\bcaller\b|\bagent\b|\bofficer\b|\bfreeze\b|\bblock\b|\bunauthorized\b|\bstop (?:the |this )?transaction\b""")
     private val caution = Regex("""\b(?:never|do not|don't|must not|mat|nahi)\b|मत|नहीं|(?:^|(?<=[\s।,;!?]))न(?=\s)""")
+    private val secrecyCoercion = Regex("""\b(?:do not|don't|must not)\s+(?:tell\s+(?:anyone|anybody|your\s+family|family)|hang\s+up|disconnect|inform\s+anyone)\b""")
     private val attribution = Regex("""\b(?:(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)|if someone calls demanding|example of a scam|fraud awareness|reported a scam)\b""")
 
     fun inspect(text: String): List<Finding> {
@@ -33,9 +34,10 @@ object CredentialIntent {
                     !hasDirectDisclosure &&
                     !externalLure.containsMatchIn(clause)
 
+                val clauseWithoutSecrecy = secrecyCoercion.replace(clause, " ")
                 val context = when {
                     attribution.containsMatchIn(clause) -> Context.ATTRIBUTED
-                    caution.containsMatchIn(clause) -> Context.WARNING
+                    caution.containsMatchIn(clauseWithoutSecrecy) -> Context.WARNING
                     isSelfAppOnly -> Context.LEGITIMATE_SELF_SERVICE
                     hasDirectDisclosure || externalLure.containsMatchIn(clause) || hasVerifyOrEnter -> Context.REQUEST
                     else -> Context.LEGITIMATE_SELF_SERVICE
