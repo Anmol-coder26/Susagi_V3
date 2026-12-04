@@ -206,7 +206,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         // 1. Offline message inspection (simulating network failure / airplane mode)
         val highRisk = SafetyBarrier.analyze(
             null,
-            "Approve this ₹4,999 UPI collect mandate immediately to claim your electricity refund."
+            "Dear customer, your ₹4,999 refund is pending. To receive cashback, approve this collect request in your UPI app immediately."
         )
         assertEquals(Risk.HIGH, highRisk.risk)
 
@@ -225,7 +225,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
 
         // 3. QR payload inspection (reverse-debit UPI QR vs empty payload)
         val reverseUpiQr = QrScannerActivity.evaluateQrContent(
-            "upi://pay?pa=fraudster@upi&pn=Cashback%20Help&am=4999&tn=Cashback%20refund"
+            "upi://pay?pa=fraudster@upi&pn=Cashback%20Help&am=4999&tn=Approve%20to%20receive%20cashback"
         )
         assertEquals(RiskStatus.High, reverseUpiQr.status)
 

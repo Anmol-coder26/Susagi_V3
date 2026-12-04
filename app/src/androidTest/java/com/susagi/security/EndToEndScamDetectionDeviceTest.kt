@@ -62,7 +62,10 @@ class EndToEndScamDetectionDeviceTest : InstrumentationTestCase() {
 
         assertEquals("Benign family message must evaluate to LOW risk", Risk.LOW, assessment.risk)
         assertTrue("No threat evidence should be triggered", assessment.evidence.isEmpty())
-        assertTrue("Explanation must be grounded and truthful", assessment.explanation.contains("No known local threat indicators detected"))
+        assertTrue(
+            "Explanation must be grounded and truthful",
+            assessment.explanation.contains("No configured local rule matched")
+        )
 
         val engine = UnifiedThreatEngine()
         val engineResult = engine.analyzeMessage(message)

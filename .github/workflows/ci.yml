@@ -286,18 +286,27 @@ jobs:
           records = {}
           cur_class = cur_test = ""
           cur_stack = []
+          in_stack = False
           for line in instr_text.splitlines():
-              if line.startswith("INSTRUMENTATION_STATUS: class="):
-                  cur_class = line.split("=", 1)[1].strip()
-              elif line.startswith("INSTRUMENTATION_STATUS: test="):
-                  cur_test = line.split("=", 1)[1].strip()
-                  cur_stack = []
-              elif line.startswith("INSTRUMENTATION_STATUS: stack="):
-                  cur_stack.append(line.split("=", 1)[1].strip())
+              if line.startswith("INSTRUMENTATION_STATUS: "):
+                  in_stack = False
+                  if line.startswith("INSTRUMENTATION_STATUS: class="):
+                      cur_class = line.split("=", 1)[1].strip()
+                  elif line.startswith("INSTRUMENTATION_STATUS: test="):
+                      cur_test = line.split("=", 1)[1].strip()
+                  elif line.startswith("INSTRUMENTATION_STATUS: stack="):
+                      cur_stack.append(line.split("=", 1)[1].strip())
+                      in_stack = True
+                  elif line.startswith("INSTRUMENTATION_STATUS: Error="):
+                      cur_stack.append(line.split("=", 1)[1].strip())
               elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  in_stack = False
                   code = int(line.split(":", 1)[1].strip())
                   if cur_class and cur_test and code != 1:
-                      records[f"{cur_class}.{cur_test}"] = (code, " ".join(cur_stack))
+                      records[f"{cur_class}.{cur_test}"] = (code, " ".join(cur_stack).strip())
+                  cur_stack = []
+              elif in_stack:
+                  cur_stack.append(line.strip())
 
           total = len(records)
           failures = sum(1 for c, _ in records.values() if c in (-1, -2))
