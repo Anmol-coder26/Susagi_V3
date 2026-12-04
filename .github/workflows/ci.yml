@@ -185,7 +185,9 @@ jobs:
       - name: Run Level-B safe instrumentation tests on direct hosted x86_64 emulator
         run: |
           set -u
-          mkdir -p build_evidence/screenshots
+          mkdir -p build_evidence/screenshots "$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
           APP_APK=$(find downloaded_apks -name '*debug.apk' ! -name '*androidTest*' | head -n 1)
@@ -201,7 +203,9 @@ jobs:
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
             echo "=== INSTALLING API 34 x86_64 IMAGE ==="
             sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
-            echo "no" | avdmanager create avd --force -n susagi_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+            echo "no" | avdmanager create avd --force -n susagi_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_api34.avd"
+            echo "=== AVAILABLE AVDS ==="
+            emulator -list-avds
           } > build_evidence/emulator_setup.log 2>&1 || {
             TAIL=$(tail -n 30 build_evidence/emulator_setup.log | tr '\n' ' ')
             echo "::error::EMULATOR_SETUP_FAILED $TAIL"
