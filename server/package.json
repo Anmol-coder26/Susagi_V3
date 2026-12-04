@@ -4,7 +4,8 @@
   "description": "Agora Token & Real-Time STT Server for Guardian AI",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "ably": "^2.29.0",
