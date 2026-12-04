@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { RtcTokenBuilder, RtcRole } = require('agora-token');
 const admin = require('firebase-admin');
 const Ably = require('ably');
+const { createTrustedAlertsController, DeliveryStatus, ConsentStatus } = require('./routes/trusted_alerts');
 
 const CHANNEL_NAME_REGEX = /^[A-Za-z0-9_-]{3,64}$/;
 const UID_MAX = 2147483647;
@@ -942,46 +943,83 @@ function createServerApp(options = {}) {
     });
 
     // -------------------------------------------------------------
-    // 11. POST /alerts/trusted-contact — Dispatch Alert to Saved Contact
+    // 11. Trusted-Contact Real SMS Transport, Consent & Webhooks
     // -------------------------------------------------------------
+    const trustedAlertsController = createTrustedAlertsController();
+
+    app.post('/alerts/trusted-contact/consent', verifyAuthToken, async (req, res) => {
+        try {
+            const { phone, displayName, ownerOptIn, consentStatus } = req.body || {};
+            const rec = await trustedAlertsController.store.upsertRecipientConsent({
+                phone,
+                displayName,
+                ownerOptIn: Boolean(ownerOptIn),
+                consentStatus: consentStatus || ConsentStatus.UNVERIFIED
+            });
+            return res.json({ success: true, recipient: rec });
+        } catch (err) {
+            return res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/alerts/trusted-contact/:idempotencyKey/status', verifyAuthToken, async (req, res) => {
+        const rec = await trustedAlertsController.store.getAlertByKey(req.params.idempotencyKey);
+        if (!rec) return res.status(404).json({ error: 'ALERT_NOT_FOUND' });
+        return res.json({ success: true, ...rec });
+    });
+
+    app.post('/alerts/trusted-contact/webhook/:provider', express.urlencoded({ extended: false }), async (req, res) => {
+        const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+        const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+        const result = await trustedAlertsController.handleDeliveryWebhook({
+            provider: req.params.provider,
+            headers: req.headers,
+            rawUrl: fullUrl,
+            rawBody,
+            parsedBody: req.body || {}
+        });
+        return res.status(result.httpStatus).json(result.body);
+    });
+
     app.post('/alerts/trusted-contact', verifyAuthToken, async (req, res) => {
-        const { to, contactName, callerNumber, riskScore, signals, timestamp } = req.body || {};
+        const result = await trustedAlertsController.dispatchAlert(req.body);
         let ablyDelivered = false;
         let fcmDelivered = false;
 
-        if (ablyRest) {
-            try {
-                const channel = ablyRest.channels.get('alerts:trusted_contact');
-                await channel.publish('scam_alert', {
-                    targetName: contactName || 'Trusted Contact',
-                    targetPhone: to || '',
-                    callerNumber: callerNumber || 'Unknown Caller',
-                    riskScore: Number(riskScore) || 0,
-                    signals: signals || [],
-                    timestamp: timestamp || Date.now()
+        if (result.body && (result.body.status === DeliveryStatus.PROVIDER_ACCEPTED || result.body.status === DeliveryStatus.DELIVERED)) {
+            const { to, contactName, callerNumber, riskScore, signals, timestamp } = req.body || {};
+            if (ablyRest) {
+                try {
+                    const channel = ablyRest.channels.get('alerts:trusted_contact');
+                    await channel.publish('scam_alert', {
+                        targetName: contactName || 'Trusted Contact',
+                        targetPhone: to || '',
+                        callerNumber: callerNumber || 'Unknown Caller',
+                        riskScore: Number(riskScore) || 0,
+                        signals: signals || [],
+                        timestamp: timestamp || Date.now()
+                    });
+                    ablyDelivered = true;
+                } catch (err) {
+                    console.error('[Ably] Error publishing trusted contact alert:', err.message);
+                }
+            }
+            for (const [_userId, fcmToken] of familyTokens.entries()) {
+                const pushSent = await sendDataFcm(fcmToken, {
+                    type: 'trusted_contact_alert',
+                    alert_type: 'scam_detected',
+                    contact_name: contactName || 'Emergency Contact',
+                    contact_phone: to || '',
+                    caller_number: callerNumber || 'Unknown',
+                    risk_score: String(riskScore || 0),
+                    signals: JSON.stringify(signals || [])
                 });
-                ablyDelivered = true;
-            } catch (err) {
-                console.error('[Ably] Error publishing trusted contact alert:', err.message);
+                if (pushSent) fcmDelivered = true;
             }
         }
 
-        for (const [_userId, fcmToken] of familyTokens.entries()) {
-            const pushSent = await sendDataFcm(fcmToken, {
-                type: 'trusted_contact_alert',
-                alert_type: 'scam_detected',
-                contact_name: contactName || 'Emergency Contact',
-                contact_phone: to || '',
-                caller_number: callerNumber || 'Unknown',
-                risk_score: String(riskScore || 0),
-                signals: JSON.stringify(signals || [])
-            });
-            if (pushSent) fcmDelivered = true;
-        }
-
-        res.json({
-            success: true,
-            message: `Alert dispatched to ${contactName || 'Trusted Contact'} (${to || 'SMS'})`,
+        return res.status(result.httpStatus).json({
+            ...result.body,
             ablyDelivered,
             fcmDelivered
         });
