@@ -1167,6 +1167,9 @@ function createServerApp(options = {}) {
         }
     });
 
+    const { mountProtectiveCallRoutes } = require('./routes/protective_calls');
+    mountProtectiveCallRoutes(app, { authVerifier: verifyAuthToken });
+
     app.use((err, _req, res, _next) => {
         if (err && err.message === 'CORS origin rejected') {
             return res.status(403).json({ error: 'CORS_FORBIDDEN' });
