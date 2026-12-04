@@ -8,7 +8,8 @@ GitHub Actions automates every repeatable desktop & Linux check under least-priv
 2. **`server-audit`**: Installs production Node dependencies cleanly (`npm ci --ignore-scripts --omit=dev` in `server/`), runs `node --check server.js` and `node --check routes/trusted_alerts.js`, and runs advisory `npm audit --omit=dev --audit-level=high`.
 3. **`android-build-and-tests`**: Runs `./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace`, inspects packaged ABIs in `app-debug.apk`, and uploads HTML/XML test reports, lint reports, and Debug + AndroidTest APKs as workflow artifacts.
    - **PR Dependency Note (`V3-BUILD-001`):** Until PR `fix/anmol/credential-independent-build` lands on `develop`, Gradle applies `com.google.gms.google-services` unconditionally, so `:app:processDebugGoogleServices` fails without `app/google-services.json`. Merging `fix/anmol/credential-independent-build` first enables credential-free CI builds.
-4. **`android-emulator-level-b` (PR / manual dispatch)**: Checks whether `/dev/kvm` exists on the runner and runs **Level-B** `x86_64` API 34 instrumentation tests (`AutonomousSecurityAndPermissionDeviceTest` and `EndToEndScamDetectionDeviceTest`) via `reactivecircus/android-emulator-runner@v2`. Standard Windows local or KVM-absent runners skip cleanly without stalling.
+4. **`android-emulator-level-b` (`ubuntu-latest`, KVM)**: Checks `/dev/kvm` availability (failing visibly if absent rather than silently passing) and runs **Level-B** `x86_64` API 34 instrumentation tests (`AutonomousSecurityAndPermissionDeviceTest` and `EndToEndScamDetectionDeviceTest`) directly against the Android SDK emulator (`ANDROID_USER_HOME="$HOME/.android"`, `ANDROID_AVD_HOME="$HOME/.android/avd"`). Captures PNG screenshots, sanitized Logcat, and parsed `TEST-emulator-level-b.xml`.
+   - **ExecuTorch `x86_64` vs `arm64-v8a` Parity Check:** Inspection of `app-debug.apk` confirms both `lib/arm64-v8a/libexecutorch.so` (`9,057,072` bytes) and `lib/x86_64/libexecutorch.so` (`12,054,472` bytes) export `AsrModule`, `LlmModule`, `XnnpackBackend`, `quantized_decomposed`, and matching SDPA operators (`KleidiAI` symbols absent in both). `Arm/whisper-tiny-int8-xnnpack-executorch` (~124.8 MB Apache-2.0, ungated) is compatible for isolated CPU validation, though real ARM64 hardware speed/thermal/memory still requires physical `arm64-v8a`.
 
 ---
 
@@ -86,7 +87,7 @@ No paid plans, personal phone installs, or multi-GB downloads are required right
 2. **Optional Cloud Physical Device Testing (Firebase Test Lab):**
    - Create a dedicated non-production Firebase/GCP project (separate from personal V2 credentials).
    - Stay on Spark free tier initially (**up to 5 physical + 10 virtual runs/day**) or enable Blaze budget alert if >30 min/day physical ARM64 runs are needed.
-   - Generate a least-privilege **Service Account** (`Firebase Test Lab Admin` + `Cloud Storage Object Admin` for test bucket only) and store its JSON once in GitHub Actions secret `GCP_SA_KEY` + `FIREBASE_PROJECT_ID` (only when enabling scheduled FTL runs).
+   - Prefer **short-lived OIDC Workload Identity Federation** (`google-github-actions/auth`) granting `Firebase Test Lab Admin` + test-bucket `Cloud Storage Object Admin` for `GCP_PROJECT_ID` rather than exporting long-lived service-account JSON keys.
    - For native AI FTL runs, upload `.pte` weights to a private GCS bucket in that project instead of committing weights to Git.
 3. **Rotated Runtime Credentials (Strictly Off-Repo via GitHub Secrets / Dedicated Test Phones):**
    - Rotated `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE` (backend `.env`), test Firebase `google-services.json`, and `BACKEND_URL` (HTTPS reverse tunnel / Render / Cloud Run).

@@ -18,7 +18,7 @@ class LiveRiskEngineTest {
 
     @Before
     fun setUp() {
-        client = GeminiRoleClient(apiKey = "")
+        client = GeminiRoleClient(apiKey = "", backendUrl = "")
         merger = TranscriptMerger()
         engine = LiveRiskEngine(client, merger)
     }

@@ -12,7 +12,7 @@ class GeminiRoleClientTest {
 
     @Before
     fun setUp() {
-        client = GeminiRoleClient(apiKey = "")
+        client = GeminiRoleClient(apiKey = "", backendUrl = "")
     }
 
     @Test
