@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 20
     needs:
       - android-build-and-tests
-    if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/anmol/autonomous-android-testing')
+    if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator'))
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

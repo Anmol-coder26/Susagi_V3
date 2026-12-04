@@ -1,0 +1,25 @@
+# SuSagi Guardian Intelligence (SGI) — Directive 016 Execution Ledger
+
+**Authorized Repository:** `https://github.com/Anmol-coder26/Susagi_V3`  
+**V2 Baseline (`D:\SuSagi_Guardian_V2`):** `3c6dbb99c3aea0ec2a5f50202e04aa507afe5c07` (Preserved, untouched)  
+**Owner Personal Phone Used:** `0` (`adb devices` empty)
+
+---
+
+## 1. Checkpoint Verification Status (`Parts 28–30`)
+
+| Checkpoint | Description | Status | Exact Verified Evidence |
+| :--- | :--- | :--- | :--- |
+| **CP-1** | Dataset prep, validated pilot records & eval harness | **DONE (`VERIFIED`)** | `ai/dataset/susagi_cybersec_v1` (`2,736` records, `28` categories, `0` schema/leakage/PII errors) + `ai/dataset/sgi_agentic_v1` (`540` agentic trajectories across `train=210, val=150, test=120, adversarial=60`, `27` harm + `12` benign categories) |
+| **CP-2** | Pretrained model evaluation & deterministic baseline benchmark | **DONE (Deterministic Baseline + HF Metadata)** / LLM Weight Eval **BLOCKED** | Live HF API verified `8` models (`Qwen/Qwen2.5-1.5B-Instruct` `989aa7980e4c` Apache-2.0 ungated recommended; `Llama-3.2-1B-Instruct` `9213176726f5` manual-gated SpinQuant baseline). `evaluate_models.py` on `936` held-out test records: `Precision=1.0000 Recall=0.6403 F1=0.7807 ThreatCatAcc=0.4156 PromptInjResist=0.5000`; `evaluate_agent.py` on `test+adv`: `ToolSelectAcc=0.5000 (test)/1.0000 (adv)`, `UnauthExec=0`. LLM checkpoint GPU inference blocked locally (no CUDA GPU / HF downloads). |
+| **CP-3** | Pilot QLoRA SFT training run & saved adapter | **BLOCKED (Code Ready & Dry-Run Verified)** | `ai/training/train_qlora_sft.py` + YAMLs validated via `--dry-run` (`train=1,152, val=648`). **`training_executed=false`**: local laptop lacks CUDA GPU (`nvidia-smi` absent) and large weights/paid billing are unauthorized. |
+| **CP-4** | Measured base vs fine-tuned LLM comparison | **BLOCKED on CP-3** | Evaluation harness `ai/training/evaluate_models.py` + `evaluate_agent.py` ready for cloud GPU run. |
+| **CP-5** | Agent orchestrator executes genuine security tools | **DONE (`UNIT_TESTED` & `EMULATOR_VERIFIED`)** | `GuardianAgentOrchestrator` + `GuardianToolRouter` + `CybersecKnowledgeRetriever` (`sgi_knowledge_v1.json`) execute bounded tool chains (`maxSteps=4`, `maxToolCalls=6`) wrapped with `PromptInjectionGuard`. |
+| **CP-6** | Policy-controlled action execution & adversarial/race tests | **DONE (`UNIT_TESTED`)** | `GuardianDirective14Test` + `GuardianAgentAndRaceTest` verify `ActionProposal -> ActionAuthorization -> VerifiedExecutionStatus`, prompt-injection resistance, user-disable denial, and `CallProtectionPolicyEngine` 11-state Part 15.5 race conditions (`suites=60 tests=358 failures=0`). |
+| **CP-7** | Quantized trained model executes on ARM64 mobile | **BLOCKED on CP-3 & ARM64 Cloud Device** | `app-debug.apk` packages `lib/arm64-v8a/libexecutorch.so` and `lib/x86_64/libexecutorch.so` (`executorch-android:1.5.1`). Requires trained adapter -> `.pte` export + authorized FTL OIDC WIF ARM64 run. |
+| **CP-8** | First complete agentic phishing-protection vertical slice | **DONE (`UNIT_TESTED` & `EMULATOR_VERIFIED`)** | Wired in `SuSagiAssistantScreen.kt` + tested end-to-end in `GuardianAgentAndRaceTest` & `GuardianAgentVerticalSliceDeviceTest`: suspicious banking message + phishing `.apk` URL -> `ANALYZE_MESSAGE` + `INSPECT_URL` + RBI/CERT-In KB retrieval -> `PROPOSE_NAVIGATION_BLOCK` -> `BLOCKED_NAVIGATION_VERIFIED` -> Hindi/Hinglish explanation + persisted `IncidentRecord` + `CybercrimeIncidentReport` draft. |
+| **CP-9** | Two-client Agora communication & Whisper dual-stream | **BLOCKED** | Reconciled session contracts (`feature/anmol/shared-audio-contract` @ `99388cd`); live two-phone call blocked on rotated Agora credentials & Harsh VoIP verification (`VoiceCallManager.kt`, `VoipCallViewModel.kt` preserved untouched). |
+| **CP-10** | Real call pause, resume & authorized termination | **HARNESS VERIFIED / LIVE MEDIA BLOCKED on CP-9** | `CallProtectionPolicyEngine` 11-state machine & race tests verified on JVM (`UNIT_TESTED`); live SDK mute/end requires active CP-9 two-device session. |
+| **CP-11** | Genuine Trusted Contact SMS delivery | **POLICY VERIFIED / TRANSPORT BLOCKED** | `TrustedContactAlertCoordinator` (`7` lifecycle states, idempotency, cooldown, consent/revocation, redaction) + `verify_calling_backend_contract.js` (`13` routes); `server/routes/trusted_alerts.js` still `console-stub` (Harsh-owned; requires DLT/Twilio/MSG91 auth). |
+| **CP-12** | Incident reporting & cross-channel correlation | **DONE (`UNIT_TESTED` & `EMULATOR_VERIFIED`)** | `IncidentCorrelationEngine` (domain, IP, VPA, phone handle; rejects temporal-only pairing) + `CybercrimeIncidentReportManager` (redaction toggles, `https://cybercrime.gov.in/`, `1930`, `autoSubmitSupported=false`). |
+| **CP-13** | Security-reviewed release candidate | **CI GREEN / RELEASE CANDIDATE CONDITIONAL ON CP-3..CP-11** | Green CI (`47277118352` & `47282328212`), `0` security audit violations, `android:allowBackup="false"`, least-privilege manifest. Production release gated on cloud training & external service credentials. |
