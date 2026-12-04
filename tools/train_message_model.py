@@ -86,7 +86,10 @@ def main():
     ASSET.parent.mkdir(parents=True, exist_ok=True)
     ASSET.write_bytes(artifact.encode("ascii"))
     report = dict(artifact_sha256=hashlib.sha256(ASSET.read_bytes()).hexdigest(), source_sha256=fingerprint,
-                  seed=1703, labels=["benign","harmful"], counts={k:len(v) for k,v in splits.items()},
+                  seed=1703, labels=["benign","harmful"],
+                  authoritative=False, may_trigger_interventions=False,
+                  warning="Shadow baseline only: 100% test FPR; superseded by feature/anmol/specialized-cybersecurity-ai pipeline.",
+                  counts={k:len(v) for k,v in splits.items()},
                   groups={k:sorted({r["category"] for r in v}) for k,v in splits.items()},
                   validation=summarize(val,threshold), test=summarize(scores("test"),threshold))
     REPORT.write_bytes((json.dumps(report,indent=2)+"\n").encode())

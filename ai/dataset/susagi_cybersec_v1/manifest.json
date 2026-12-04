@@ -1,0 +1,27 @@
+{
+  "dataset_version": "susagi_cybersec_v1.0",
+  "seed": 202612,
+  "total_records": 2736,
+  "split_counts": {
+    "train": 1152,
+    "val": 648,
+    "test": 936
+  },
+  "files": {
+    "train": {
+      "path": "ai/dataset/susagi_cybersec_v1/train.jsonl",
+      "count": 1152,
+      "sha256": "295d4eb0fbc3064c52df52de368c45d4f2d870799859db9b608507639ff2533c"
+    },
+    "val": {
+      "path": "ai/dataset/susagi_cybersec_v1/val.jsonl",
+      "count": 648,
+      "sha256": "ee44ef0ac8355af4208f7083b7dfc47ca19800cb06d4ed477d6e7b174023f99f"
+    },
+    "test": {
+      "path": "ai/dataset/susagi_cybersec_v1/test.jsonl",
+      "count": 936,
+      "sha256": "383e5ef393220057a641cb7abed55ea4571b0b7fce10e5bcb8a3b2288aa8fb78"
+    }
+  }
+}

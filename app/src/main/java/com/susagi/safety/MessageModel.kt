@@ -5,8 +5,14 @@ import java.security.MessageDigest
 /** Shadow-only until an independently evaluated model meets the false-alarm requirement. */
 object MessageModel {
     const val SHA256 = "33ef536e8f8bd0eb7abefafb5d3a3eb07e56654e45bb76a9bbde577ed7444188"
+    /** Shadow telemetry only: committed Naive Bayes model had 100% test FPR (12 FP / 0 TN) and must NEVER drive actions. */
+    const val IS_AUTHORITATIVE_DECIDER = false
+    const val MAY_TRIGGER_INTERVENTIONS = false
     enum class Status { MODEL_UNAVAILABLE, INVALID, SCORED }
-    data class Result(val status: Status, val margin: Double? = null, val flagged: Boolean = false)
+    data class Result(val status: Status, val margin: Double? = null, val flagged: Boolean = false) {
+        /** Explicit policy guard so legacy byte-trigram outputs cannot authorize call pauses, call termination, or alerts. */
+        val canAuthorizeProtectiveAction: Boolean get() = false
+    }
     class Loaded internal constructor(private val weights: DoubleArray, private val bias: Double, private val threshold: Double) {
         fun score(text: String): Result {
             var end = 0

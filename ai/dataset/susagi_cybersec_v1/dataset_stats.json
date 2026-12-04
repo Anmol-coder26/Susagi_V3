@@ -1,0 +1,66 @@
+{
+  "total_records": 2736,
+  "splits": {
+    "train": 1152,
+    "val": 648,
+    "test": 936
+  },
+  "families_per_split": {
+    "train": 16,
+    "val": 9,
+    "test": 13
+  },
+  "labels": {
+    "harmful": 1944,
+    "benign": 720,
+    "uncertain": 72
+  },
+  "languages": {
+    "en": 1872,
+    "hi": 360,
+    "hinglish": 432,
+    "roman_hi": 72
+  },
+  "input_types": {
+    "call_transcript": 936,
+    "sms_message": 1224,
+    "message_and_call": 72,
+    "upi_payload_and_text": 72,
+    "url_or_message": 144,
+    "qr_payload": 216,
+    "url": 72
+  },
+  "categories": {
+    "banking_impersonation": 216,
+    "benign_educational_discussion": 72,
+    "benign_fraud_awareness_advisory": 72,
+    "benign_genuine_banking_notification": 72,
+    "benign_harmless_sensitive_mentions": 72,
+    "benign_legitimate_auth_instruction": 72,
+    "benign_legitimate_qr_payment": 72,
+    "benign_normal_investment_discussion": 72,
+    "benign_ordinary_conversation": 144,
+    "benign_quoted_scam_example": 72,
+    "brand_impersonation": 72,
+    "digital_arrest": 144,
+    "electricity_disconnection": 72,
+    "fake_job_offer": 72,
+    "fake_kyc_update": 144,
+    "family_emergency_impersonation": 72,
+    "government_impersonation": 72,
+    "investment_fraud": 72,
+    "loan_fraud": 72,
+    "lottery_scam": 144,
+    "malicious_apk_distribution": 72,
+    "otp_credential_theft": 216,
+    "phishing_website": 72,
+    "psychological_coercion": 72,
+    "qr_payment_deception": 144,
+    "remote_access_manipulation": 72,
+    "secrecy_demand": 72,
+    "upi_refund_scam": 144
+  },
+  "distinct_categories": 28,
+  "errors_count": 0,
+  "errors_sample": []
+}

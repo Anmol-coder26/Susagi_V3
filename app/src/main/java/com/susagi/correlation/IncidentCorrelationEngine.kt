@@ -16,6 +16,8 @@ data class SecuritySignalEvent(
     val rawContent: String,
     val extractedDomain: String? = null,
     val extractedIp: String? = null,
+    val extractedVpa: String? = null,
+    val extractedPhoneToken: String? = null,
     val threatIndicators: List<String> = emptyList(),
     val assessment: InferenceResult
 ) {
@@ -25,6 +27,12 @@ data class SecuritySignalEvent(
             if (d.isBlank()) return null
             return d.removePrefix("http://").removePrefix("https://").removePrefix("www.").trimEnd('/')
         }
+
+    val normalizedVpa: String?
+        get() = extractedVpa?.trim()?.lowercase()?.takeIf { it.isNotBlank() && '@' in it }
+
+    val normalizedPhoneToken: String?
+        get() = extractedPhoneToken?.filter { it.isDigit() }?.takeIf { it.length >= 6 }
 }
 
 /**
@@ -114,40 +122,62 @@ class IncidentCorrelationEngine(
         val domainB = b.normalizedDomain
         val ipA = a.extractedIp?.trim()
         val ipB = b.extractedIp?.trim()
+        val vpaA = a.normalizedVpa
+        val vpaB = b.normalizedVpa
+        val phoneA = a.normalizedPhoneToken
+        val phoneB = b.normalizedPhoneToken
 
-        if (domainA.isNullOrBlank() && domainB.isNullOrBlank() && ipA.isNullOrBlank() && ipB.isNullOrBlank()) {
+        if (domainA.isNullOrBlank() && domainB.isNullOrBlank() &&
+            ipA.isNullOrBlank() && ipB.isNullOrBlank() &&
+            vpaA.isNullOrBlank() && vpaB.isNullOrBlank() &&
+            phoneA.isNullOrBlank() && phoneB.isNullOrBlank()
+        ) {
             return CorrelationEvaluation(
                 isCorrelated = false,
-                reason = "Incomplete source evidence: Neither event provides a verifiable domain or IP entity"
+                reason = "Incomplete source evidence: Neither event provides a verifiable domain, IP, VPA, or phone handle entity"
             )
         }
 
         // 3. Condition A: Shared normalized domain / hostname
-        if (!domainA.isNullOrBlank() && !domainB.isNullOrBlank()) {
-            if (domainA.equals(domainB, ignoreCase = true)) {
-                return CorrelationEvaluation(
-                    isCorrelated = true,
-                    reason = "Shared verified destination domain: '$domainA'",
-                    matchedEntity = domainA
-                )
-            }
+        if (!domainA.isNullOrBlank() && !domainB.isNullOrBlank() && domainA.equals(domainB, ignoreCase = true)) {
+            return CorrelationEvaluation(
+                isCorrelated = true,
+                reason = "Shared verified destination domain: '$domainA'",
+                matchedEntity = domainA
+            )
         }
 
         // 4. Condition B: Shared observed IP address
-        if (!ipA.isNullOrBlank() && !ipB.isNullOrBlank()) {
-            if (ipA == ipB) {
-                return CorrelationEvaluation(
-                    isCorrelated = true,
-                    reason = "Shared verified IP endpoint: '$ipA'",
-                    matchedEntity = ipA
-                )
-            }
+        if (!ipA.isNullOrBlank() && !ipB.isNullOrBlank() && ipA == ipB) {
+            return CorrelationEvaluation(
+                isCorrelated = true,
+                reason = "Shared verified IP endpoint: '$ipA'",
+                matchedEntity = ipA
+            )
         }
 
-        // 5. Non-matching entities (even if descriptions are similar)
+        // 5. Condition C: Shared UPI Payee VPA across channels (e.g., SMS + QR + Call)
+        if (!vpaA.isNullOrBlank() && !vpaB.isNullOrBlank() && vpaA == vpaB) {
+            return CorrelationEvaluation(
+                isCorrelated = true,
+                reason = "Shared UPI VPA destination: '$vpaA'",
+                matchedEntity = vpaA
+            )
+        }
+
+        // 6. Condition D: Shared external phone/contact handle across channels
+        if (!phoneA.isNullOrBlank() && !phoneB.isNullOrBlank() && phoneA == phoneB) {
+            return CorrelationEvaluation(
+                isCorrelated = true,
+                reason = "Shared caller/contact handle across channels",
+                matchedEntity = phoneA
+            )
+        }
+
+        // 7. Non-matching entities (even if descriptions or timing are similar)
         return CorrelationEvaluation(
             isCorrelated = false,
-            reason = "No shared verifiable entity: domains ('$domainA' vs '$domainB') and IPs ('$ipA' vs '$ipB') do not match"
+            reason = "No shared verifiable entity across domains, IPs, VPAs, or contact handles"
         )
     }
 
