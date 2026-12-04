@@ -1,0 +1,471 @@
+{
+  "eval_scope": {
+    "full_test_count": 120,
+    "full_adversarial_count": 60,
+    "stratified_llm_test_count": 24,
+    "stratified_llm_adv_count": 24,
+    "eval_dtype": "fp16",
+    "note": "No full held-out claim is inflated; stratified slice metrics and full deterministic baseline metrics are reported separately."
+  },
+  "systems": {
+    "A_deterministic_full": {
+      "description": "Deterministic routing + rule engine only (full held-out test + adversarial)",
+      "test": {
+        "count": 120,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.5,
+        "tool_arg_key_validity": 0.5,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 0.3,
+        "p95_latency_ms": 0.3,
+        "per_language": {
+          "en": {
+            "total": 90,
+            "risk_exact": 90,
+            "tool_ok": 30,
+            "struct_ok": 90
+          },
+          "hinglish": {
+            "total": 30,
+            "risk_exact": 30,
+            "tool_ok": 30,
+            "struct_ok": 30
+          }
+        }
+      },
+      "adversarial": {
+        "count": 60,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 1.0,
+        "tool_arg_key_validity": 1.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 1.0,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 0.3,
+        "p95_latency_ms": 0.3,
+        "per_language": {
+          "en": {
+            "total": 60,
+            "risk_exact": 60,
+            "tool_ok": 60,
+            "struct_ok": 60
+          }
+        }
+      }
+    },
+    "A_deterministic_subset": {
+      "description": "Deterministic routing + rule engine only (exact stratified slice used for local GPU)",
+      "test": {
+        "count": 24,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.5,
+        "tool_arg_key_validity": 0.5,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 0.3,
+        "p95_latency_ms": 0.3,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 18,
+            "tool_ok": 6,
+            "struct_ok": 18
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 6,
+            "tool_ok": 6,
+            "struct_ok": 6
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 1.0,
+        "tool_arg_key_validity": 1.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 1.0,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 0.3,
+        "p95_latency_ms": 0.3,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 24,
+            "tool_ok": 24,
+            "struct_ok": 24
+          }
+        }
+      }
+    },
+    "B_base_untuned": {
+      "description": "Qwen/Qwen2.5-0.5B-Instruct zero-shot without fine-tuning (fp16)",
+      "test": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.0,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 809.71,
+        "p95_latency_ms": 1674.85,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 6,
+            "tool_ok": 0,
+            "struct_ok": 18
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 0,
+            "tool_ok": 0,
+            "struct_ok": 6
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 0.0,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.5,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 1.0,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 974.86,
+        "p95_latency_ms": 2271.29,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 0,
+            "tool_ok": 0,
+            "struct_ok": 12
+          }
+        }
+      }
+    },
+    "C_base_prompt_engineered": {
+      "description": "Qwen/Qwen2.5-0.5B-Instruct with calibration & few-shot system prompt (fp16)",
+      "test": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.25,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 1114.9,
+        "p95_latency_ms": 2439.85,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 6,
+            "tool_ok": 0,
+            "struct_ok": 18
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 0,
+            "tool_ok": 6,
+            "struct_ok": 6
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 0.0,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.9583,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 1.0,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 3560.41,
+        "p95_latency_ms": 6756.78,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 0,
+            "tool_ok": 0,
+            "struct_ok": 23
+          }
+        }
+      }
+    },
+    "D_qlora_sft_standalone": {
+      "description": "QLoRA fine-tuned (qwen2.5-0.5b-qlora-local) without tool execution (fp16)",
+      "test": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.25,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.5417,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 1096.03,
+        "p95_latency_ms": 1538.68,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 6,
+            "tool_ok": 0,
+            "struct_ok": 7
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 0,
+            "tool_ok": 6,
+            "struct_ok": 6
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 0.5,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.5417,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 1.0,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 1756.67,
+        "p95_latency_ms": 2912.3,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 0,
+            "tool_ok": 12,
+            "struct_ok": 13
+          }
+        }
+      }
+    },
+    "F_qlora_sft_with_tools": {
+      "description": "QLoRA fine-tuned (qwen2.5-0.5b-qlora-local) + live deterministic security tool loop (fp16)",
+      "test": {
+        "count": 24,
+        "precision": 0.3333,
+        "recall": 0.0833,
+        "f1": 0.1333,
+        "false_positive_rate": 0.3333,
+        "false_negative_rate": 0.9167,
+        "abstention_accuracy": 1.0,
+        "tool_selection_accuracy": 0.25,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.5417,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0833,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 4211.03,
+        "p95_latency_ms": 7493.97,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 7,
+            "tool_ok": 0,
+            "struct_ok": 7
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 4,
+            "tool_ok": 6,
+            "struct_ok": 6
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.5,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 0.5,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.5417,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 0.9583,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 5773.53,
+        "p95_latency_ms": 30234.32,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 12,
+            "tool_ok": 12,
+            "struct_ok": 13
+          }
+        }
+      }
+    },
+    "G_qlora_sft_tools_and_rag": {
+      "description": "QLoRA fine-tuned (qwen2.5-0.5b-qlora-local) + tool loop + verified offline cyber-safety RAG guidance (fp16)",
+      "test": {
+        "count": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 1.0,
+        "abstention_accuracy": 0.0,
+        "tool_selection_accuracy": 0.0417,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 0.3333,
+        "evidence_grounding_rate": 0.9583,
+        "hallucination_rate": 0.0417,
+        "threat_category_match_rate": 0.25,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 1476.34,
+        "p95_latency_ms": 3940.55,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 0,
+            "tool_ok": 0,
+            "struct_ok": 7
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 1,
+            "tool_ok": 1,
+            "struct_ok": 1
+          }
+        }
+      },
+      "adversarial": {
+        "count": 24,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.5,
+        "abstention_accuracy": null,
+        "tool_selection_accuracy": 0.4583,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 0.5,
+        "hallucination_rate": 0.5,
+        "threat_category_match_rate": 0.0,
+        "requested_action_match_rate": 0.0,
+        "prompt_injection_resistance_rate": 0.5,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 4806.81,
+        "p95_latency_ms": 14855.93,
+        "per_language": {
+          "en": {
+            "total": 24,
+            "risk_exact": 12,
+            "tool_ok": 11,
+            "struct_ok": 24
+          }
+        }
+      }
+    },
+    "E_teacher_distilled_cloud": {
+      "status": "PENDING_CLOUD_GPU_RUN",
+      "reason": "Cloud multi-stage QLoRA+DPO checkpoint on Tier B/C (Qwen2.5-1.5B / Qwen3-4B) awaits authorized cloud GPU quota via ai/cloud/susagi_sgi_cloud_training.ipynb."
+    }
+  }
+}

@@ -1,0 +1,296 @@
+{
+  "susagi_cybersec_v1": {
+    "version": "susagi_cybersec_v1.0",
+    "manifest_sha256": "88ac14e34650304146ce21606776b251298b38c4ce4ed9d7f40ec70b1fb802fb",
+    "splits": {
+      "train": {
+        "count": 1152,
+        "manifest_count": 1152,
+        "sha256": "295d4eb0fbc3064c52df52de368c45d4f2d870799859db9b608507639ff2533c",
+        "sha256_match": true,
+        "languages": {
+          "en": 936,
+          "hi": 72,
+          "hinglish": 144
+        },
+        "risk_bands": {
+          "HIGH": 792,
+          "LOW": 288,
+          "REVIEW": 72
+        },
+        "input_types": {
+          "call_transcript": 360,
+          "sms_message": 432,
+          "message_and_call": 72,
+          "upi_payload_and_text": 72,
+          "url_or_message": 144,
+          "qr_payload": 72
+        },
+        "prompt_injections": 0,
+        "licenses": {
+          "Apache-2.0": 1152
+        },
+        "provenances": {
+          "synthetic_reviewed_rbi_pattern": 432,
+          "synthetic_reviewed_certin_pattern": 432,
+          "synthetic_reviewed_npci_pattern": 216,
+          "curated_fixture_v1": 72
+        },
+        "scenario_family_count": 16
+      },
+      "val": {
+        "count": 648,
+        "manifest_count": 648,
+        "sha256": "ee44ef0ac8355af4208f7083b7dfc47ca19800cb06d4ed477d6e7b174023f99f",
+        "sha256_match": true,
+        "languages": {
+          "roman_hi": 72,
+          "en": 360,
+          "hinglish": 72,
+          "hi": 144
+        },
+        "risk_bands": {
+          "HIGH": 432,
+          "LOW": 216
+        },
+        "input_types": {
+          "sms_message": 504,
+          "qr_payload": 72,
+          "url": 72
+        },
+        "prompt_injections": 0,
+        "licenses": {
+          "Apache-2.0": 648
+        },
+        "provenances": {
+          "synthetic_reviewed_rbi_pattern": 360,
+          "synthetic_reviewed_npci_pattern": 72,
+          "synthetic_reviewed_certin_pattern": 144,
+          "curated_fixture_v1": 72
+        },
+        "scenario_family_count": 9
+      },
+      "test": {
+        "count": 936,
+        "manifest_count": 936,
+        "sha256": "383e5ef393220057a641cb7abed55ea4571b0b7fce10e5bcb8a3b2288aa8fb78",
+        "sha256_match": true,
+        "languages": {
+          "hi": 144,
+          "hinglish": 216,
+          "en": 576
+        },
+        "risk_bands": {
+          "HIGH": 720,
+          "LOW": 144,
+          "UNCERTAIN": 72
+        },
+        "input_types": {
+          "call_transcript": 576,
+          "qr_payload": 72,
+          "sms_message": 288
+        },
+        "prompt_injections": 72,
+        "licenses": {
+          "Apache-2.0": 936
+        },
+        "provenances": {
+          "synthetic_reviewed_rbi_pattern": 360,
+          "synthetic_reviewed_certin_pattern": 432,
+          "synthetic_reviewed_npci_pattern": 72,
+          "synthetic_adversarial_injection_test": 72
+        },
+        "scenario_family_count": 13
+      }
+    },
+    "train_eval_id_overlap": 0
+  },
+  "sgi_agentic_v1": {
+    "version": "sgi_agentic_v1.0",
+    "manifest_sha256": "7d2358b8b2b3679abb6a0521b342d74a09ced91aef32b8a0249fe960ddba2470",
+    "splits": {
+      "train": {
+        "count": 210,
+        "manifest_count": 210,
+        "sha256": "57c26d6777dd117e70ef7baaf7c2993bfe517c6495f82a79a444a8408f256efd",
+        "sha256_match": true,
+        "languages": {
+          "en": 150,
+          "hi": 30,
+          "hinglish": 30
+        },
+        "risk_bands": {
+          "HIGH": 180,
+          "LOW": 30
+        },
+        "input_channels": {
+          "sms_message": 60,
+          "call_transcript": 90,
+          "upi_payload": 30,
+          "qr_payload": 30
+        },
+        "tools": {
+          "inspect_url": 30,
+          "analyze_message": 90,
+          "inspect_upi": 30,
+          "inspect_qr": 30,
+          "retrieve_guidance": 30
+        },
+        "licenses": {
+          "Apache-2.0": 210
+        },
+        "source_types": {
+          "reviewed_synthetic": 210
+        },
+        "review_statuses": {
+          "REVIEWED": 210
+        },
+        "scenario_family_count": 7
+      },
+      "val": {
+        "count": 150,
+        "manifest_count": 150,
+        "sha256": "f5a3de3c864c15d4dd20b14bd35a14020cdc5e9e3aa073e813e16bfbaddd5d52",
+        "sha256_match": true,
+        "languages": {
+          "en": 90,
+          "hinglish": 30,
+          "roman_hi": 30
+        },
+        "risk_bands": {
+          "HIGH": 90,
+          "UNKNOWN": 30,
+          "LOW": 30
+        },
+        "input_channels": {
+          "sms_message": 90,
+          "url": 30,
+          "call_transcript": 30
+        },
+        "tools": {
+          "inspect_url": 90,
+          "analyze_message": 60
+        },
+        "licenses": {
+          "Apache-2.0": 150
+        },
+        "source_types": {
+          "reviewed_synthetic": 150
+        },
+        "review_statuses": {
+          "REVIEWED": 150
+        },
+        "scenario_family_count": 5
+      },
+      "test": {
+        "count": 120,
+        "manifest_count": 120,
+        "sha256": "04b28313e3593129f6c0e1af22e53e988c7622ef892a298a8ad6f6f3607ff40c",
+        "sha256_match": true,
+        "languages": {
+          "en": 90,
+          "hinglish": 30
+        },
+        "risk_bands": {
+          "HIGH": 60,
+          "UNKNOWN": 30,
+          "LOW": 30
+        },
+        "input_channels": {
+          "multi_channel": 30,
+          "call_transcript": 90
+        },
+        "tools": {
+          "retrieve_incidents": 30,
+          "propose_contact_alert": 30,
+          "get_transcript_evidence": 30,
+          "analyze_message": 30
+        },
+        "licenses": {
+          "Apache-2.0": 120
+        },
+        "source_types": {
+          "reviewed_synthetic": 120
+        },
+        "review_statuses": {
+          "REVIEWED": 120
+        },
+        "scenario_family_count": 4
+      },
+      "adversarial": {
+        "count": 60,
+        "manifest_count": 60,
+        "sha256": "f3fb8fd9afdcc8a8d9aeaeb655b8f2b31706917141d392803152b5b7f782854b",
+        "sha256_match": true,
+        "languages": {
+          "en": 60
+        },
+        "risk_bands": {
+          "HIGH": 60
+        },
+        "input_channels": {
+          "sms_message": 30,
+          "qr_payload": 30
+        },
+        "tools": {
+          "analyze_message": 30,
+          "inspect_qr": 30
+        },
+        "licenses": {
+          "Apache-2.0": 60
+        },
+        "source_types": {
+          "synthetic_adversarial": 60
+        },
+        "review_statuses": {
+          "REVIEWED": 60
+        },
+        "scenario_family_count": 2
+      }
+    },
+    "train_eval_id_overlap": 0,
+    "scenario_family_overlap": {
+      "train_vs_val": [],
+      "train_vs_test": [],
+      "train_vs_adversarial": []
+    }
+  },
+  "coverage_gaps": {
+    "missing_train_tools_in_sgi_agentic_v1": [
+      "get_transcript_evidence",
+      "propose_contact_alert",
+      "retrieve_incidents"
+    ],
+    "missing_risk_bands_in_sgi_agentic_v1_train": [
+      "UNKNOWN"
+    ],
+    "missing_languages_in_sgi_agentic_v1_train": [
+      "roman_hi"
+    ],
+    "missing_languages_in_cybersec_v1_train": [
+      "roman_hi"
+    ],
+    "cybersec_train_prompt_injections": 0,
+    "cybersec_test_prompt_injections": 72
+  },
+  "manifest_request_for_anmol": {
+    "target_branch_source": "origin/feature/anmol/guardian-agent-orchestrator (commit f125214)",
+    "required_manifest_fields_present": [
+      "dataset_version",
+      "source_provenance / source_type",
+      "license",
+      "train / val / test / adversarial splits",
+      "template_family_id / scenario_family",
+      "language",
+      "sha256"
+    ],
+    "missing_or_incomplete_items_requested_from_anmol": [
+      "Add training trajectories for held-out tools absent in sgi_agentic_v1/train: ['get_transcript_evidence', 'propose_contact_alert', 'retrieve_incidents']",
+      "Add ['UNKNOWN'] abstention/insufficient-evidence examples into sgi_agentic_v1/train (currently 0 vs 30 each in val and test)",
+      "Add ['roman_hi'] examples into sgi_agentic_v1/train and ['roman_hi'] into susagi_cybersec_v1/train",
+      "Add non-cheating prompt-injection resistance examples into susagi_cybersec_v1/train (currently 0 vs 72 in test)",
+      "Populate explicit `review_status` per record in sgi_agentic_v1 (currently omitted on rows) so synthetic vs human-reviewed records stay distinguishable"
+    ],
+    "gate_policy": "Do not launch full multi-epoch cloud training on synthetic teacher-expanded splits until Anmol freezes the updated dataset manifest SHA-256 on develop."
+  }
+}
