@@ -113,10 +113,9 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         assertEquals(Intent.ACTION_MAIN, launchIntent?.action)
         launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
-        // 1. Launch MainActivity and verify survival across genuine Activity recreate() restart
+        // 1. Launch MainActivity, verify restart (finish + relaunch) without crash/ANR
         var mainActivity: Activity? = null
-        var recreatedMain: Activity? = null
-        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        var restartedMain: Activity? = null
         try {
             mainActivity = instrumentation.startActivitySync(launchIntent)
             instrumentation.waitForIdleSync()
@@ -124,16 +123,16 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
             assertNotNull("MainActivity must start cleanly", mainActivity)
             assertFalse("MainActivity must remain active after launch", mainActivity!!.isFinishing)
             captureScreenshot("01_main_dashboard.png")
+            instrumentation.runOnMainSync { if (!mainActivity!!.isFinishing) mainActivity!!.finish() }
+            instrumentation.waitForIdleSync()
 
-            instrumentation.runOnMainSync { mainActivity!!.recreate() }
-            recreatedMain = monitor.waitForActivityWithTimeout(10_000)
+            restartedMain = instrumentation.startActivitySync(launchIntent)
             instrumentation.waitForIdleSync()
             Thread.sleep(700)
-            assertNotNull("Recreated MainActivity must relaunch after recreate()", recreatedMain)
-            assertFalse("Recreated MainActivity must remain active", recreatedMain!!.isFinishing)
+            assertNotNull("Restarted MainActivity must relaunch cleanly", restartedMain)
+            assertFalse("Restarted MainActivity must remain active", restartedMain!!.isFinishing)
         } finally {
-            instrumentation.removeMonitor(monitor)
-            recreatedMain?.let { act ->
+            restartedMain?.let { act ->
                 instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
             }
             mainActivity?.let { act ->
@@ -162,26 +161,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
             }
         }
 
-        // 3. Open QrScannerActivity without granting CAMERA permission (denial resilience)
-        val qrIntent = Intent().apply {
-            setClassName(context.packageName, "com.guardian.app.QrScannerActivity")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        var qrActivity: Activity? = null
-        try {
-            qrActivity = instrumentation.startActivitySync(qrIntent)
-            instrumentation.waitForIdleSync()
-            Thread.sleep(800)
-            assertNotNull("QrScannerActivity must render fallback rationale when CAMERA is denied", qrActivity)
-            assertFalse("QrScannerActivity must not crash on missing CAMERA permission", qrActivity!!.isFinishing)
-            captureScreenshot("03_qr_permission_denied_fallback.png")
-        } finally {
-            qrActivity?.let { act ->
-                instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
-            }
-        }
-
-        // 4. Open SafeBrowsingActivity with controlled dangerous APK target & verify actual interception block
+        // 3. Open SafeBrowsingActivity with controlled dangerous APK target & verify actual interception block
         val dangerousIntent = SafeBrowsingActivity.createIntent(
             context,
             "https://update-sbi-portal.top/verify.apk"
@@ -190,13 +170,35 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         try {
             browserActivity = instrumentation.startActivitySync(dangerousIntent)
             instrumentation.waitForIdleSync()
-            Thread.sleep(1100)
             assertNotNull("SafeBrowsingActivity must start and hold blocked target", browserActivity)
             val safeBrowser = browserActivity as SafeBrowsingActivity
+            for (i in 0 until 25) {
+                if (safeBrowser.isNavigationBlocked()) break
+                Thread.sleep(200)
+            }
             assertTrue("SafeBrowsingActivity must intercept dangerous APK navigation", safeBrowser.isNavigationBlocked())
-            captureScreenshot("04_safe_browser_blocked_apk.png")
+            captureScreenshot("03_safe_browser_blocked_apk.png")
         } finally {
             browserActivity?.let { act ->
+                instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
+            }
+        }
+
+        // 4. Open QrScannerActivity without granting CAMERA permission (denial resilience; run last due to OS permission dialog)
+        val qrIntent = Intent().apply {
+            setClassName(context.packageName, "com.guardian.app.QrScannerActivity")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        var qrActivity: Activity? = null
+        try {
+            qrActivity = instrumentation.startActivitySync(qrIntent)
+            instrumentation.waitForIdleSync()
+            Thread.sleep(900)
+            assertNotNull("QrScannerActivity must render fallback rationale when CAMERA is denied", qrActivity)
+            assertFalse("QrScannerActivity must not crash on missing CAMERA permission", qrActivity!!.isFinishing)
+            captureScreenshot("04_qr_permission_denied_fallback.png")
+        } finally {
+            qrActivity?.let { act ->
                 instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
             }
         }

@@ -198,13 +198,13 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            set +e
             mkdir -p build_evidence/screenshots
             adb logcat -c
+            GRADLE_EXIT=0
             ./gradlew connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.package=com.susagi.security \
-              --no-daemon --stacktrace 2>&1 | tee build_evidence/emulator_gradle.log
-            GRADLE_EXIT=${PIPESTATUS[0]}
+              --no-daemon --stacktrace > build_evidence/emulator_gradle.log 2>&1 || GRADLE_EXIT=$?
+            cat build_evidence/emulator_gradle.log
 
             adb pull /sdcard/Android/data/com.susagi.guardian2/files/test_screenshots build_evidence/screenshots 2>/dev/null || true
             adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
