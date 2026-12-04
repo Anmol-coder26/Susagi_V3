@@ -16,7 +16,7 @@ on:
       run_emulator_smoke:
         description: "Run Level-B x86_64 emulator UI/permission instrumentation tests (requires KVM)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -31,10 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 
@@ -46,10 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -65,9 +65,9 @@ jobs:
           node --check server.js
           node --check routes/trusted_alerts.js
 
-      - name: Run npm production vulnerability audit (advisory)
+      - name: Enforce npm production vulnerability audit (high/critical fail CI)
         working-directory: server
-        run: npm audit --omit=dev --audit-level=high || echo "::warning::npm audit reported high-severity advisories; inspect summary"
+        run: npm audit --omit=dev --audit-level=high
 
   android-build-and-tests:
     name: Android Build, Lint, Unit Tests & Test APK
@@ -76,10 +76,10 @@ jobs:
       - security-and-credential-audit
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -88,17 +88,35 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
 
       - name: Check Firebase plugin credential independence
-        id: firebase_check
         run: |
           if [ ! -f app/google-services.json ] && ! grep -q "FIREBASE_CONFIGURED" app/build.gradle.kts; then
-            echo "::warning::app/google-services.json is absent and V3-BUILD-001 (fix/anmol/credential-independent-build) is not yet merged on this branch; Gradle Firebase plugin will fail until PR V3-BUILD-001 lands."
+            echo "::error::BLOCKED: app/google-services.json missing and V3-BUILD-001 not yet present on branch."
+            exit 1
           fi
 
       - name: Run JVM unit tests, Android Lint, Debug APK & AndroidTest APK build
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Summarize JVM unit test counts visibly
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          if not files:
+              print("::error::NOT_EXECUTED: No JVM unit test XML results found.")
+              sys.exit(1)
+          tests = sum(int(ET.parse(f).getroot().attrib.get("tests", 0)) for f in files)
+          failures = sum(int(ET.parse(f).getroot().attrib.get("failures", 0)) for f in files)
+          errors = sum(int(ET.parse(f).getroot().attrib.get("errors", 0)) for f in files)
+          skipped = sum(int(ET.parse(f).getroot().attrib.get("skipped", 0)) for f in files)
+          print(f"::notice::JVM_UNIT_TESTS suites={len(files)} tests={tests} failures={failures} errors={errors} skipped={skipped}")
+          if tests == 0 or failures > 0 or errors > 0:
+              sys.exit(1)
+          PY
 
       - name: Inspect built Debug APK ABIs & merged manifest security invariants
         if: success()
@@ -106,7 +124,7 @@ jobs:
 
       - name: Upload unit test & lint reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: android-test-and-lint-reports
           if-no-files-found: ignore
@@ -117,7 +135,7 @@ jobs:
 
       - name: Upload Debug & AndroidTest APKs for downstream verification
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: susagi-debug-apks
           if-no-files-found: ignore
@@ -134,38 +152,32 @@ jobs:
     if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/anmol/autonomous-android-testing')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Check KVM availability on runner
-        id: kvm
+      - name: Verify KVM availability (fail visibly if missing — never silent green skip)
         run: |
-          if [ -e /dev/kvm ]; then
-            echo "has_kvm=true" >> "$GITHUB_OUTPUT"
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-          else
-            echo "has_kvm=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::/dev/kvm is not exposed on this GitHub runner; skipping x86_64 emulator instrumentation cleanly."
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::BLOCKED / NOT_EXECUTED: /dev/kvm unavailable on runner; Level-B emulator tests did not execute."
+            exit 1
           fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Grant execute permissions on gradlew
-        if: steps.kvm.outputs.has_kvm == 'true'
         run: chmod +x ./gradlew
 
       - name: Setup Gradle cache
-        if: steps.kvm.outputs.has_kvm == 'true'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
 
-      - name: Run Level-B safe instrumentation tests (UI/Manifest/SafetyBarrier only)
-        if: steps.kvm.outputs.has_kvm == 'true'
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Run Level-B safe instrumentation tests (UI/Manifest/Navigation/Offline Security only)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
           target: google_apis
@@ -174,16 +186,81 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
+            set +e
+            mkdir -p build_evidence/screenshots
+            adb logcat -c
             ./gradlew connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.susagi.security.AutonomousSecurityAndPermissionDeviceTest,com.susagi.security.EndToEndScamDetectionDeviceTest \
-              --no-daemon
+              -Pandroid.testInstrumentationRunnerArguments.package=com.susagi.security \
+              --no-daemon --stacktrace 2>&1 | tee build_evidence/emulator_gradle.log
+            GRADLE_EXIT=${PIPESTATUS[0]}
 
-      - name: Upload emulator instrumentation reports
+            adb pull /sdcard/Android/data/com.susagi.guardian2/files/test_screenshots build_evidence/screenshots 2>/dev/null || true
+            adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
+            adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
+
+            python3 - <<'PY' "$GRADLE_EXIT"
+            import glob, os, re, sys, xml.etree.ElementTree as ET
+
+            gradle_exit = int(sys.argv[1])
+            raw_log = ""
+            if os.path.exists("build_evidence/raw_logcat.txt"):
+                raw_log = open("build_evidence/raw_logcat.txt", encoding="utf-8", errors="replace").read()
+            sanitized = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED_API_KEY]", raw_log)
+            sanitized = re.sub(r"(?i)(token|secret|password)\s*[=:]\s*\S+", r"\1=[REDACTED]", sanitized)
+            relevant = [l for l in sanitized.splitlines() if any(k in l for k in ("SusagiLevelB", "Guardian", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+            with open("build_evidence/logcat_sanitized.txt", "w", encoding="utf-8") as fh:
+                fh.write("\n".join(relevant[-400:]))
+            try:
+                os.remove("build_evidence/raw_logcat.txt")
+            except OSError:
+                pass
+
+            crashes = [l for l in relevant if "FATAL EXCEPTION" in l or "ANR in com.susagi.guardian2" in l]
+            shots = sorted(glob.glob("build_evidence/screenshots/**/*.png", recursive=True) + glob.glob("build_evidence/screenshots/*.png"))
+
+            xml_files = sorted(glob.glob("app/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True))
+            if not xml_files:
+                tail = ""
+                if os.path.exists("build_evidence/emulator_gradle.log"):
+                    tail = " | ".join(open("build_evidence/emulator_gradle.log", encoding="utf-8", errors="replace").read().splitlines()[-20:])
+                print(f"::error::EMULATOR_NOT_EXECUTED gradle_exit={gradle_exit} screenshots={len(shots)} tail={tail}")
+                sys.exit(1)
+
+            total = failures = errors = skipped = 0
+            details = []
+            for xf in xml_files:
+                root = ET.parse(xf).getroot()
+                for tc in root.findall("testcase"):
+                    total += 1
+                    name = f"{tc.attrib.get('classname','')}.{tc.attrib.get('name','')}"
+                    if tc.find("failure") is not None:
+                        failures += 1
+                        details.append(f"FAIL {name}: {tc.find('failure').attrib.get('message','')}")
+                    elif tc.find("error") is not None:
+                        errors += 1
+                        details.append(f"ERR {name}: {tc.find('error').attrib.get('message','')}")
+                    elif tc.find("skipped") is not None:
+                        skipped += 1
+                        details.append(f"SKIP {name}")
+                    else:
+                        details.append(f"PASS {name}")
+
+            print(f"::notice::EMULATOR_LEVEL_B_RESULTS executed={total} failures={failures} errors={errors} skipped={skipped} crashes={len(crashes)} screenshots={len(shots)}")
+            for d in details:
+                level = "error" if d.startswith(("FAIL", "ERR", "SKIP")) else "notice"
+                print(f"::{level}::{d}")
+
+            if gradle_exit != 0 or total == 0 or failures > 0 or errors > 0 or skipped > 0 or len(crashes) > 0:
+                sys.exit(1)
+            PY
+
+      - name: Upload emulator screenshots, sanitized Logcat & instrumentation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: emulator-level-b-reports
+          name: emulator-level-b-evidence
           if-no-files-found: ignore
           path: |
+            build_evidence/
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/

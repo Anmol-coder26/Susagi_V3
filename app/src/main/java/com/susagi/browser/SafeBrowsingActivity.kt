@@ -197,6 +197,8 @@ class SafeBrowsingActivity : ComponentActivity() {
         }
     }
 
+    internal fun isNavigationBlocked(): Boolean = interceptedThreatState.value != null
+
     override fun onDestroy() {
         super.onDestroy()
         webView?.let {

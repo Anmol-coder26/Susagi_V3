@@ -4,31 +4,50 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.test.InstrumentationTestCase
+import android.util.Log
 import com.guardian.app.KeywordScorer
 import com.guardian.app.LinkCheckActivity
+import com.guardian.app.MainActivity
 import com.guardian.app.QrScannerActivity
 import com.guardian.app.RiskStatus
+import com.susagi.browser.SafeBrowsingActivity
 import com.susagi.safety.Risk
 import com.susagi.safety.SafetyBarrier
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Non-destructive Level-B instrumentation suite runnable on disposable Android emulators
  * or physical devices without internet, credentials, or large .pte AI weights.
  *
- * Covers Work Package A3:
- * - Package installation, backup disabled, removed over-privileged permissions, non-exported components
- * - Cold launch startup, Activity navigation, restart (recreate), clean shutdown without ANR/crash
- * - Optional permission denial tolerance (core protection runs without contacts/camera/mic grants)
- * - Offline Message, URL, QR payload inspection and network-failure offline fallback
- *
  * NOTE: Does NOT validate ARM64 ExecuTorch native inference; use physical arm64-v8a
  * hardware (e.g. Firebase Test Lab physical devices) for Whisper/Llama execution verification.
  */
 class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
+
+    private fun captureScreenshot(name: String) {
+        try {
+            val context = instrumentation.targetContext
+            val outDir = File(context.getExternalFilesDir(null), "test_screenshots").apply { mkdirs() }
+            val bitmap: Bitmap? = instrumentation.uiAutomation.takeScreenshot()
+            if (bitmap != null) {
+                FileOutputStream(File(outDir, name)).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                }
+                bitmap.recycle()
+                Log.i("SusagiLevelB", "Captured screenshot: $name")
+            } else {
+                Log.w("SusagiLevelB", "takeScreenshot returned null for $name")
+            }
+        } catch (t: Throwable) {
+            Log.w("SusagiLevelB", "Screenshot capture skipped for $name: ${t.message}")
+        }
+    }
 
     @Test
     fun testInstalledPackage_enforcesLeastPrivilegeAndDisablesBackup() {
@@ -87,44 +106,97 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
     }
 
     @Test
-    fun testAppStartupNavigationRestartAndOptionalPermissionDenialTolerance() {
+    fun testAppStartupNavigationRestartAndControlledNavigationBlock() {
         val context = instrumentation.targetContext
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         assertNotNull("Launcher MainActivity intent must resolve on device", launchIntent)
         assertEquals(Intent.ACTION_MAIN, launchIntent?.action)
         launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
+        // 1. Launch MainActivity and verify survival across genuine Activity recreate() restart
         var mainActivity: Activity? = null
+        var recreatedMain: Activity? = null
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
         try {
             mainActivity = instrumentation.startActivitySync(launchIntent)
             instrumentation.waitForIdleSync()
+            Thread.sleep(900)
             assertNotNull("MainActivity must start cleanly", mainActivity)
             assertFalse("MainActivity must remain active after launch", mainActivity!!.isFinishing)
+            captureScreenshot("01_main_dashboard.png")
 
-            // Simulate configuration/process restart without crash or ANR
             instrumentation.runOnMainSync { mainActivity!!.recreate() }
+            recreatedMain = monitor.waitForActivityWithTimeout(10_000)
             instrumentation.waitForIdleSync()
+            Thread.sleep(700)
+            assertNotNull("Recreated MainActivity must relaunch after recreate()", recreatedMain)
+            assertFalse("Recreated MainActivity must remain active", recreatedMain!!.isFinishing)
         } finally {
+            instrumentation.removeMonitor(monitor)
+            recreatedMain?.let { act ->
+                instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
+            }
             mainActivity?.let { act ->
                 instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
             }
         }
 
-        // Launch LinkCheckActivity via ACTION_SEND without requiring optional runtime permissions
+        // 2. Navigate to LinkCheckActivity via ACTION_SEND with phishing APK payload
         val linkIntent = Intent(Intent.ACTION_SEND).apply {
             setClassName(context.packageName, "com.guardian.app.LinkCheckActivity")
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "Urgent KYC expiring at https://sbi-kyc-update.top/app.apk")
+            putExtra(Intent.EXTRA_TEXT, "Urgent SBI KYC expiring at https://sbi-kyc-update.top/app.apk")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         var linkActivity: Activity? = null
         try {
             linkActivity = instrumentation.startActivitySync(linkIntent)
             instrumentation.waitForIdleSync()
+            Thread.sleep(900)
             assertNotNull("LinkCheckActivity must render under zero optional permissions", linkActivity)
-            assertFalse("LinkCheckActivity must stay open cleanly", linkActivity!!.isFinishing)
+            assertFalse("LinkCheckActivity must remain open cleanly", linkActivity!!.isFinishing)
+            captureScreenshot("02_link_check_phishing.png")
         } finally {
             linkActivity?.let { act ->
+                instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
+            }
+        }
+
+        // 3. Open QrScannerActivity without granting CAMERA permission (denial resilience)
+        val qrIntent = Intent().apply {
+            setClassName(context.packageName, "com.guardian.app.QrScannerActivity")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        var qrActivity: Activity? = null
+        try {
+            qrActivity = instrumentation.startActivitySync(qrIntent)
+            instrumentation.waitForIdleSync()
+            Thread.sleep(800)
+            assertNotNull("QrScannerActivity must render fallback rationale when CAMERA is denied", qrActivity)
+            assertFalse("QrScannerActivity must not crash on missing CAMERA permission", qrActivity!!.isFinishing)
+            captureScreenshot("03_qr_permission_denied_fallback.png")
+        } finally {
+            qrActivity?.let { act ->
+                instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
+            }
+        }
+
+        // 4. Open SafeBrowsingActivity with controlled dangerous APK target & verify actual interception block
+        val dangerousIntent = SafeBrowsingActivity.createIntent(
+            context,
+            "https://update-sbi-portal.top/verify.apk"
+        )
+        var browserActivity: Activity? = null
+        try {
+            browserActivity = instrumentation.startActivitySync(dangerousIntent)
+            instrumentation.waitForIdleSync()
+            Thread.sleep(1100)
+            assertNotNull("SafeBrowsingActivity must start and hold blocked target", browserActivity)
+            val safeBrowser = browserActivity as SafeBrowsingActivity
+            assertTrue("SafeBrowsingActivity must intercept dangerous APK navigation", safeBrowser.isNavigationBlocked())
+            captureScreenshot("04_safe_browser_blocked_apk.png")
+        } finally {
+            browserActivity?.let { act ->
                 instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() }
             }
         }
