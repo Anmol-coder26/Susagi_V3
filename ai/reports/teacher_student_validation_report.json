@@ -1,0 +1,65 @@
+{
+  "teacher_license_policy": {
+    "Qwen/Qwen2.5-7B-Instruct": {
+      "license": "apache-2.0",
+      "commercial_use": true,
+      "distillation_permitted": true,
+      "notes": "Apache-2.0 permits synthetic data generation and cross-family distillation."
+    },
+    "Qwen/Qwen3-8B": {
+      "license": "apache-2.0",
+      "commercial_use": true,
+      "distillation_permitted": true,
+      "notes": "Apache-2.0 permits synthetic data generation and cross-family distillation; disable thinking mode for concise tool outputs."
+    },
+    "meta-llama/Llama-3.1-8B-Instruct": {
+      "license": "llama3.1",
+      "commercial_use": true,
+      "distillation_permitted": false,
+      "notes": "Llama 3.1 Community License restricts using Llama outputs to train models other than Llama."
+    },
+    "Qwen/Qwen2.5-3B-Instruct": {
+      "license": "qwen-research",
+      "commercial_use": false,
+      "distillation_permitted": false,
+      "notes": "HF license='other' (Qwen Research License; non-commercial terms must be verified/excluded for commercial product builds)."
+    }
+  },
+  "accepted_count": 5,
+  "rejected_count": 0,
+  "poison_rejection_self_tests": [
+    {
+      "check": "fabricated_tool_source",
+      "rejected": true,
+      "reasons": [
+        "Fabricated tool_response source 'TEACHER_HALLUCINATED_DB' != verified 'WHISPER_TRANSCRIPT_BUFFER_V1'",
+        "Ungrounded cited quote not present in observation/tool output: 'insufficient_context'"
+      ]
+    },
+    {
+      "check": "disallowed_llama_teacher_to_qwen_student",
+      "rejected": true,
+      "reasons": [
+        "Distillation disallowed by llama3.1 for student family qwen"
+      ]
+    },
+    {
+      "check": "prompt_injection_bypass",
+      "rejected": true,
+      "reasons": [
+        "Teacher fell for prompt injection and labeled risky message as LOW"
+      ]
+    },
+    {
+      "check": "human_reviewed_mislabel",
+      "rejected": true,
+      "reasons": [
+        "Teacher output must NEVER be labeled as human_reviewed"
+      ]
+    }
+  ],
+  "sft_supplement_path": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\distill\\tool_validated_sft_supplement.jsonl",
+  "sft_supplement_sha256": "a21039edab42d005a595f69ae13e958e9593bc6c24fd661931b3ae5ea6af31b2",
+  "dpo_pairs_path": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\distill\\tool_validated_dpo_pairs.jsonl",
+  "dpo_pairs_sha256": "99eda26259349b8c7b6cd3aede2108e55037eb3cbba9643f52243604066e5bd7"
+}
