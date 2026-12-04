@@ -139,11 +139,14 @@ class ConversationManager(
         threatCategory: String? = null,
         riskBand: String? = null
     ): ChatTurn {
+        val controlTokenRegex = Regex("""<\|[^|>]+(?:\|>)?""")
+        val safeSummary = controlTokenRegex.replace(summary.trim(), "").take(maxCharsPerTurn)
+        val safeEvidence = evidence.map { controlTokenRegex.replace(it.trim(), "") }.filter { it.isNotBlank() }
         val turn = ChatTurn(
             role = MessageRole.TOOL,
-            content = summary.trim(),
+            content = safeSummary,
             isSecurityInspection = true,
-            structuredEvidence = evidence,
+            structuredEvidence = safeEvidence,
             threatCategory = threatCategory,
             riskBand = riskBand,
             toolName = toolName
@@ -184,9 +187,14 @@ class ConversationManager(
      * Builds an instruct prompt formatted for Llama-3 / ExecuTorch.
      * Incorporates system directives, bounded conversation history, and an optional pending query.
      */
-    fun buildInstructPrompt(pendingUserInput: String? = null): String {
+    fun buildInstructPrompt(
+        pendingUserInput: String? = null,
+        includeBosToken: Boolean = true
+    ): String {
         val sb = StringBuilder()
-        sb.append(BOS_TOKEN)
+        if (includeBosToken) {
+            sb.append(BOS_TOKEN)
+        }
         sb.append(START_HEADER).append("system").append(END_HEADER).append("\n\n")
         sb.append(systemPrompt)
         sb.append(EOT_TOKEN)
