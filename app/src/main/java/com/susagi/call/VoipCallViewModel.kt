@@ -148,11 +148,58 @@ class VoipCallViewModel @JvmOverloads constructor(
         return (raw % (Int.MAX_VALUE - 100000)) + 100000
     }
 
+    suspend fun authenticateCallingSession(
+        callingAppKey: String,
+        participantId: String = resolveLocalParticipantId(),
+    ): String? = withContext(Dispatchers.IO) {
+        if (callingAppKey.isBlank()) return@withContext null
+        val backendBase = resolveBackendBaseUrl()
+        if (backendBase.isBlank()) return@withContext null
+        return@withContext try {
+            val payload = JSONObject().apply {
+                put("participantId", participantId)
+                put("deviceId", participantId)
+            }
+            val request = Request.Builder()
+                .url("$backendBase/auth/session")
+                .header("x-calling-app-key", callingAppKey)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull() ?: return@use null
+                val token = json.optString("sessionToken", "")
+                    .ifBlank { json.optString("token", "") }
+                    .trim()
+                val rtcUid = json.optInt("rtcUid", 0)
+                if (token.isNotBlank()) {
+                    try {
+                        val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
+                        prefs.edit()
+                            .putString("voip_session_token", token)
+                            .putInt("voip_session_uid", rtcUid)
+                            .apply()
+                    } catch (_: Exception) {}
+                    token
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun resolveBearerAuthToken(): String? {
         authTokenProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         try {
             val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
             prefs.getString("voip_session_token", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            val configuredAppKey = prefs.getString("calling_app_key", null)?.trim().orEmpty()
+            if (configuredAppKey.isNotEmpty()) {
+                authenticateCallingSession(configuredAppKey)?.let { return it }
+            }
         } catch (_: Exception) {}
         return try {
             val authClass = Class.forName("com.google.firebase.auth.FirebaseAuth")
@@ -708,15 +755,17 @@ class VoipCallViewModel @JvmOverloads constructor(
             val app = getApplication<Application>()
             val effectiveCaller = callerNumber.ifBlank { _uiState.value.channelName.ifBlank { "VoIP Caller" } }
             val backendUrl = BuildConfig.BACKEND_URL.trimEnd('/')
+            val bearer = resolveBearerAuthToken()
 
-            // 1. Dispatch to configured Saved Emergency Contact
+            // 1. Dispatch to configured Saved Emergency Contact (authenticated with same bearer session)
             try {
                 val sentToTrusted = com.guardian.app.protect.advanced.TrustedContactAlertSender.sendAlert(
                     context = app.applicationContext,
                     callerNumber = effectiveCaller,
                     riskScore = riskScore,
                     topSignals = listOf(scamType, "Psychological Coercion / Urgency"),
-                    backendUrl = backendUrl
+                    backendUrl = backendUrl,
+                    bearerToken = bearer
                 )
                 if (sentToTrusted) {
                     CallDiagnostics.log("SIG", "Trusted contact alert HTTP request accepted by server.")
@@ -731,7 +780,6 @@ class VoipCallViewModel @JvmOverloads constructor(
             try {
                 val prefs = app.getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
                 val userId = prefs.getString("user_id", "protected_user_1") ?: "protected_user_1"
-                val bearer = resolveBearerAuthToken()
 
                 val payload = JSONObject().apply {
                     put("protectedUserId", userId)

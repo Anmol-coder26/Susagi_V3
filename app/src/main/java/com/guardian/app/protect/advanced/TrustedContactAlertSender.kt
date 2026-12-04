@@ -376,14 +376,16 @@ object TrustedContactAlertSender {
         callerNumber: String,
         riskScore: Int,
         topSignals: List<String>,
-        backendUrl: String
+        backendUrl: String,
+        bearerToken: String? = null
     ): Boolean {
         val result = sendAlertDetailed(
             context = context,
             callerNumber = callerNumber,
             riskScore = riskScore,
             topSignals = topSignals,
-            backendUrl = backendUrl
+            backendUrl = backendUrl,
+            bearerToken = bearerToken
         )
         return result.acceptedByTransport
     }

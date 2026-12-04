@@ -208,4 +208,30 @@ class VoipCallingReliabilityTest {
         assertFalse(vm.uiState.value.isCallActive)
         assertTrue(vm.uiState.value.diagnosticReason!!.contains("empty RTC token"))
     }
+
+    @Test
+    fun testAuthenticateCallingSession_parsesSessionTokenField() = runBlocking {
+        val stub = LocalHttpStub { method, path, _, headers ->
+            if (method == "POST" && path == "/auth/session") {
+                assertEquals("test-app-key", headers["x-calling-app-key"])
+                200 to """{"sessionToken":"sgi_v3.abc.def","participantId":"harsh_dev_1","rtcUid":551234,"expiresAt":1899999999000}"""
+            } else {
+                404 to """{"error":"NOT_FOUND"}"""
+            }
+        }
+        try {
+            val vm = VoipCallViewModel(
+                application = Application(),
+                agoraAppId = "0123456789abcdef0123456789abcdef",
+                tokenServerUrl = "${stub.baseUrl}/agora/token",
+                enableAiPipeline = false,
+                participantIdProvider = { "harsh_dev_1" },
+                customDispatcher = Dispatchers.IO
+            )
+            val tok = vm.authenticateCallingSession("test-app-key", "harsh_dev_1")
+            assertEquals("sgi_v3.abc.def", tok)
+        } finally {
+            stub.stop()
+        }
+    }
 }
