@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0",
+  "project": "SuSagi Guardian V3",
+  "repository": "https://github.com/Anmol-coder26/Susagi_V3",
+  "generated_at_ist": "2026-12-04T11:34:00+05:30",
+  "v2_baseline_preserved": {
+    "repo": "D:\\SuSagi_Guardian_V2",
+    "head_commit": "3c6dbb99c3aea0ec2a5f50202e04aa507afe5c07",
+    "untouched": true
+  },
+  "branches": {
+    "main": "cc3b3ccf8c6583d36a9b82508b0cb125079fc922",
+    "develop": "cc3b3ccf8c6583d36a9b82508b0cb125079fc922",
+    "baseline/arm-v2": "0153b7ba7a1109dd9df66e4ca9bd08888a53029a",
+    "feature/anmol/engineering-contract": "0708fb6d1e5c03cdb749de42b0ea73ffb55f1479",
+    "fix/anmol/credential-independent-build": "8a06be9eea1584614eac67d3c6ed0083fd28900c",
+    "fix/anmol/offline-whisper": "35ec5fdb77a93a861efaf8f935a4c8361b47d344",
+    "fix/anmol/native-llama": "b85f7f9f0d5bf6e4c401d2a94ee52ec69dd9c5ee",
+    "feature/anmol/shared-audio-contract": "99388cdabffe56551a6b682e01a8253a343934d0",
+    "fix/anmol/contextual-phishing-unification": "59490f1e1ce56c1b56929d44547b98adfbe7ecde",
+    "feature/anmol/autonomous-android-testing_verified_ci_commit": "55536cddaae33c83effa970450f2b0f52cfdd4db"
+  },
+  "ci_verification": {
+    "workflow": "SuSagi V3 Autonomous CI & Security Audit",
+    "run_id": "47277118352",
+    "run_url": "https://github.com/Anmol-coder26/Susagi_V3/actions/runs/47277118352",
+    "commit_sha": "55536cddaae33c83effa970450f2b0f52cfdd4db",
+    "conclusion": "success",
+    "duration": "8m 48s",
+    "jobs": {
+      "security-and-credential-audit": { "conclusion": "success", "duration": "5s" },
+      "server-audit": { "conclusion": "success", "duration": "21s" },
+      "android-build-and-tests": {
+        "conclusion": "success",
+        "duration": "6m 13s",
+        "jvm_unit_tests": { "suites": 53, "tests": 328, "failures": 0, "errors": 0, "skipped": 0 }
+      },
+      "android-emulator-level-b": {
+        "conclusion": "success",
+        "duration": "2m 21s",
+        "arch": "x86_64",
+        "api_level": 34,
+        "executed": 8,
+        "failures": 0,
+        "ok_line": true,
+        "crashes": 0,
+        "screenshots": [
+          "01_main_dashboard.png",
+          "02_link_check_phishing.png",
+          "03_safe_browser_blocked_apk.png",
+          "04_qr_permission_denied_fallback.png",
+          "fallback_post_run.png"
+        ]
+      }
+    },
+    "artifacts": [
+      {
+        "name": "android-test-and-lint-reports",
+        "size": "199 KB",
+        "sha256": "c2b5524f2f4a25d548ec6abcc949ab9c8bcc08e3de55e7342023a9e18b6fcc4c"
+      },
+      {
+        "name": "emulator-level-b-evidence",
+        "size": "1 MB",
+        "sha256": "82dde68144033dc4e441a3ff3cd586c5d7b4b95404f25ef14aa69635e658555f"
+      },
+      {
+        "name": "susagi-debug-apks",
+        "size": "130 MB",
+        "sha256": "d696c7a18bc9ff29d8c1b63f2f8c66c3036e7673affe45201aecc6ac39d17f16"
+      }
+    ],
+    "local_apks": {
+      "app-debug.apk": {
+        "size_bytes": 138093641,
+        "sha256": "ffba9b0c28be954b9e8e0d92f7e6998bbd137057c451803cd8bc30c8dc42525c"
+      },
+      "app-debug-androidTest.apk": {
+        "size_bytes": 200319,
+        "sha256": "ac8418a8551f85e0e804ad6662aa095a2db1e8dd0b0f814d646e7cbc5d4249d1"
+      }
+    }
+  },
+  "capabilities": {
+    "credential_independent_build": { "status": "EMULATOR_VERIFIED", "branch": "fix/anmol/credential-independent-build" },
+    "security_and_manifest_hardening": {
+      "status": "EMULATOR_VERIFIED",
+      "branch": "feature/anmol/autonomous-android-testing",
+      "audit_violations": 0,
+      "npm_high_or_critical_vulns": 0
+    },
+    "offline_scam_ui_and_permissions": { "status": "EMULATOR_VERIFIED", "branch": "feature/anmol/autonomous-android-testing" },
+    "contextual_phishing_112_corpus": {
+      "status": "UNIT_TESTED",
+      "branch": "fix/anmol/contextual-phishing-unification",
+      "commit": "59490f1e1ce56c1b56929d44547b98adfbe7ecde",
+      "metrics": { "tp": 69, "fp": 2, "tn": 41, "fn": 0, "precision": 0.972, "recall": 1.0, "f1": 0.986 }
+    },
+    "shared_audio_contract_and_policy": {
+      "status": "UNIT_TESTED",
+      "branch": "feature/anmol/shared-audio-contract",
+      "commit": "99388cdabffe56551a6b682e01a8253a343934d0",
+      "jvm_suites": 55,
+      "jvm_tests": 335
+    },
+    "executorch_native_whisper_and_llama": {
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "x86_64_symbol_parity": { "XnnpackBackend": true, "quantized_decomposed": true, "KleidiAI": false },
+      "blocker": "Physical arm64-v8a device or authorized Firebase Test Lab OIDC WIF + .pte bucket provisioning"
+    },
+    "two_device_agora_voip": {
+      "status": "BLOCKED",
+      "blocker": "Requires two isolated test phones, rotated Agora AppID/Certificate, and Harsh VoIP validation"
+    },
+    "real_trusted_contact_sms": {
+      "status": "BLOCKED",
+      "blocker": "server/routes/trusted_alerts.js still uses console-stub; requires Harsh + authorized provider credentials"
+    }
+  },
+  "issue_registry": {
+    "issue_url": "https://github.com/Anmol-coder26/Susagi_V3/issues/1",
+    "auto_updated": false,
+    "reason": "ISSUE_1_NOT_AUTO_UPDATED (gh CLI unavailable locally; ready-to-post block in RELEASE_EVIDENCE.md)"
+  }
+}
