@@ -207,6 +207,44 @@ class WhisperModuleTest {
         val wav = processor.writeWavFile(oddPcm)
         assertTrue(wav.exists())
         assertEquals(3198L + 44L, wav.length())
+        assertTrue(WhisperAudioProcessor.isValidWavFile(wav))
         wav.delete()
+    }
+
+    @Test
+    fun testAudioProcessor_resetAndInvalidWavValidation() {
+        val processor = WhisperAudioProcessor(
+            tempDir = testTempDir,
+            vadThresholdRms = 100.0,
+            minTurnBytes = 6_400,
+            silenceHangoverFrames = 2
+        )
+
+        val voiceChunk = ByteBuffer.allocate(3200).order(ByteOrder.LITTLE_ENDIAN).apply {
+            for (i in 0 until 1600) putShort(if (i % 2 == 0) 600.toShort() else (-600).toShort())
+        }.array()
+        processor.processPcmChunk(voiceChunk)
+        processor.reset()
+        org.junit.Assert.assertNull("Flush after reset must return null", processor.flush())
+
+        val badHeaderFile = File(testTempDir, "bad.wav").apply {
+            writeBytes(ByteArray(64) { 0x55 })
+        }
+        assertFalse(WhisperAudioProcessor.isValidWavFile(badHeaderFile))
+        badHeaderFile.delete()
+
+        val headerOnlyFile = File(testTempDir, "empty_payload.wav").apply {
+            writeBytes("RIFF\u0024\u0000\u0000\u0000WAVEfmt \u0010\u0000\u0000\u0000\u0001\u0000\u0001\u0000\u0080\u003E\u0000\u0000\u0000\u007D\u0000\u0000\u0002\u0000\u0010\u0000data\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII))
+        }
+        assertFalse(WhisperAudioProcessor.isValidWavFile(headerOnlyFile))
+        headerOnlyFile.delete()
+    }
+
+    @Test
+    fun testWhisperDecoder_normalizeLanguageCode() {
+        assertEquals("hi", WhisperDecoder.normalizeLanguageCode("hi-IN"))
+        assertEquals("en", WhisperDecoder.normalizeLanguageCode("en_US"))
+        assertEquals("ta", WhisperDecoder.normalizeLanguageCode("TA"))
+        assertEquals("en", WhisperDecoder.normalizeLanguageCode("xx"))
     }
 }

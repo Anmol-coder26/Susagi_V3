@@ -25,7 +25,12 @@ class WhisperAudioProcessor(
     private val silenceHangoverFrames: Int = 5 // ~500ms at 100ms frames
 ) {
 
-    private val speechBuffer = ByteArrayOutputStream(maxSegmentBytes)
+    private val effectiveVadThresholdRms = vadThresholdRms.coerceAtLeast(1.0)
+    private val effectiveMinTurnBytes = minTurnBytes.coerceAtLeast(320)
+    private val effectiveMaxSegmentBytes = maxSegmentBytes.coerceAtLeast(effectiveMinTurnBytes)
+    private val effectiveHangoverFrames = silenceHangoverFrames.coerceAtLeast(1)
+
+    private val speechBuffer = ByteArrayOutputStream(effectiveMaxSegmentBytes)
     private var isSpeechActive = false
     private var silenceFrameCount = 0
     private var fileCounter = 0
@@ -37,34 +42,45 @@ class WhisperAudioProcessor(
     }
 
     /**
+     * Clears any buffered speech state on session start, cancellation, or reset.
+     */
+    @Synchronized
+    fun reset() {
+        speechBuffer.reset()
+        isSpeechActive = false
+        silenceFrameCount = 0
+    }
+
+    /**
      * Feeds a chunk of 16kHz 16-bit mono PCM bytes.
      * Returns a valid WAV [File] if a speech turn segment is ready for Whisper inference,
      * or null if accumulation is ongoing.
      */
     @Synchronized
     fun processPcmChunk(pcmData: ByteArray): File? {
-        if (pcmData.isEmpty()) return null
+        val alignedLen = (pcmData.size / 2) * 2
+        if (alignedLen < 2) return null
 
         val rms = calculateRms(pcmData)
-        val isVoicePresent = rms >= vadThresholdRms
+        val isVoicePresent = rms >= effectiveVadThresholdRms
 
         if (isVoicePresent) {
             isSpeechActive = true
             silenceFrameCount = 0
-            speechBuffer.write(pcmData)
+            speechBuffer.write(pcmData, 0, alignedLen)
         } else if (isSpeechActive) {
             // During speech hangover
             silenceFrameCount++
-            speechBuffer.write(pcmData)
+            speechBuffer.write(pcmData, 0, alignedLen)
 
-            if (silenceFrameCount >= silenceHangoverFrames) {
+            if (silenceFrameCount >= effectiveHangoverFrames) {
                 // Speech pause reached
                 return flushIfSufficient()
             }
         }
 
         // Check if maximum segment length reached during continuous speech
-        if (speechBuffer.size() >= maxSegmentBytes) {
+        if (speechBuffer.size() >= effectiveMaxSegmentBytes) {
             return flushIfSufficient()
         }
 
@@ -83,7 +99,7 @@ class WhisperAudioProcessor(
         val size = speechBuffer.size()
         if (size == 0) return null
 
-        if (!ignoreMinLength && size < minTurnBytes) {
+        if (!ignoreMinLength && size < effectiveMinTurnBytes) {
             // Discard too short noise/click
             speechBuffer.reset()
             isSpeechActive = false
@@ -97,6 +113,27 @@ class WhisperAudioProcessor(
         silenceFrameCount = 0
 
         return writeWavFile(rawPcm)
+    }
+
+    companion object {
+        /**
+         * Validates that a WAV file exists, has a 44-byte RIFF/WAVE/data header, and non-zero PCM payload.
+         */
+        fun isValidWavFile(wavFile: File): Boolean {
+            if (!wavFile.exists() || !wavFile.isFile || wavFile.length() <= 44L) return false
+            return try {
+                val header = ByteArray(44)
+                val read = wavFile.inputStream().use { it.read(header) }
+                if (read < 44) return false
+                val riff = String(header, 0, 4, Charsets.US_ASCII)
+                val wave = String(header, 8, 4, Charsets.US_ASCII)
+                val fmt = String(header, 12, 4, Charsets.US_ASCII)
+                val data = String(header, 36, 4, Charsets.US_ASCII)
+                riff == "RIFF" && wave == "WAVE" && fmt == "fmt " && data == "data"
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     /**

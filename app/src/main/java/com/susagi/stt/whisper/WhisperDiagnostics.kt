@@ -1,5 +1,15 @@
 package com.susagi.stt.whisper
 
+enum class WhisperEngineState {
+    UNAVAILABLE,
+    MODEL_INVALID,
+    LOADING,
+    LOADED,
+    TRANSCRIBING,
+    DEGRADED,
+    ERROR
+}
+
 /**
  * Diagnostics and performance metrics for on-device Whisper speech recognition.
  */
@@ -17,7 +27,12 @@ data class WhisperDiagnostics(
     val totalTranscriptions: Long = 0L,
     val activeEngine: String = "ExecuTorch-Whisper-Arm",
     val lastTranscript: String = "",
-    val lastError: String? = null
+    val lastError: String? = null,
+    val state: WhisperEngineState = WhisperEngineState.UNAVAILABLE,
+    val initLatencyMs: Long = 0L,
+    val queueDepth: Int = 0,
+    val droppedChunks: Long = 0L,
+    val droppedAudioMs: Long = 0L
 )
 
 data class WhisperInferenceResult(
@@ -28,5 +43,7 @@ data class WhisperInferenceResult(
     val tokensGenerated: Int,
     val tokensPerSecond: Float,
     val isSuccess: Boolean,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val language: String = "hi",
+    val state: WhisperEngineState = WhisperEngineState.LOADED
 )

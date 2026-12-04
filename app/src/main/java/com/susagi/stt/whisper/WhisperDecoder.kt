@@ -67,21 +67,17 @@ object WhisperDecoder {
         return deduplicatedWords.joinToString(" ")
     }
 
+    private val SUPPORTED_LANGUAGES = setOf("hi", "en", "ta", "te", "mr", "bn", "gu", "kn", "ml", "pa")
+
+    fun normalizeLanguageCode(langCode: String): String {
+        val base = langCode.trim().lowercase().substringBefore("-").substringBefore("_")
+        return if (base in SUPPORTED_LANGUAGES) base else "en"
+    }
+
     /**
      * Maps language code (e.g. "hi", "en") to Whisper decoder start prompt token if required.
      */
     fun getLanguageToken(langCode: String): String {
-        return when (langCode.lowercase()) {
-            "hi" -> "<|hi|>"
-            "en" -> "<|en|>"
-            "ta" -> "<|ta|>"
-            "te" -> "<|te|>"
-            "mr" -> "<|mr|>"
-            "bn" -> "<|bn|>"
-            "gu" -> "<|gu|>"
-            "kn" -> "<|kn|>"
-            "ml" -> "<|ml|>"
-            else -> "<|en|>"
-        }
+        return "<|${normalizeLanguageCode(langCode)}|>"
     }
 }
