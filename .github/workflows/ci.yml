@@ -159,6 +159,7 @@ jobs:
   android-emulator-level-b:
     name: Level-B Emulator UI & Permission Smoke (x86_64 only)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs:
       - android-build-and-tests
     if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/anmol/autonomous-android-testing')
@@ -166,11 +167,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - name: Download built Debug & AndroidTest APKs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          name: susagi-debug-apks
+          path: downloaded_apks
 
       - name: Verify KVM availability (fail visibly if missing — never silent green skip)
         run: |
@@ -182,17 +183,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Grant execute permissions on gradlew
-        run: chmod +x ./gradlew
-
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
-
       - name: Run Level-B safe instrumentation tests on direct hosted x86_64 emulator
         run: |
           set -u
           mkdir -p build_evidence/screenshots
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          APP_APK=$(find downloaded_apks -name '*debug.apk' ! -name '*androidTest*' | head -n 1)
+          TEST_APK=$(find downloaded_apks -name '*androidTest*.apk' | head -n 1)
+          if [ -z "$APP_APK" ] || [ -z "$TEST_APK" ]; then
+            echo "::error::MISSING_APKS app=$APP_APK test=$TEST_APK"
+            exit 1
+          fi
 
           {
             echo "=== ACCEL CHECK ==="
@@ -237,22 +239,26 @@ jobs:
           adb shell settings put global window_animation_scale 0.0 2>/dev/null || true
           adb shell settings put global transition_animation_scale 0.0 2>/dev/null || true
           adb shell settings put global animator_duration_scale 0.0 2>/dev/null || true
+
+          adb install -r "$APP_APK" > build_evidence/install.log 2>&1
+          adb install -r "$TEST_APK" >> build_evidence/install.log 2>&1
           adb logcat -c
 
-          GRADLE_EXIT=0
-          ./gradlew connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.package=com.susagi.security \
-            --no-daemon --stacktrace > build_evidence/emulator_gradle.log 2>&1 || GRADLE_EXIT=$?
+          INSTR_EXIT=0
+          timeout -k 15 240 adb shell am instrument -w -r \
+            -e package com.susagi.security \
+            com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument.log 2>&1 || INSTR_EXIT=$?
+          cat build_evidence/instrument.log
 
           adb pull /sdcard/Android/data/com.susagi.guardian2/files/test_screenshots build_evidence/screenshots 2>/dev/null || true
           adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
           adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
           adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
 
-          python3 - <<'PY' "$GRADLE_EXIT"
+          python3 - <<'PY' "$INSTR_EXIT"
           import glob, os, re, sys, xml.etree.ElementTree as ET
 
-          gradle_exit = int(sys.argv[1])
+          instr_exit = int(sys.argv[1])
           raw_log = ""
           if os.path.exists("build_evidence/raw_logcat.txt"):
               raw_log = open("build_evidence/raw_logcat.txt", encoding="utf-8", errors="replace").read()
@@ -269,39 +275,52 @@ jobs:
           crashes = [l for l in relevant if "FATAL EXCEPTION" in l or "ANR in com.susagi.guardian2" in l]
           shots = sorted(glob.glob("build_evidence/screenshots/**/*.png", recursive=True) + glob.glob("build_evidence/screenshots/*.png"))
 
-          xml_files = sorted(glob.glob("app/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True))
-          if not xml_files:
-              tail = ""
-              if os.path.exists("build_evidence/emulator_gradle.log"):
-                  tail = " | ".join(open("build_evidence/emulator_gradle.log", encoding="utf-8", errors="replace").read().splitlines()[-25:])
-              print(f"::error::EMULATOR_NOT_EXECUTED gradle_exit={gradle_exit} screenshots={len(shots)} tail={tail}")
+          instr_text = ""
+          if os.path.exists("build_evidence/instrument.log"):
+              instr_text = open("build_evidence/instrument.log", encoding="utf-8", errors="replace").read()
+
+          # Parse InstrumentationTestRunner raw status blocks
+          records = {}
+          cur_class = cur_test = ""
+          cur_stack = []
+          for line in instr_text.splitlines():
+              if line.startswith("INSTRUMENTATION_STATUS: class="):
+                  cur_class = line.split("=", 1)[1].strip()
+              elif line.startswith("INSTRUMENTATION_STATUS: test="):
+                  cur_test = line.split("=", 1)[1].strip()
+                  cur_stack = []
+              elif line.startswith("INSTRUMENTATION_STATUS: stack="):
+                  cur_stack.append(line.split("=", 1)[1].strip())
+              elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  code = int(line.split(":", 1)[1].strip())
+                  if cur_class and cur_test and code != 1:
+                      records[f"{cur_class}.{cur_test}"] = (code, " ".join(cur_stack))
+
+          total = len(records)
+          failures = sum(1 for c, _ in records.values() if c in (-1, -2))
+          ok_line = any(line.startswith("OK (") for line in instr_text.splitlines())
+
+          suite = ET.Element("testsuite", name="com.susagi.security", tests=str(total), failures=str(failures), errors="0", skipped="0")
+          for fq, (code, msg) in records.items():
+              cls, m = fq.rsplit(".", 1)
+              tc = ET.SubElement(suite, "testcase", classname=cls, name=m)
+              if code != 0:
+                  fnode = ET.SubElement(tc, "failure", message=msg[:300])
+                  fnode.text = msg
+          ET.ElementTree(suite).write("build_evidence/TEST-emulator-level-b.xml", encoding="utf-8", xml_declaration=True)
+
+          print(f"::notice::EMULATOR_LEVEL_B_RESULTS instr_exit={instr_exit} executed={total} failures={failures} ok_line={ok_line} crashes={len(crashes)} screenshots={[os.path.basename(s) for s in shots]}")
+          for fq, (code, msg) in records.items():
+              if code == 0:
+                  print(f"::notice::PASS {fq}")
+              else:
+                  print(f"::error::FAIL {fq}: {msg[:240]}")
+
+          if total == 0:
+              tail = " | ".join(instr_text.splitlines()[-20:])
+              print(f"::error::EMULATOR_ZERO_TESTS instr_exit={instr_exit} tail={tail}")
               sys.exit(1)
-
-          total = failures = errors = skipped = 0
-          details = []
-          for xf in xml_files:
-              root = ET.parse(xf).getroot()
-              for tc in root.findall("testcase"):
-                  total += 1
-                  name = f"{tc.attrib.get('classname','')}.{tc.attrib.get('name','')}"
-                  if tc.find("failure") is not None:
-                      failures += 1
-                      details.append(f"FAIL {name}: {tc.find('failure').attrib.get('message','')}")
-                  elif tc.find("error") is not None:
-                      errors += 1
-                      details.append(f"ERR {name}: {tc.find('error').attrib.get('message','')}")
-                  elif tc.find("skipped") is not None:
-                      skipped += 1
-                      details.append(f"SKIP {name}")
-                  else:
-                      details.append(f"PASS {name}")
-
-          print(f"::notice::EMULATOR_LEVEL_B_RESULTS executed={total} failures={failures} errors={errors} skipped={skipped} crashes={len(crashes)} screenshots={len(shots)}")
-          for d in details:
-              level = "error" if d.startswith(("FAIL", "ERR", "SKIP")) else "notice"
-              print(f"::{level}::{d}")
-
-          if gradle_exit != 0 or total == 0 or failures > 0 or errors > 0 or skipped > 0 or len(crashes) > 0:
+          if instr_exit != 0 or failures > 0 or not ok_line or len(crashes) > 0:
               sys.exit(1)
           PY
 
@@ -313,5 +332,3 @@ jobs:
           if-no-files-found: ignore
           path: |
             build_evidence/
-            app/build/reports/androidTests/connected/
-            app/build/outputs/androidTest-results/connected/

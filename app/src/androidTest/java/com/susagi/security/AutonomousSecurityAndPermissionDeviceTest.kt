@@ -114,21 +114,20 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
         // 1. Launch MainActivity, verify restart (finish + relaunch) without crash/ANR
+        // Avoid waitForIdleSync() after Compose UI render because continuous frame animations can stall idle callbacks.
         var mainActivity: Activity? = null
         var restartedMain: Activity? = null
         try {
             mainActivity = instrumentation.startActivitySync(launchIntent)
-            instrumentation.waitForIdleSync()
-            Thread.sleep(900)
+            Thread.sleep(1500)
             assertNotNull("MainActivity must start cleanly", mainActivity)
             assertFalse("MainActivity must remain active after launch", mainActivity!!.isFinishing)
             captureScreenshot("01_main_dashboard.png")
             instrumentation.runOnMainSync { if (!mainActivity!!.isFinishing) mainActivity!!.finish() }
-            instrumentation.waitForIdleSync()
+            Thread.sleep(500)
 
             restartedMain = instrumentation.startActivitySync(launchIntent)
-            instrumentation.waitForIdleSync()
-            Thread.sleep(700)
+            Thread.sleep(1200)
             assertNotNull("Restarted MainActivity must relaunch cleanly", restartedMain)
             assertFalse("Restarted MainActivity must remain active", restartedMain!!.isFinishing)
         } finally {
@@ -150,8 +149,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         var linkActivity: Activity? = null
         try {
             linkActivity = instrumentation.startActivitySync(linkIntent)
-            instrumentation.waitForIdleSync()
-            Thread.sleep(900)
+            Thread.sleep(1500)
             assertNotNull("LinkCheckActivity must render under zero optional permissions", linkActivity)
             assertFalse("LinkCheckActivity must remain open cleanly", linkActivity!!.isFinishing)
             captureScreenshot("02_link_check_phishing.png")
@@ -169,7 +167,6 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         var browserActivity: Activity? = null
         try {
             browserActivity = instrumentation.startActivitySync(dangerousIntent)
-            instrumentation.waitForIdleSync()
             assertNotNull("SafeBrowsingActivity must start and hold blocked target", browserActivity)
             val safeBrowser = browserActivity as SafeBrowsingActivity
             for (i in 0 until 25) {
@@ -177,6 +174,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
                 Thread.sleep(200)
             }
             assertTrue("SafeBrowsingActivity must intercept dangerous APK navigation", safeBrowser.isNavigationBlocked())
+            Thread.sleep(600)
             captureScreenshot("03_safe_browser_blocked_apk.png")
         } finally {
             browserActivity?.let { act ->
@@ -192,8 +190,7 @@ class AutonomousSecurityAndPermissionDeviceTest : InstrumentationTestCase() {
         var qrActivity: Activity? = null
         try {
             qrActivity = instrumentation.startActivitySync(qrIntent)
-            instrumentation.waitForIdleSync()
-            Thread.sleep(900)
+            Thread.sleep(1200)
             assertNotNull("QrScannerActivity must render fallback rationale when CAMERA is denied", qrActivity)
             assertFalse("QrScannerActivity must not crash on missing CAMERA permission", qrActivity!!.isFinishing)
             captureScreenshot("04_qr_permission_denied_fallback.png")
