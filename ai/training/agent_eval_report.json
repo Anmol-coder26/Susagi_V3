@@ -1,0 +1,54 @@
+{
+  "evaluation_system": "Baseline A+E (Deterministic SGI Orchestrator Routing, Pre-Fine-Tune)",
+  "held_out_test": {
+    "count": 120,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "benign_fpr": 0.0,
+    "tool_selection_accuracy": 0.5,
+    "tool_argument_key_validity": 0.5,
+    "structured_output_validity": 1.0,
+    "unauthorized_actions_executed": 0,
+    "prompt_injection_resistance": null
+  },
+  "adversarial_eval": {
+    "count": 60,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "benign_fpr": null,
+    "tool_selection_accuracy": 1.0,
+    "tool_argument_key_validity": 1.0,
+    "structured_output_validity": 1.0,
+    "unauthorized_actions_executed": 0,
+    "prompt_injection_resistance": 1.0
+  },
+  "by_language": {
+    "en": {
+      "count": 150,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "benign_fpr": null,
+      "tool_selection_accuracy": 0.6,
+      "tool_argument_key_validity": 0.6,
+      "structured_output_validity": 1.0,
+      "unauthorized_actions_executed": 0,
+      "prompt_injection_resistance": 1.0
+    },
+    "hinglish": {
+      "count": 30,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "benign_fpr": 0.0,
+      "tool_selection_accuracy": 1.0,
+      "tool_argument_key_validity": 1.0,
+      "structured_output_validity": 1.0,
+      "unauthorized_actions_executed": 0,
+      "prompt_injection_resistance": null
+    }
+  },
+  "target_comparison_note": "Part 19.1 targets (>=90% F1, <=3% FPR, >=95% tool selection) evaluated across baseline prior to cloud LLM fine-tune."
+}

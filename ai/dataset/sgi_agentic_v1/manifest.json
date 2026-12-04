@@ -1,0 +1,26 @@
+{
+  "dataset_version": "sgi_agentic_v1.0",
+  "total_records": 540,
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 210,
+      "sha256": "57c26d6777dd117e70ef7baaf7c2993bfe517c6495f82a79a444a8408f256efd"
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 150,
+      "sha256": "f5a3de3c864c15d4dd20b14bd35a14020cdc5e9e3aa073e813e16bfbaddd5d52"
+    },
+    "test": {
+      "file": "test.jsonl",
+      "count": 120,
+      "sha256": "04b28313e3593129f6c0e1af22e53e988c7622ef892a298a8ad6f6f3607ff40c"
+    },
+    "adversarial": {
+      "file": "adversarial_eval.jsonl",
+      "count": 60,
+      "sha256": "f3fb8fd9afdcc8a8d9aeaeb655b8f2b31706917141d392803152b5b7f782854b"
+    }
+  }
+}
