@@ -9,9 +9,11 @@ import com.susagi.safety.Risk
  */
 enum class CentralActionType {
     SHOW_WARNING,
+    WARN_USER,
     HOLD_NAVIGATION,
     BLOCK_NAVIGATION,
     PAUSE_CALL,
+    RESUME_CALL,
     END_CALL,
     SEND_TRUSTED_ALERT,
     PLACE_TRUSTED_CONTACT_CALL,
@@ -19,17 +21,18 @@ enum class CentralActionType {
 }
 
 /**
- * Explicit navigation / destination enforcement states (Directive 017 Part 14).
+ * Exact navigation / destination enforcement states (Directive 018 Part 19).
  * Never collapses Risk.HIGH into BLOCK_CONFIRMED without verified executor confirmation.
  */
 enum class DestinationActionState {
     PROTECTION_RECOMMENDED,
     BLOCK_AUTHORIZED,
-    BLOCK_EXECUTION_REQUESTED,
+    BLOCK_REQUESTED,
     BLOCK_CONFIRMED,
     HELD_FOR_REVIEW,
-    ACTION_FAILED,
-    ACTION_NOT_EXECUTED
+    ALLOWED,
+    FAILED,
+    NOT_EXECUTED
 }
 
 data class AuthorizationContext(
@@ -146,7 +149,7 @@ class CentralProtectiveActionPolicy(
         }
 
         return when (request.actionType) {
-            CentralActionType.SHOW_WARNING ->
+            CentralActionType.SHOW_WARNING, CentralActionType.WARN_USER ->
                 finish(true, "LOW_PRIVILEGE_WARNING_ALLOWED")
 
             CentralActionType.HOLD_NAVIGATION, CentralActionType.BLOCK_NAVIGATION -> {
@@ -168,6 +171,14 @@ class CentralProtectiveActionPolicy(
                     finish(false, "PAUSE_REQUIRES_HIGH_RISK")
                 } else {
                     finish(true, "AUTHORIZED_PAUSE_CALL")
+                }
+            }
+
+            CentralActionType.RESUME_CALL -> {
+                if (!ctx.userConfirmedAction) {
+                    finish(false, "USER_CONFIRMATION_REQUIRED_TO_RESUME", confirm = true)
+                } else {
+                    finish(true, "AUTHORIZED_RESUME_CALL")
                 }
             }
 

@@ -15,7 +15,8 @@ enum class AgentDecisionType {
     CALL_TOOL,
     FINAL_ASSESSMENT,
     REQUEST_CLARIFICATION,
-    ABSTAIN
+    ABSTAIN,
+    STOP_INVESTIGATION
 }
 
 enum class ToolResultStatus {
@@ -197,10 +198,11 @@ object AgentResponseParser {
             val obj = JSONObject(extractedJson)
             val rawType = obj.optString("decision_type", obj.optString("decision", "")).uppercase(Locale.ROOT).trim()
             val decisionType = when {
-                rawType == "CALL_TOOL" || (rawType.isBlank() && obj.has("tool_id") || obj.has("name")) -> AgentDecisionType.CALL_TOOL
+                rawType == "CALL_TOOL" || (rawType.isBlank() && (obj.has("tool_id") || obj.has("name"))) -> AgentDecisionType.CALL_TOOL
                 rawType == "FINAL_ASSESSMENT" -> AgentDecisionType.FINAL_ASSESSMENT
                 rawType == "REQUEST_CLARIFICATION" -> AgentDecisionType.REQUEST_CLARIFICATION
                 rawType == "ABSTAIN" -> AgentDecisionType.ABSTAIN
+                rawType == "STOP_INVESTIGATION" -> AgentDecisionType.STOP_INVESTIGATION
                 else -> return Result.failure(IllegalArgumentException("UNKNOWN_DECISION_TYPE:$rawType"))
             }
 

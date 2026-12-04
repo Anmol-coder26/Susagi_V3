@@ -174,7 +174,7 @@ class GuardianAgentAndRaceTest {
         assertEquals(2, trace.destinationRecords.size)
         val safeDest = trace.destinationRecords.first { it.canonicalDestination.contains("axisbank.com") }
         val evilDest = trace.destinationRecords.first { it.canonicalDestination.contains("update.apk") }
-        assertEquals(DestinationActionState.ACTION_NOT_EXECUTED, safeDest.state)
+        assertEquals(DestinationActionState.ALLOWED, safeDest.state)
         assertEquals(DestinationActionState.BLOCK_CONFIRMED, evilDest.state)
         assertEquals(1, store.getAllRecords().size)
     }

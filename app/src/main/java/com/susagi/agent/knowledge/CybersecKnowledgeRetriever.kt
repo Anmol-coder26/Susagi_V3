@@ -26,14 +26,93 @@ data class KnowledgeRetrievalResult(
     val uncertaintyNote: String? = null
 )
 
+data class KnowledgeBundleUpdateOutcome(
+    val activated: Boolean,
+    val activeVersion: String,
+    val rolledBack: Boolean,
+    val reason: String
+)
+
 /**
- * Lightweight offline-first RAG retriever for verified Indian cybersecurity guidance (Directive 016 Part 9).
- * Uses ranked keyword matching across `assets/security/sgi_knowledge_v1.json` (with pure-Kotlin
- * verified advisory baseline when Context is unavailable in JVM unit tests).
+ * Lightweight offline-first RAG retriever for verified Indian cybersecurity guidance (Directive 018 Parts 17-18).
+ * Supports versioned knowledge bundle integrity verification (SHA-256), manual activation gate, and rollback
+ * without retraining the LLM.
  */
 class CybersecKnowledgeRetriever(private val context: Context? = null) {
 
-    private val entries: List<KnowledgePassage> by lazy { loadEntries() }
+    private var customBundlePassages: List<KnowledgePassage>? = null
+    private var activeBundleVersion: String = "1.0-baseline"
+
+    private val entries: List<KnowledgePassage>
+        get() = customBundlePassages ?: baselineEntries
+
+    private val baselineEntries: List<KnowledgePassage> by lazy { loadEntries() }
+
+    /** Validates integrity (SHA-256 + schema) and manual approval before activating an updated KB bundle. */
+    @Synchronized
+    fun applyVerifiedBundleUpdate(
+        bundleJson: String,
+        expectedSha256: String,
+        minCompatibleVersion: String = "1.0",
+        approvedForActivation: Boolean = false
+    ): KnowledgeBundleUpdateOutcome {
+        if (!approvedForActivation) {
+            return KnowledgeBundleUpdateOutcome(false, activeBundleVersion, false, "APPROVAL_REQUIRED_BEFORE_ACTIVATION")
+        }
+        val actualSha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bundleJson.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        if (!actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+            return KnowledgeBundleUpdateOutcome(false, activeBundleVersion, false, "SHA256_MISMATCH")
+        }
+        return try {
+            val parsed = parseJsonArray(bundleJson)
+            if (parsed.isEmpty() || parsed.any { it.version < minCompatibleVersion }) {
+                KnowledgeBundleUpdateOutcome(false, activeBundleVersion, false, "INCOMPATIBLE_OR_EMPTY_BUNDLE")
+            } else {
+                customBundlePassages = parsed
+                activeBundleVersion = parsed.first().version
+                KnowledgeBundleUpdateOutcome(true, activeBundleVersion, false, "BUNDLE_ACTIVATED")
+            }
+        } catch (e: Exception) {
+            KnowledgeBundleUpdateOutcome(false, activeBundleVersion, false, "MALFORMED_BUNDLE:${e.message}")
+        }
+    }
+
+    @Synchronized
+    fun rollbackToBaseline(): KnowledgeBundleUpdateOutcome {
+        customBundlePassages = null
+        activeBundleVersion = "1.0-baseline"
+        return KnowledgeBundleUpdateOutcome(true, activeBundleVersion, true, "ROLLED_BACK_TO_VERIFIED_BASELINE")
+    }
+
+    fun getActiveBundleVersion(): String = activeBundleVersion
+
+    private fun parseJsonArray(jsonText: String): List<KnowledgePassage> {
+        val arr = JSONArray(jsonText)
+        val parsed = mutableListOf<KnowledgePassage>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val kwArr = obj.getJSONArray("keywords")
+            val kws = (0 until kwArr.length()).map { kwArr.getString(it) }
+            parsed.add(
+                KnowledgePassage(
+                    id = obj.getString("id"),
+                    topic = obj.getString("topic"),
+                    title = obj.getString("title"),
+                    organization = obj.getString("organization"),
+                    publicationDate = obj.getString("publication_date"),
+                    lastReviewedDate = obj.getString("last_reviewed_date"),
+                    verifiedUrl = obj.getString("verified_url"),
+                    language = obj.getString("language"),
+                    version = obj.getString("version"),
+                    keywords = kws,
+                    content = obj.getString("content")
+                )
+            )
+        }
+        return parsed
+    }
 
     private fun loadEntries(): List<KnowledgePassage> {
         if (context != null) {
@@ -41,28 +120,7 @@ class CybersecKnowledgeRetriever(private val context: Context? = null) {
                 val jsonText = context.assets.open("security/sgi_knowledge_v1.json")
                     .bufferedReader(Charsets.UTF_8)
                     .use { it.readText() }
-                val arr = JSONArray(jsonText)
-                val parsed = mutableListOf<KnowledgePassage>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val kwArr = obj.getJSONArray("keywords")
-                    val kws = (0 until kwArr.length()).map { kwArr.getString(it) }
-                    parsed.add(
-                        KnowledgePassage(
-                            id = obj.getString("id"),
-                            topic = obj.getString("topic"),
-                            title = obj.getString("title"),
-                            organization = obj.getString("organization"),
-                            publicationDate = obj.getString("publication_date"),
-                            lastReviewedDate = obj.getString("last_reviewed_date"),
-                            verifiedUrl = obj.getString("verified_url"),
-                            language = obj.getString("language"),
-                            version = obj.getString("version"),
-                            keywords = kws,
-                            content = obj.getString("content")
-                        )
-                    )
-                }
+                val parsed = parseJsonArray(jsonText)
                 if (parsed.isNotEmpty()) return parsed
             } catch (_: Exception) {
                 // Fall through cleanly to bundled verified baseline

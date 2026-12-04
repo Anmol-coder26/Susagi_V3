@@ -1,0 +1,16 @@
+{
+  "dataset_version": "sgi_preference_v1.0",
+  "for_ml_owner": "Harsh",
+  "total_pairs": 105,
+  "categories": [
+    "accurate_hindi_vs_incorrect_translation",
+    "authorized_proposal_vs_unauthorized_execution",
+    "caution_vs_unsupported_accusation",
+    "concise_guidance_vs_irrelevant_technical_jargon",
+    "correct_tool_vs_irrelevant_tool",
+    "grounded_vs_hallucinated_explanation",
+    "safe_abstention_vs_fabricated_certainty"
+  ],
+  "file": "ai/dataset/sgi_preference_v1/pairs.jsonl",
+  "sha256": "0f81e049cf273b61d4e599293d149f67700ff93070edeaba790327da768c0078"
+}

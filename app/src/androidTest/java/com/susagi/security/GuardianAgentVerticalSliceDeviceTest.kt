@@ -158,7 +158,7 @@ class GuardianAgentVerticalSliceDeviceTest : InstrumentationTestCase() {
         assertEquals(2, trace.destinationRecords.size)
         val safeRec = trace.destinationRecords.first { it.canonicalDestination.contains("axisbank.com") }
         val scamRec = trace.destinationRecords.first { it.canonicalDestination.contains("update.apk") }
-        assertEquals(DestinationActionState.ACTION_NOT_EXECUTED, safeRec.state)
+        assertEquals(DestinationActionState.ALLOWED, safeRec.state)
         assertEquals(DestinationActionState.BLOCK_CONFIRMED, scamRec.state)
         assertNotNull(trace.cybercrimeReport)
         assertFalse(trace.cybercrimeReport!!.autoSubmitSupported)
