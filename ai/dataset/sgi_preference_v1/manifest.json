@@ -4,14 +4,14 @@
   "review_status": "SYNTHETIC_PILOT_REQUIRES_HUMAN_REVIEW",
   "replaces": "Directive 018 7-seed 105-pair prototype (deprecated \u2014 do NOT train DPO on prior 105-pair version)",
   "stats": {
-    "total_pairs": 546,
-    "decision_pairs": 342,
+    "total_pairs": 565,
+    "decision_pairs": 361,
     "explanation_pairs": 204,
-    "unique_scenario_families": 499,
+    "unique_scenario_families": 502,
     "split_counts": {
-      "train": 437,
-      "val": 55,
-      "eval": 54
+      "train": 453,
+      "val": 56,
+      "eval": 56
     },
     "languages": [
       "en",
@@ -22,12 +22,12 @@
   },
   "files": {
     "pairs.jsonl": {
-      "sha256": "e915b0e1c82b4bb2de5bd7637cb8ff31e1a395c3c6bf3777f2428ab111802708",
-      "count": 546
+      "sha256": "cb9e0b4553813f8e905e085a6801a75dfb74d4dd6f5967a4370cf1bc448faf68",
+      "count": 565
     },
     "decision_preferences.jsonl": {
-      "sha256": "239463b3182a8393ec64212fa3c5b53462e349af7d630e975f49e04105e05897",
-      "count": 342
+      "sha256": "60eb91dd583912f1054bc9bfd9525f8453a9cfe126e69e88e0c9cd2a6edf4eac",
+      "count": 361
     },
     "explanation_preferences.jsonl": {
       "sha256": "b9d60a6842c342806e7fed873392f9dedec0aa39e3ed8d85db7f1856f54ec0ea",

@@ -42,7 +42,13 @@ data class AuthorizationContext(
     val protectionSettingEnabled: Boolean = false,
     val strictTerminationOptIn: Boolean = false,
     val automatedOutboundCallOptIn: Boolean = false,
-    val recipientVerified: Boolean = false
+    val recipientVerified: Boolean = false,
+    val inspectSubmittedContentAllowed: Boolean = false,
+    val analyzeCallAudioAllowed: Boolean = false,
+    val retainIncidentEvidenceAllowed: Boolean = false,
+    val pauseInAppCallAllowed: Boolean = false,
+    val remoteInferenceAllowed: Boolean = false,
+    val revoked: Boolean = false
 )
 
 data class CentralActionRequest(
@@ -134,6 +140,9 @@ class CentralProtectiveActionPolicy(
             return finish(false, "ACTION_REQUEST_EXPIRED")
         }
         val ctx = request.authorizationContext
+        if (ctx.revoked) {
+            return finish(false, "PERMISSION_REVOKED")
+        }
         if (!ctx.sessionActive) {
             return finish(false, "SESSION_INACTIVE_OR_CLOSED")
         }

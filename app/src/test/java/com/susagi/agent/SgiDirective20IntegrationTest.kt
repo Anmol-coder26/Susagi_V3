@@ -31,10 +31,11 @@ import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.RtcInterventionAckStatus
 import com.susagi.intelligence.RtcInterventionBridge
 import com.susagi.intelligence.RtcInterventionConfirmation
-import com.susagi.policy.AlertDeliveryLifecycleState
 import com.susagi.policy.CommunicationActionType
 import com.susagi.policy.CommunicationExecutionRequest
+import com.susagi.policy.OutboundCallExecutionStatus
 import com.susagi.policy.RtcAndAlertGatewayAdapter
+import com.susagi.policy.RtcMediaExecutionStatus
 import com.susagi.safety.Risk
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -259,9 +260,10 @@ class SgiDirective20IntegrationTest {
         val now = 10_000L
         val gateway = RtcAndAlertGatewayAdapter(rtcBridge = fakeRtcBridge, clockMs = { now })
         val req = CommunicationExecutionRequest(
+            contractVersion = CommunicationExecutionRequest.CONTRACT_VERSION,
             incidentId = "INC-RTC-1",
             sessionId = "CALL-99",
-            actionType = CommunicationActionType.CALL_INTERVENTION_WARNING,
+            actionType = CommunicationActionType.PAUSE_CALL,
             authorizationBinding = CentralActionAuthorization(
                 authorized = true,
                 boundRequestId = "req-rtc-1",
@@ -278,13 +280,45 @@ class SgiDirective20IntegrationTest {
             recipientOrRoomRef = "CALL-99"
         )
         val okOutcome = gateway.executeAuthorizedAction(req)
-        assertEquals(AlertDeliveryLifecycleState.DELIVERED, okOutcome.state)
+        assertEquals(RtcMediaExecutionStatus.CONFIRMED_PAUSED, okOutcome.rtcMediaStatus)
+        assertTrue(okOutcome.executorAttached)
+
+        // Replay with identical idempotencyKey must be rejected cleanly
+        val replayOutcome = gateway.executeAuthorizedAction(req)
+        assertTrue(replayOutcome.replayedRejected)
+        assertEquals(RtcMediaExecutionStatus.FAILED, replayOutcome.rtcMediaStatus)
 
         // Expired request must be rejected cleanly
-        val expiredOutcome = gateway.executeAuthorizedAction(req.copy(expiryMs = 5_000L))
-        assertEquals(AlertDeliveryLifecycleState.FAILED, expiredOutcome.state)
+        val expiredOutcome = gateway.executeAuthorizedAction(req.copy(expiryMs = 5_000L, idempotencyKey = "idem-rtc-exp"))
+        assertEquals(RtcMediaExecutionStatus.EXPIRED, expiredOutcome.rtcMediaStatus)
+
+        // Missing outbound call executor explicitly reports PROVIDER_UNCONFIGURED
+        val callReq = CommunicationExecutionRequest(
+            contractVersion = CommunicationExecutionRequest.CONTRACT_VERSION,
+            incidentId = "INC-RTC-1",
+            sessionId = "CALL-99",
+            actionType = CommunicationActionType.PLACE_TRUSTED_CONTACT_CALL,
+            authorizationBinding = CentralActionAuthorization(
+                authorized = true,
+                boundRequestId = "req-call-1",
+                boundIncidentId = "INC-RTC-1",
+                boundActionType = CentralActionType.PLACE_TRUSTED_CONTACT_CALL,
+                boundDestinationOrRecipient = "trusted-1",
+                reason = "AUTHORIZED_CALL",
+                expiresAtMs = 30_000L
+            ),
+            evidenceReferences = listOf("ev-1-call"),
+            expiryMs = 30_000L,
+            idempotencyKey = "idem-call-1",
+            redactedSummary = "Alert",
+            recipientOrRoomRef = "trusted-1"
+        )
+        val callOutcome = gateway.executeAuthorizedAction(callReq)
+        assertEquals(OutboundCallExecutionStatus.PROVIDER_UNCONFIGURED, callOutcome.outboundCallStatus)
+        assertFalse(callOutcome.executorAttached)
 
         // Repeated runtime investigations + releaseResources cleanup
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
         SgiGuardianRuntime.getOrchestrator(null)
         assertTrue(SgiGuardianRuntime.runtimeStatus.value.initialized)
         val scheduled = SgiGuardianRuntime.submitInputObservation(
@@ -301,5 +335,6 @@ class SgiDirective20IntegrationTest {
         assertTrue(SgiGuardianRuntime.runtimeStatus.value.totalInvestigations >= 1)
         SgiGuardianRuntime.releaseResources()
         assertFalse(SgiGuardianRuntime.runtimeStatus.value.initialized)
+        assertTrue(SgiGuardianRuntime.recentTraces.value.isEmpty())
     }
 }

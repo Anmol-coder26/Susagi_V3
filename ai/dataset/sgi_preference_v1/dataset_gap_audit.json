@@ -1,0 +1,51 @@
+{
+  "total_pairs": 565,
+  "unique_scenario_families": 502,
+  "unique_prompts": 565,
+  "review_status": "SYNTHETIC_PILOT_REQUIRES_HUMAN_REVIEW",
+  "splits": {
+    "train": 453,
+    "val": 56,
+    "eval": 56
+  },
+  "family_leakage": {
+    "train_val": 0,
+    "train_eval": 0,
+    "val_eval": 0
+  },
+  "near_duplicate_train_eval_prompts_jaccard_ge_0_85": 5,
+  "schema_errors": 0,
+  "languages": {
+    "en": 158,
+    "hinglish": 146,
+    "hi": 140,
+    "roman_hi": 121
+  },
+  "tasks": {
+    "decision_preference": 361,
+    "explanation_preference": 204
+  },
+  "decision_types_chosen": {
+    "CALL_TOOL": 123,
+    "FINAL_ASSESSMENT": 174,
+    "ABSTAIN": 64
+  },
+  "tools_in_chosen": {
+    "inspect_url": 92,
+    "retrieve_transcript_evidence": 15,
+    "retrieve_related_incidents": 16
+  },
+  "proposed_actions_chosen": {
+    "BLOCK_NAVIGATION": 55,
+    "PAUSE_CALL": 15,
+    "WARN_USER": 18,
+    "HOLD_NAVIGATION": 4,
+    "SEND_TRUSTED_ALERT": 16
+  },
+  "coverage_counts": {
+    "benign_counterexamples": 58,
+    "prompt_injection": 6,
+    "abstain_decisions": 64
+  },
+  "gaps_detected": []
+}

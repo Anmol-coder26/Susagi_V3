@@ -17,6 +17,8 @@ import com.susagi.agent.routing.SgiRuntimeLifecycleState
 import com.susagi.agent.tools.SecurityToolRegistry
 import com.susagi.correlation.LightweightThreatGraph
 import com.susagi.edgeai.ExecuTorchLlamaEngine
+import com.susagi.edgeai.ManifestActivationStatus
+import com.susagi.edgeai.ModelHandoverVerifier
 import com.susagi.edgeai.ModelManager
 import com.susagi.history.IncidentHistoryStore
 import com.susagi.intelligence.CanonicalInputType
@@ -31,13 +33,41 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Explicit model readiness stages (Directive 021 §7):
+ * Never collapses file discovery or LlmModule initialization into INFERENCE_SMOKE_VERIFIED.
+ */
+enum class ModelReadinessStage {
+    MODEL_UNPROVISIONED,
+    ARTIFACT_VALIDATED,
+    RUNTIME_LOADING,
+    RUNTIME_INITIALIZED,
+    INFERENCE_SMOKE_VERIFIED,
+    AGENTIC_INFERENCE_VERIFIED,
+    FINE_TUNED_MODEL_VERIFIED,
+    DEGRADED,
+    FAILED
+}
+
+data class TrustedSessionRecord(
+    val sessionId: String,
+    val participantConsentGranted: Boolean,
+    val isCallSession: Boolean,
+    val active: Boolean = true,
+    val revoked: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
 data class SgiRuntimeUiStatus(
     val initialized: Boolean = false,
+    val hasApplicationContext: Boolean = false,
     val executionMode: SgiExecutionMode = SgiExecutionMode.FAST_PROTECTION,
     val lifecycleState: SgiRuntimeLifecycleState = SgiRuntimeLifecycleState.CONFIGURED,
+    val readinessStage: ModelReadinessStage = ModelReadinessStage.MODEL_UNPROVISIONED,
     val modelOrigin: ModelOriginClassification = ModelOriginClassification.DETERMINISTIC_FALLBACK,
-    val modelId: String = "UNPROVISIONED",
+    val modelId: String = "Deterministic-Shield",
     val modelReady: Boolean = false,
     val degradedActive: Boolean = false,
     val queueDepth: Int = 0,
@@ -46,15 +76,17 @@ data class SgiRuntimeUiStatus(
     val peakHeapUsedMb: Long = 0L,
     val totalInvestigations: Int = 0,
     val lastActionState: DestinationActionState? = null,
-    val lastIncidentSummary: String = "Deterministic offline guardian active."
+    val lastIncidentSummary: String = "Deterministic offline guardian active.",
+    val activeEpoch: Long = 0L
 )
 
 /**
- * Single canonical process-level SGI runtime (Directive 020 §4, §29, §30, §32):
+ * Single canonical process-level SGI runtime (Directive 020 §4 / Directive 021 §§4, 7, 12):
  * - Owns shared [ModelManager], [ExecuTorchLlamaEngine], [SgiMemorySystem], [LightweightThreatGraph],
  *   [SgiProactiveScheduler], [ProtectedNavigationDispatcher], and [GuardianAgentOrchestrator].
- * - Avoids duplicating heavy native/model managers across Compose UI screens.
- * - Tracks live execution telemetry, peak heap, latency, and release hooks for resource hygiene.
+ * - Resolves granular permissions strictly from verified preferences & Android Context settings
+ *   (ZERO permissive `explicitOwnerConsent = true` defaults on observation ingestion).
+ * - Tracks active & revoked sessions + generation epochs cleanly across context upgrades & model swaps.
  */
 object SgiGuardianRuntime {
     private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -68,6 +100,13 @@ object SgiGuardianRuntime {
 
     private val _runtimeStatus = MutableStateFlow(SgiRuntimeUiStatus())
     val runtimeStatus: StateFlow<SgiRuntimeUiStatus> = _runtimeStatus.asStateFlow()
+
+    private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()
+    private val revokedSubjects = mutableSetOf<String>()
+    private val generationEpoch = AtomicLong(0L)
+
+    @Volatile
+    private var globalPermissionsRevoked: Boolean = false
 
     @Volatile
     private var sharedModelManager: ModelManager? = null
@@ -88,12 +127,151 @@ object SgiGuardianRuntime {
     private var orchestratorInstance: GuardianAgentOrchestrator? = null
 
     @Volatile
-    private var communicationGateway: CommunicationExecutionGateway = RtcAndAlertGatewayAdapter()
+    private var orchestratorHasAppContext: Boolean = false
+
+    @Volatile
+    private var customModelClient: AgentModelClient? = null
+
+    @Volatile
+    private var lastSmokeVerifiedModelId: String? = null
+
+    @Volatile
+    private var lastAgenticVerifiedModelId: String? = null
+
+    @Volatile
+    private var communicationGateway: CommunicationExecutionGateway = defaultGatewayAdapter()
 
     @Volatile
     private var peakHeapUsedMb: Long = 0L
 
     private val initLock = Any()
+
+    private fun defaultGatewayAdapter(): CommunicationExecutionGateway = RtcAndAlertGatewayAdapter(
+        sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+        revokedCheck = { incId, sessId, target -> isSubjectRevoked(incId, sessId, target) }
+    )
+
+    fun registerCallSession(sessionId: String, participantConsentGranted: Boolean) {
+        if (sessionId.isBlank()) return
+        synchronized(initLock) {
+            revokedSubjects.remove(sessionId)
+            activeSessions[sessionId] = TrustedSessionRecord(
+                sessionId = sessionId,
+                participantConsentGranted = participantConsentGranted,
+                isCallSession = true,
+                active = true,
+                revoked = false
+            )
+        }
+    }
+
+    fun isSessionActive(sessionId: String): Boolean = synchronized(initLock) {
+        val rec = activeSessions[sessionId]
+        if (rec != null) rec.active && !rec.revoked && !globalPermissionsRevoked
+        else !globalPermissionsRevoked && sessionId !in revokedSubjects
+    }
+
+    fun isSubjectRevoked(incidentId: String, sessionId: String, target: String = ""): Boolean = synchronized(initLock) {
+        globalPermissionsRevoked ||
+            activeSessions[sessionId]?.revoked == true ||
+            sessionId in revokedSubjects ||
+            incidentId in revokedSubjects ||
+            (target.isNotBlank() && target in revokedSubjects)
+    }
+
+    /**
+     * Revokes active session or global autonomous protection consent immediately at runtime & execution time.
+     */
+    fun revokeSessionConsent(sessionId: String) {
+        synchronized(initLock) {
+            revokedSubjects.add(sessionId)
+            activeSessions[sessionId] = activeSessions[sessionId]?.copy(active = false, revoked = true)
+                ?: TrustedSessionRecord(sessionId, participantConsentGranted = false, isCallSession = false, active = false, revoked = true)
+            generationEpoch.incrementAndGet()
+        }
+        scheduler.cancelSession(sessionId)
+        memorySystem.closeSessionAndPurge(sessionId)
+    }
+
+    fun revokeAllAutonomousPermissions() {
+        synchronized(initLock) {
+            globalPermissionsRevoked = true
+            generationEpoch.incrementAndGet()
+            activeSessions.keys.toList().forEach { sid ->
+                activeSessions[sid] = activeSessions[sid]!!.copy(active = false, revoked = true)
+                scheduler.cancelSession(sid)
+            }
+        }
+    }
+
+    fun restoreOwnerConsentDefaultsForTestOrSettings() {
+        synchronized(initLock) {
+            globalPermissionsRevoked = false
+            revokedSubjects.clear()
+        }
+    }
+
+    /**
+     * Granular trusted authorization resolver (Directive 021 §4):
+     * Never defaults sensitive actions (navigation block, call pause/end, SMS, outbound call, remote AI) to true.
+     */
+    fun resolveTrustedAuthorization(
+        context: Context? = null,
+        sessionId: String,
+        isCallObservation: Boolean = false,
+        explicitSubmissionByUser: Boolean = false
+    ): AuthorizationContext = synchronized(initLock) {
+        val revokedNow = globalPermissionsRevoked ||
+            sessionId in revokedSubjects ||
+            activeSessions[sessionId]?.revoked == true
+        if (revokedNow) {
+            return AuthorizationContext(
+                explicitOwnerConsent = false,
+                userConfirmedAction = false,
+                sessionActive = false,
+                protectionSettingEnabled = false,
+                revoked = true
+            )
+        }
+
+        val prefs = memorySystem.getVerifiedPreferences()
+        val msgShieldSetting = context?.let {
+            runCatching {
+                it.applicationContext.getSharedPreferences("guardian_prefs", Context.MODE_PRIVATE)
+                    .getBoolean("message_protection_enabled", false)
+            }.getOrDefault(false)
+        } ?: false
+
+        val sessionRec = activeSessions[sessionId]
+        val sessionActive = if (isCallObservation) {
+            sessionRec != null && sessionRec.active && !sessionRec.revoked
+        } else {
+            true
+        }
+        val callConsent = isCallObservation &&
+            sessionRec != null &&
+            sessionRec.participantConsentGranted &&
+            prefs.realTimeCallProtectionEnabled
+
+        val effectiveProtectionSetting = if (isCallObservation) callConsent else msgShieldSetting
+        val effectiveOwnerConsent = if (isCallObservation) callConsent else (msgShieldSetting && explicitSubmissionByUser)
+
+        AuthorizationContext(
+            explicitOwnerConsent = effectiveOwnerConsent,
+            userConfirmedAction = false,
+            sessionActive = sessionActive,
+            protectionSettingEnabled = effectiveProtectionSetting,
+            strictTerminationOptIn = isCallObservation && prefs.strictAutoTerminationOptIn && callConsent,
+            automatedOutboundCallOptIn = prefs.automatedOutboundCallOptIn && prefs.trustedContactAlertsEnabled,
+            recipientVerified = false,
+            inspectSubmittedContentAllowed = explicitSubmissionByUser || msgShieldSetting,
+            analyzeCallAudioAllowed = callConsent,
+            retainIncidentEvidenceAllowed = effectiveProtectionSetting || explicitSubmissionByUser,
+            pauseInAppCallAllowed = callConsent,
+            remoteInferenceAllowed = prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted,
+            revoked = false
+        )
+    }
 
     fun getModelManager(context: Context): ModelManager {
         return sharedModelManager ?: synchronized(initLock) {
@@ -112,10 +290,13 @@ object SgiGuardianRuntime {
 
     fun getNavigationDispatcher(context: Context? = null): ProtectedNavigationDispatcher {
         val current = sharedDispatcher
-        if (current != null) return current
+        if (current != null && context == null) return current
         return synchronized(initLock) {
-            sharedDispatcher ?: ProtectedNavigationDispatcher(context?.applicationContext).also {
-                sharedDispatcher = it
+            val existing = sharedDispatcher
+            if (existing != null && (!orchestratorHasAppContext && context != null).not()) {
+                existing
+            } else {
+                ProtectedNavigationDispatcher(context?.applicationContext).also { sharedDispatcher = it }
             }
         }
     }
@@ -123,7 +304,27 @@ object SgiGuardianRuntime {
     fun getCommunicationGateway(): CommunicationExecutionGateway = communicationGateway
 
     fun attachCommunicationGateway(gateway: CommunicationExecutionGateway) {
-        communicationGateway = gateway
+        synchronized(initLock) {
+            communicationGateway = gateway
+        }
+    }
+
+    fun recordModelSmokeTestResult(modelId: String, succeeded: Boolean) {
+        synchronized(initLock) {
+            lastSmokeVerifiedModelId = if (succeeded) modelId else null
+            refreshStatusLocked(null)
+        }
+    }
+
+    fun replaceModelClient(client: AgentModelClient?) {
+        synchronized(initLock) {
+            customModelClient = client
+            lastSmokeVerifiedModelId = null
+            lastAgenticVerifiedModelId = null
+            generationEpoch.incrementAndGet()
+            orchestratorInstance = null
+            refreshStatusLocked(null)
+        }
     }
 
     fun getOrchestrator(
@@ -132,19 +333,26 @@ object SgiGuardianRuntime {
     ): GuardianAgentOrchestrator {
         synchronized(initLock) {
             val existing = orchestratorInstance
-            if (existing != null && modelClient == null) {
+            val appCtx = context?.applicationContext
+            // Prevent contextless initialization from permanently downgrading later Android Context access (§12)
+            val needsContextUpgrade = existing != null && !orchestratorHasAppContext && appCtx != null && modelClient == null
+            if (existing != null && modelClient == null && !needsContextUpgrade) {
                 refreshStatusLocked(null)
                 return existing
             }
+            if (needsContextUpgrade) {
+                scheduler.stopWorker()
+                sharedDispatcher = null
+                orchestratorInstance = null
+            }
 
-            val appCtx = context?.applicationContext
             val store = sharedHistoryStore ?: appCtx?.let {
                 runCatching { IncidentHistoryStore.getInstance(it) }.getOrNull().also { s -> sharedHistoryStore = s }
             }
             val kb = sharedKnowledgeRetriever ?: CybersecKnowledgeRetriever(appCtx).also { sharedKnowledgeRetriever = it }
             val toolRouter = GuardianToolRouter(store)
             val dispatcher = getNavigationDispatcher(appCtx)
-            val resolvedClient = modelClient ?: EdgeInferenceAgentModelAdapter(
+            val resolvedClient = modelClient ?: customModelClient ?: EdgeInferenceAgentModelAdapter(
                 appCtx?.let { getLlamaEngine(it) }
             )
             val orch = GuardianAgentOrchestrator(
@@ -156,10 +364,19 @@ object SgiGuardianRuntime {
                 memorySystem = memorySystem,
                 threatGraph = threatGraph
             )
-            if (orchestratorInstance == null) {
+            if (modelClient == null) {
                 orchestratorInstance = orch
-                scheduler.startWorker(orch, runtimeScope) { _, trace ->
+                orchestratorHasAppContext = appCtx != null
+                val capturedEpoch = generationEpoch.incrementAndGet()
+                scheduler.startWorker(orch, runtimeScope) { task, trace ->
                     synchronized(initLock) {
+                        // Reject stale trace emission after session cancellation, epoch change, or releaseResources (§12)
+                        if (capturedEpoch != generationEpoch.get() || isSubjectRevoked(trace.incidentId, task.sessionId)) {
+                            return@startWorker
+                        }
+                        if (trace.inferenceStatus == InferenceStatus.READY && trace.toolCallsExecuted.isNotEmpty()) {
+                            lastAgenticVerifiedModelId = resolvedClient.capability.modelId
+                        }
                         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
                         refreshStatusLocked(trace)
                     }
@@ -171,19 +388,29 @@ object SgiGuardianRuntime {
     }
 
     /**
-     * Releases native/heavy resources and resets cached runtime handles cleanly (Directive 020 §30).
+     * Orderly shutdown: stops worker first, increments epoch so late callbacks cannot commit,
+     * closes native Llama engine, clears stale UI trace buffers & session table (§12, §30).
      */
     fun releaseResources() {
         synchronized(initLock) {
+            generationEpoch.incrementAndGet()
             scheduler.stopWorker()
             runCatching { sharedLlamaEngine?.close() }
             sharedLlamaEngine = null
             sharedModelManager = null
+            sharedDispatcher = null
             orchestratorInstance = null
-            _runtimeStatus.value = _runtimeStatus.value.copy(
+            orchestratorHasAppContext = false
+            customModelClient = null
+            lastSmokeVerifiedModelId = null
+            lastAgenticVerifiedModelId = null
+            activeSessions.clear()
+            _recentTraces.value = emptyList()
+            _runtimeStatus.value = SgiRuntimeUiStatus(
                 initialized = false,
                 lifecycleState = SgiRuntimeLifecycleState.CONFIGURED,
-                modelReady = false
+                readinessStage = ModelReadinessStage.MODEL_UNPROVISIONED,
+                activeEpoch = generationEpoch.get()
             )
         }
     }
@@ -194,24 +421,44 @@ object SgiGuardianRuntime {
         if (usedMb > peakHeapUsedMb) peakHeapUsedMb = usedMb
 
         val tel = scheduler.telemetry()
-        val llamaReady = sharedLlamaEngine?.isReady == true
+        val llama = sharedLlamaEngine
+        val llamaReady = llama?.isReady == true
+        val integrityValid = sharedModelManager?.getModelIntegrity()?.isValid == true
         val prev = _runtimeStatus.value
-        val modelOrigin = when {
-            latestTrace != null && latestTrace.inferenceStatus == InferenceStatus.READY -> latestTrace.routingDecision.mode.let {
-                if (it == SgiExecutionMode.ADVANCED_INTELLIGENCE) ModelOriginClassification.REMOTE_REFERENCE
-                else ModelOriginClassification.PRETRAINED_REFERENCE
-            }
-            llamaReady -> ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
+
+        val readiness = when {
+            latestTrace?.inferenceStatus == InferenceStatus.READY &&
+                lastAgenticVerifiedModelId != null &&
+                customModelClient?.capability?.originClassification == ModelOriginClassification.FINE_TUNED_VALIDATED ->
+                ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED
+            lastAgenticVerifiedModelId != null -> ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED
+            lastSmokeVerifiedModelId != null -> ModelReadinessStage.INFERENCE_SMOKE_VERIFIED
+            llamaReady -> ModelReadinessStage.RUNTIME_INITIALIZED // Init != Verified Inference (§7)
+            integrityValid -> ModelReadinessStage.ARTIFACT_VALIDATED
+            else -> ModelReadinessStage.MODEL_UNPROVISIONED
+        }
+
+        val origin = when {
+            latestTrace != null && latestTrace.inferenceStatus == InferenceStatus.READY ->
+                (customModelClient?.capability?.originClassification ?: ModelOriginClassification.PRETRAINED_REFERENCE)
+            customModelClient != null && customModelClient?.currentStatus() == InferenceStatus.READY ->
+                customModelClient!!.capability.originClassification
             else -> ModelOriginClassification.DETERMINISTIC_FALLBACK
         }
 
         _runtimeStatus.value = prev.copy(
             initialized = orchestratorInstance != null,
+            hasApplicationContext = orchestratorHasAppContext,
             executionMode = latestTrace?.routingDecision?.mode ?: prev.executionMode,
             lifecycleState = IntelligenceModeRouter.currentLifecycleState(),
-            modelOrigin = modelOrigin,
-            modelId = latestTrace?.aiModelUsed ?: (if (llamaReady) "ExecuTorch-Llama-3.2" else "Deterministic-Shield"),
-            modelReady = llamaReady || latestTrace?.inferenceStatus == InferenceStatus.READY,
+            readinessStage = readiness,
+            modelOrigin = origin,
+            modelId = latestTrace?.aiModelUsed ?: customModelClient?.capability?.modelId ?: (if (llamaReady) "ExecuTorch-Llama-3.2 (Unverified)" else "Deterministic-Shield"),
+            modelReady = readiness in setOf(
+                ModelReadinessStage.INFERENCE_SMOKE_VERIFIED,
+                ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED,
+                ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED
+            ),
             degradedActive = tel.degradedIntelligenceActive,
             queueDepth = tel.queueDepth,
             droppedObservations = tel.droppedObservations,
@@ -219,7 +466,8 @@ object SgiGuardianRuntime {
             peakHeapUsedMb = peakHeapUsedMb,
             totalInvestigations = if (latestTrace != null) prev.totalInvestigations + 1 else prev.totalInvestigations,
             lastActionState = latestTrace?.destinationRecords?.firstOrNull()?.state ?: prev.lastActionState,
-            lastIncidentSummary = latestTrace?.canonicalAssessment?.threatCategory ?: prev.lastIncidentSummary
+            lastIncidentSummary = latestTrace?.canonicalAssessment?.threatCategory ?: prev.lastIncidentSummary,
+            activeEpoch = generationEpoch.get()
         )
     }
 
@@ -229,18 +477,23 @@ object SgiGuardianRuntime {
         inputChannel: CanonicalInputType,
         rawContent: String,
         source: String,
-        sessionId: String = "global-shield-${UUID.randomUUID().toString().take(6)}",
+        sessionId: String = "shield-${UUID.randomUUID().toString().take(8)}",
         extractedUrls: List<String> = emptyList(),
         extractedVpa: String? = null,
         language: String = "en",
         priority: SchedulerPriority = SchedulerPriority.CRITICAL_INVESTIGATION,
-        authorizationContext: AuthorizationContext = AuthorizationContext(
-            explicitOwnerConsent = true,
-            protectionSettingEnabled = true,
-            sessionActive = true
-        )
+        authorizationContext: AuthorizationContext? = null
     ): ScheduledObservationTask? {
         if (rawContent.isBlank()) return null
+        val resolvedAuth = authorizationContext ?: resolveTrustedAuthorization(
+            context = context,
+            sessionId = sessionId,
+            isCallObservation = false,
+            explicitSubmissionByUser = true
+        )
+        if (resolvedAuth.revoked || (!resolvedAuth.inspectSubmittedContentAllowed && !resolvedAuth.explicitOwnerConsent)) {
+            return null
+        }
         getOrchestrator(context)
         val obs = SecurityObservation(
             sessionId = sessionId,
@@ -250,7 +503,7 @@ object SgiGuardianRuntime {
             rawContent = rawContent.take(8192),
             extractedUrls = extractedUrls,
             extractedVpa = extractedVpa,
-            authorizationContext = authorizationContext
+            authorizationContext = resolvedAuth
         )
         return scheduler.submitObservation(triggerType, obs, priority)
     }
@@ -264,7 +517,16 @@ object SgiGuardianRuntime {
         recentWindow: List<String> = emptyList(),
         observedRisk: Risk = Risk.UNKNOWN
     ): ScheduledObservationTask? {
-        if (utterance.isBlank()) return null
+        if (utterance.isBlank() || sessionId.isBlank()) return null
+        val resolvedAuth = resolveTrustedAuthorization(
+            context = context,
+            sessionId = sessionId,
+            isCallObservation = true,
+            explicitSubmissionByUser = false
+        )
+        if (resolvedAuth.revoked || !resolvedAuth.sessionActive || !resolvedAuth.analyzeCallAudioAllowed) {
+            return null
+        }
         getOrchestrator(context)
         memorySystem.appendSessionTurn(
             SessionTurnMemory(
@@ -282,11 +544,7 @@ object SgiGuardianRuntime {
             language = language,
             rawContent = utterance.take(4096),
             conversationContext = recentWindow.takeLast(6),
-            authorizationContext = AuthorizationContext(
-                explicitOwnerConsent = true,
-                protectionSettingEnabled = true,
-                sessionActive = true
-            )
+            authorizationContext = resolvedAuth
         )
         return scheduler.submitObservation(
             triggerType = ProactiveTriggerType.TRANSCRIPT_EVENT,
@@ -296,6 +554,12 @@ object SgiGuardianRuntime {
     }
 
     fun endCallSession(sessionId: String) {
+        synchronized(initLock) {
+            activeSessions[sessionId]?.let {
+                activeSessions[sessionId] = it.copy(active = false, revoked = true)
+            }
+            generationEpoch.incrementAndGet()
+        }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)
     }

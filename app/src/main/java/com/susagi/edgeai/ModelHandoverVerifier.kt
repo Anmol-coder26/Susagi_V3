@@ -140,6 +140,56 @@ object ModelHandoverVerifier {
         )
     }
 
+    /**
+     * Atomically verifies and stages an exported model artifact into [targetDir] without corrupting
+     * active rollback artifacts if verification or copy fails (Directive 021 §10).
+     */
+    fun stageVerifiedArtifactAtomically(
+        manifest: ModelHandoverManifest,
+        sourceArtifact: File,
+        targetDir: File,
+        targetFilename: String,
+        supportedDeviceAbis: List<String> = listOf("arm64-v8a")
+    ): ModelVerificationReport {
+        val precheck = verifyCandidate(manifest, sourceArtifact, supportedDeviceAbis)
+        if (precheck.status != ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+            return precheck
+        }
+        if (!targetDir.exists()) targetDir.mkdirs()
+        val destFile = File(targetDir, targetFilename)
+        val tmpFile = File(targetDir, "$targetFilename.tmp")
+        val backupFile = File(targetDir, "$targetFilename.rollback")
+        return try {
+            sourceArtifact.copyTo(tmpFile, overwrite = true)
+            val tmpCheck = verifyCandidate(manifest, tmpFile, supportedDeviceAbis)
+            if (tmpCheck.status != ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+                tmpFile.delete()
+                return tmpCheck
+            }
+            if (destFile.exists()) {
+                if (backupFile.exists()) backupFile.delete()
+                destFile.renameTo(backupFile)
+            }
+            if (!tmpFile.renameTo(destFile)) {
+                if (backupFile.exists() && !destFile.exists()) backupFile.renameTo(destFile)
+                return ModelVerificationReport(
+                    status = ManifestActivationStatus.BLOCKED_MISSING_ARTIFACT,
+                    manifest = manifest,
+                    reasons = listOf("Atomic rename failed; rollback artifact restored.")
+                )
+            }
+            tmpCheck
+        } catch (e: Exception) {
+            tmpFile.delete()
+            if (backupFile.exists() && !destFile.exists()) backupFile.renameTo(destFile)
+            ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_CHECKSUM_MISMATCH,
+                manifest = manifest,
+                reasons = listOf("Atomic staging error: ${e.message}")
+            )
+        }
+    }
+
     fun computeSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->

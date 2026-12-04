@@ -344,6 +344,11 @@ class SgiDirective19RealizationTest {
 
     @Test
     fun liveTranscriptEventAndSharedCommunicationContractWorkEndToEnd() = runBlocking {
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
+        SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+            com.susagi.agent.memory.VerifiedUserPreferences(realTimeCallProtectionEnabled = true)
+        )
+        SgiGuardianRuntime.registerCallSession("live-call-19", participantConsentGranted = true)
         SgiGuardianRuntime.getOrchestrator(null)
         val task = SgiGuardianRuntime.submitTranscriptEvent(
             context = null,
@@ -358,9 +363,10 @@ class SgiDirective19RealizationTest {
         assertEquals(Risk.HIGH, trace!!.canonicalAssessment.riskBand)
 
         val validComm = CommunicationExecutionRequest(
+            contractVersion = CommunicationExecutionRequest.CONTRACT_VERSION,
             incidentId = trace.incidentId,
             sessionId = "live-call-19",
-            actionType = CommunicationActionType.TRUSTED_CONTACT_SMS,
+            actionType = CommunicationActionType.SEND_TRUSTED_ALERT,
             authorizationBinding = CentralActionAuthorization(
                 authorized = true,
                 boundRequestId = "comm-req-1",
@@ -378,6 +384,7 @@ class SgiDirective19RealizationTest {
         )
         assertTrue(validComm.isValidForExecution())
         assertFalse(validComm.copy(recipientOrRoomRef = "wrong-recipient").isValidForExecution())
+        assertFalse(validComm.copy(contractVersion = "0.9.0").isValidForExecution())
 
         SgiGuardianRuntime.endCallSession("live-call-19")
         assertTrue(SgiGuardianRuntime.memorySystem.snapshotSessionSummary("live-call-19").isEmpty())

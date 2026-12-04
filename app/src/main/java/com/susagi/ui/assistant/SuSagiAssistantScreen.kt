@@ -300,19 +300,20 @@ fun SuSagiAssistantScreen(
                 listOf("kya", "nahi", "karo", "bhejo", "paise", "khata").any { it in trimmed.lowercase() } -> "hinglish"
                 else -> "en"
             }
-            // Explicit user-triggered Assistant Analyze button supplies explicit owner consent for this session only
+            val resolvedAuth = com.susagi.agent.orchestration.SgiGuardianRuntime.resolveTrustedAuthorization(
+                context = ctx,
+                sessionId = "assistant-session",
+                isCallObservation = false,
+                explicitSubmissionByUser = true
+            )
             val trace = agentOrchestrator.investigate(
                 com.susagi.agent.orchestration.SecurityObservation(
+                    sessionId = "assistant-session",
                     inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
                     source = "assistant_analyze_message",
                     language = inferredLang,
                     rawContent = trimmed,
-                    authorizationContext = com.susagi.agent.policy.AuthorizationContext(
-                        explicitOwnerConsent = true,
-                        userConfirmedAction = true,
-                        sessionActive = true,
-                        protectionSettingEnabled = true
-                    )
+                    authorizationContext = resolvedAuth
                 )
             )
             val toolSummary = trace.toolCallsExecuted.joinToString(" -> ") { it.toolId }

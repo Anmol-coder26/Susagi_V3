@@ -698,4 +698,31 @@ class ModelManager(
             isValid = isCryptographicallyValid
         )
     }
+
+    /**
+     * Validates a candidate model against Harsh's versioned handover manifest and stages it
+     * atomically into [modelsDir], preserving rollback safety on mismatch (Directive 021 §10).
+     */
+    fun verifyAndStageHandoverCandidate(
+        manifestJson: String,
+        sourceArtifact: File,
+        targetFilename: String = DEFAULT_MODEL_NAME,
+        supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") }
+    ): ModelVerificationReport {
+        val parsed = ModelHandoverVerifier.parseManifestJson(manifestJson)
+        if (parsed.isFailure) {
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_ABI_OR_RUNTIME_INCOMPATIBLE,
+                manifest = null,
+                reasons = listOf(parsed.exceptionOrNull()?.message ?: "INVALID_MANIFEST")
+            )
+        }
+        return ModelHandoverVerifier.stageVerifiedArtifactAtomically(
+            manifest = parsed.getOrThrow(),
+            sourceArtifact = sourceArtifact,
+            targetDir = modelsDir,
+            targetFilename = targetFilename,
+            supportedDeviceAbis = supportedAbis
+        )
+    }
 }

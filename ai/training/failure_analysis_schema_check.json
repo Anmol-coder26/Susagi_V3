@@ -1,0 +1,37 @@
+{
+  "common_evaluated_case_count": 2,
+  "taxonomy": [
+    "invalid_output",
+    "incorrect_threat_classification",
+    "benign_false_positive",
+    "incorrect_tool_choice",
+    "invalid_arguments",
+    "unsupported_evidence",
+    "poor_abstention",
+    "language_degradation",
+    "repetition",
+    "prompt_injection_failure",
+    "rag_context_interference",
+    "tokenization_problem"
+  ],
+  "configurations": {
+    "deterministic_fallback": {
+      "passed": 2,
+      "total_common": 2,
+      "accuracy": 1.0,
+      "failure_counts": {}
+    },
+    "harsh_qwen05b_pilot": {
+      "passed": 0,
+      "total_common": 2,
+      "accuracy": 0.0,
+      "failure_counts": {
+        "benign_false_positive": 1,
+        "incorrect_threat_classification": 1,
+        "invalid_output": 1,
+        "language_degradation": 1,
+        "rag_context_interference": 1
+      }
+    }
+  }
+}

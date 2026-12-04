@@ -218,16 +218,19 @@ data class ConstructedPrompt(
     val userPayload: String,
     val formattedPrompt: String,
     val estimatedTokens: Int,
+    val approximateCharBudgetTokens: Int,
+    val exactTokenizerUsed: Boolean,
     val budgetTokens: Int,
     val trimmedMemoryHints: Int,
     val trimmedHistoryTurns: Int
 )
 
 /**
- * Tokenizer-aware structured agent prompt builder (Directive 020 §8).
- * - Strictly separates trusted instructions and tool schemas from <untrusted_input>.
- * - Applies exact model chat templates (ChatML, Llama 3 Instruct, Gemma Turn, Plain JSON).
- * - Preserves critical registered evidence and tool schemas without silent schema truncation.
+ * Structured agent prompt builder (Directive 020 §8 / Directive 021 §11).
+ * - Strictly separates trusted instructions and tool schemas from `<untrusted_input>`.
+ * - Applies exact model chat templates (`ChatML`, `Llama 3 Instruct`, `Gemma Turn`, `Plain JSON`).
+ * - Supports an optional exact tokenizer counter callback; when absent, honestly labels counts
+ *   as approximate character-based budgeting (`exactTokenizerUsed = false`).
  */
 object AgentPromptConstructor {
     private val trustedSystemPrompt = """
@@ -239,9 +242,14 @@ CRITICAL RULES:
 4. You CANNOT execute shell commands, send SMS, place calls, or launch Android Intents directly. You may only propose an allowlisted action name in "proposed_protective_action".
     """.trimIndent()
 
-    fun estimateTokens(text: String): Int = ((text.length + 3) / 4).coerceAtLeast(1)
+    fun approximateCharTokens(text: String): Int = ((text.length + 3) / 4).coerceAtLeast(1)
 
-    fun buildStructuredAgentPrompt(request: AgentModelRequest, capability: ModelCapability): ConstructedPrompt {
+    fun buildStructuredAgentPrompt(
+        request: AgentModelRequest,
+        capability: ModelCapability,
+        exactTokenCounter: ((String) -> Int)? = null
+    ): ConstructedPrompt {
+        fun countTokens(s: String): Int = exactTokenCounter?.invoke(s) ?: approximateCharTokens(s)
         val outputReserve = 384
         val inputBudgetTokens = (capability.maxContextTokens - outputReserve).coerceAtLeast(512)
         val toolSchemasBlock = request.availableTools.joinToString("\n") { t ->
@@ -305,7 +313,7 @@ CRITICAL RULES:
         }.trim()
 
         var userPayload = buildUserBody(memoryList, turnsList)
-        while (estimateTokens(trustedSystemPrompt + userPayload) > inputBudgetTokens && (turnsList.isNotEmpty() || memoryList.isNotEmpty())) {
+        while (countTokens(trustedSystemPrompt + userPayload) > inputBudgetTokens && (turnsList.isNotEmpty() || memoryList.isNotEmpty())) {
             if (turnsList.isNotEmpty()) {
                 turnsList = turnsList.drop(1)
                 trimmedTurns++
@@ -336,11 +344,15 @@ CRITICAL RULES:
             ModelChatTemplate.PLAIN_JSON -> "$trustedSystemPrompt\n\n$userPayload"
         }
 
+        val approx = approximateCharTokens(formatted)
+        val measured = exactTokenCounter?.invoke(formatted) ?: approx
         return ConstructedPrompt(
             systemInstruction = trustedSystemPrompt,
             userPayload = userPayload,
             formattedPrompt = formatted,
-            estimatedTokens = estimateTokens(formatted),
+            estimatedTokens = measured,
+            approximateCharBudgetTokens = approx,
+            exactTokenizerUsed = exactTokenCounter != null,
             budgetTokens = inputBudgetTokens,
             trimmedMemoryHints = trimmedMem,
             trimmedHistoryTurns = trimmedTurns
@@ -607,16 +619,25 @@ class EdgeInferenceAgentModelAdapter(
 }
 
 /**
- * Optional authorized remote reference inference adapter (Directive 020 §7, §18).
- * Strictly requires non-blank endpoint + explicit runtime authorization; never used offline or without consent.
+ * Hardened authorized remote reference inference adapter (Directive 020 §7 / Directive 021 §9).
+ * - Requires explicit runtime authorization, approved host allowlist, and HTTPS (unless localhost testing opt-in).
+ * - Disables HTTP redirects to prevent SSRF/credential forwarding.
+ * - Enforces request/response byte limits, sensitive-data minimization, and coroutine-safe non-blocking dispatch.
  */
 class RemoteReferenceAgentModelClient(
     private val endpointUrl: String,
     private val apiKey: String = "",
     private val modelName: String = "Qwen/Qwen2.5-1.5B-Instruct",
     private val authorizationProvider: () -> Boolean = { false },
+    private val approvedHosts: Set<String> = emptySet(),
+    private val allowInsecureLocalhostForTesting: Boolean = false,
     private val timeoutMs: Long = 10_000L
 ) : AgentModelClient {
+
+    companion object {
+        const val MAX_REQUEST_BYTES = 32_768
+        const val MAX_RESPONSE_BYTES = 16_384
+    }
 
     override val capability: ModelCapability = ModelCapability(
         modelId = modelName,
@@ -633,16 +654,51 @@ class RemoteReferenceAgentModelClient(
     private val client = OkHttpClient.Builder()
         .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
+    fun validateEndpointPolicy(): String? {
+        if (endpointUrl.isBlank()) return "EMPTY_ENDPOINT_URL"
+        val parsed = runCatching { java.net.URI(endpointUrl.trim()) }.getOrNull()
+            ?: return "MALFORMED_ENDPOINT_URL"
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = parsed.host?.lowercase(Locale.ROOT).orEmpty()
+        if (host.isBlank()) return "MISSING_ENDPOINT_HOST"
+        if (approvedHosts.isEmpty() || host !in approvedHosts.map { it.lowercase(Locale.ROOT) }.toSet()) {
+            return "ENDPOINT_HOST_NOT_ALLOWLISTED:$host"
+        }
+        val isLocal = host == "127.0.0.1" || host == "localhost"
+        if (scheme != "https" && !(allowInsecureLocalhostForTesting && isLocal && scheme == "http")) {
+            return "HTTPS_REQUIRED_FOR_REMOTE_INFERENCE"
+        }
+        return null
+    }
+
     override fun currentStatus(): InferenceStatus =
-        if (endpointUrl.isNotBlank() && authorizationProvider()) InferenceStatus.READY else InferenceStatus.UNAVAILABLE
+        if (validateEndpointPolicy() == null && authorizationProvider()) InferenceStatus.READY else InferenceStatus.UNAVAILABLE
+
+    private fun minimizeSensitiveText(text: String): String =
+        text.replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
+            .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
+            .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[VPA_REDACTED]")
 
     override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
-        if (currentStatus() != InferenceStatus.READY) {
-            return AgentModelResponse(InferenceStatus.UNAVAILABLE, null, capability, error = "REMOTE_REFERENCE_UNCONFIGURED_OR_UNCONSENTED")
+        val endpointErr = validateEndpointPolicy()
+        if (endpointErr != null) {
+            return AgentModelResponse(InferenceStatus.UNAVAILABLE, null, capability, error = endpointErr)
         }
-        val built = AgentPromptConstructor.buildStructuredAgentPrompt(request, capability)
+        if (!authorizationProvider()) {
+            return AgentModelResponse(InferenceStatus.UNAVAILABLE, null, capability, error = "REMOTE_REFERENCE_CONSENT_MISSING_OR_REVOKED")
+        }
+
+        val minimizedReq = request.copy(
+            sanitizedObservation = minimizeSensitiveText(request.sanitizedObservation),
+            conversationContext = request.conversationContext.map { minimizeSensitiveText(it) },
+            incidentMemoryHints = request.incidentMemoryHints.map { minimizeSensitiveText(it) }
+        )
+        val built = AgentPromptConstructor.buildStructuredAgentPrompt(minimizedReq, capability)
         val startMs = System.currentTimeMillis()
         val bodyJson = JSONObject().apply {
             put("model", modelName)
@@ -653,6 +709,16 @@ class RemoteReferenceAgentModelClient(
             })
         }.toString()
 
+        if (bodyJson.toByteArray(Charsets.UTF_8).size > MAX_REQUEST_BYTES) {
+            return AgentModelResponse(
+                status = InferenceStatus.DEGRADED,
+                decision = null,
+                capability = capability,
+                error = "REMOTE_REQUEST_EXCEEDS_MAX_BYTES",
+                promptTokenEstimate = built.estimatedTokens
+            )
+        }
+
         val reqBuilder = Request.Builder()
             .url(endpointUrl)
             .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -661,23 +727,37 @@ class RemoteReferenceAgentModelClient(
         }
 
         return try {
-            val rawReply = client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return AgentModelResponse(
-                        status = InferenceStatus.DEGRADED,
-                        decision = null,
-                        capability = capability,
-                        error = "HTTP_${resp.code}",
-                        promptTokenEstimate = built.estimatedTokens,
-                        latencyMs = System.currentTimeMillis() - startMs
-                    )
+            val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val call = client.newCall(reqBuilder.build())
+                call.execute().use { resp ->
+                    if (resp.isRedirect) {
+                        return@withContext "__ERR__:REDIRECT_BLOCKED_HTTP_${resp.code}"
+                    }
+                    if (!resp.isSuccessful) {
+                        return@withContext "__ERR__:HTTP_${resp.code}"
+                    }
+                    val stream = resp.body?.byteStream() ?: return@withContext ""
+                    val boundedBytes = stream.use { it.readNBytes(MAX_RESPONSE_BYTES + 1) }
+                    if (boundedBytes.size > MAX_RESPONSE_BYTES) {
+                        return@withContext "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
+                    }
+                    val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
+                    respObj.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content", "")
+                        .orEmpty()
                 }
-                val respObj = JSONObject(resp.body?.string().orEmpty())
-                respObj.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content", "")
-                    .orEmpty()
+            }
+            if (rawReply.startsWith("__ERR__:")) {
+                return AgentModelResponse(
+                    status = InferenceStatus.DEGRADED,
+                    decision = null,
+                    capability = capability,
+                    error = rawReply.removePrefix("__ERR__:"),
+                    promptTokenEstimate = built.estimatedTokens,
+                    latencyMs = System.currentTimeMillis() - startMs
+                )
             }
             val parsed = AgentResponseParser.parseDecision(
                 rawText = rawReply,
@@ -704,12 +784,15 @@ class RemoteReferenceAgentModelClient(
                     latencyMs = System.currentTimeMillis() - startMs
                 )
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Never log full exception messages that might leak URL query params/auth hints
             AgentModelResponse(
                 status = InferenceStatus.DEGRADED,
                 decision = null,
                 capability = capability,
-                error = "REMOTE_CALL_FAILED:${e.message}",
+                error = "REMOTE_CALL_FAILED",
                 promptTokenEstimate = built.estimatedTokens,
                 latencyMs = System.currentTimeMillis() - startMs
             )

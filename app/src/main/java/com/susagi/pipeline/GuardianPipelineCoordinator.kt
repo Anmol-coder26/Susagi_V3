@@ -241,6 +241,10 @@ class GuardianPipelineCoordinator(
         remotePipeline.start()
         dualStt.start()
         riskEngine.start()
+        com.susagi.agent.orchestration.SgiGuardianRuntime.registerCallSession(
+            sessionId = "call-$newSession",
+            participantConsentGranted = true // Caller attached pipeline observer inside active VoIP call session
+        )
 
         _pipelineState.value = PipelineState.RUNNING
         CallDiagnostics.log("PIPELINE", "Guardian Pipeline observer registered (session=$newSession); awaiting first PCM frame")

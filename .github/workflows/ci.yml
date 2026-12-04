@@ -163,7 +163,7 @@ jobs:
     timeout-minutes: 20
     needs:
       - android-build-and-tests
-    if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator'))
+    if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator' || startsWith(github.ref, 'refs/heads/integration/')))
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -328,6 +328,18 @@ jobs:
                   print(f"::notice::PASS {fq}")
               else:
                   print(f"::error::FAIL {fq}: {msg[:240]}")
+
+          required_classes = {
+              "com.susagi.security.ProtectedNavigationDeviceTest",
+              "com.susagi.security.LiveGuardianIntegrationDeviceTest",
+              "com.susagi.security.EndToEndScamDetectionDeviceTest",
+              "com.susagi.security.AutonomousSecurityAndPermissionDeviceTest",
+          }
+          executed_classes = {fq.rsplit(".", 1)[0] for fq in records.keys()}
+          missing_required = sorted(required_classes - executed_classes)
+          if missing_required:
+              print(f"::error::MISSING_REQUIRED_DEVICE_TEST_CLASSES {missing_required}")
+              sys.exit(1)
 
           if total == 0:
               tail = " | ".join(instr_text.splitlines()[-20:])
