@@ -819,6 +819,13 @@ app.post('/risk/evaluate', async (req, res) => {
 });
 
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 Guardian Signaling & Call Server running on http://0.0.0.0:${PORT}`);
-});
+const { mountProtectiveCallRoutes } = require('./routes/protective_calls');
+mountProtectiveCallRoutes(app);
+
+if (require.main === module) {
+    app.listen(PORT, '0.0.0.0', () => {
+        console.log(`🚀 Guardian Signaling & Call Server running on http://0.0.0.0:${PORT}`);
+    });
+}
+
+module.exports = { app };
