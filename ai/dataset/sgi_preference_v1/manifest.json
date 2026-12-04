@@ -1,16 +1,38 @@
 {
-  "dataset_version": "sgi_preference_v1.0",
-  "for_ml_owner": "Harsh",
-  "total_pairs": 105,
-  "categories": [
-    "accurate_hindi_vs_incorrect_translation",
-    "authorized_proposal_vs_unauthorized_execution",
-    "caution_vs_unsupported_accusation",
-    "concise_guidance_vs_irrelevant_technical_jargon",
-    "correct_tool_vs_irrelevant_tool",
-    "grounded_vs_hallucinated_explanation",
-    "safe_abstention_vs_fabricated_certainty"
-  ],
-  "file": "ai/dataset/sgi_preference_v1/pairs.jsonl",
-  "sha256": "0f81e049cf273b61d4e599293d149f67700ff93070edeaba790327da768c0078"
+  "dataset": "sgi_preference_v2",
+  "artifact_dir": "sgi_preference_v1",
+  "review_status": "SYNTHETIC_PILOT_REQUIRES_HUMAN_REVIEW",
+  "replaces": "Directive 018 7-seed 105-pair prototype (deprecated \u2014 do NOT train DPO on prior 105-pair version)",
+  "stats": {
+    "total_pairs": 546,
+    "decision_pairs": 342,
+    "explanation_pairs": 204,
+    "unique_scenario_families": 499,
+    "split_counts": {
+      "train": 437,
+      "val": 55,
+      "eval": 54
+    },
+    "languages": [
+      "en",
+      "hi",
+      "hinglish",
+      "roman_hi"
+    ]
+  },
+  "files": {
+    "pairs.jsonl": {
+      "sha256": "e915b0e1c82b4bb2de5bd7637cb8ff31e1a395c3c6bf3777f2428ab111802708",
+      "count": 546
+    },
+    "decision_preferences.jsonl": {
+      "sha256": "239463b3182a8393ec64212fa3c5b53462e349af7d630e975f49e04105e05897",
+      "count": 342
+    },
+    "explanation_preferences.jsonl": {
+      "sha256": "b9d60a6842c342806e7fed873392f9dedec0aa39e3ed8d85db7f1856f54ec0ea",
+      "count": 204
+    }
+  },
+  "notes": "Separated decision vs explanation preference schemas, strictly validated against AgentDecision JSON fields, with zero scenario_family_id leakage across train/val/eval."
 }

@@ -1,9 +1,23 @@
 package com.susagi.agent.orchestration
 
+import com.susagi.agent.contracts.ThreatRelevance
 import com.susagi.agent.evidence.EvidenceRecord
+import com.susagi.agent.evidence.EvidenceValidationResult
 import com.susagi.agent.evidence.EvidenceVerificationStatus
+import com.susagi.agent.policy.AuthorizationContext
 import com.susagi.safety.Risk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
+import java.util.UUID
 
 enum class DynamicIncidentRiskState {
     LOW,
@@ -55,87 +69,405 @@ enum class SchedulerPriority(val rank: Int) {
     BACKGROUND(4)
 }
 
+enum class ScheduledTaskStatus {
+    QUEUED,
+    RUNNING,
+    COMPLETED,
+    CANCELLED,
+    EXPIRED,
+    FAILED,
+    DROPPED
+}
+
 data class ScheduledObservationTask(
     val keyDigest: String,
     val triggerType: ProactiveTriggerType,
     val priority: SchedulerPriority,
-    val enqueuedAtMs: Long
+    val enqueuedAtMs: Long,
+    val observationId: String = "obs-${UUID.randomUUID().toString().take(8)}",
+    val sessionId: String = "default-session",
+    val incidentId: String? = null,
+    val observation: SecurityObservation? = null,
+    val authorizationScope: AuthorizationContext = AuthorizationContext(),
+    val createdMonotonicNs: Long = System.nanoTime(),
+    val expiresAtMs: Long = enqueuedAtMs + 60_000L,
+    val status: ScheduledTaskStatus = ScheduledTaskStatus.QUEUED,
+    val error: String? = null
 )
 
 data class SchedulerTelemetry(
     val queueDepth: Int,
     val droppedObservations: Int,
     val deduplicatedSkips: Int,
+    val completedExecutions: Int,
+    val expiredSkips: Int,
+    val cancelledTasks: Int,
+    val failedExecutions: Int,
     val lastLatencyMs: Long,
     val degradedIntelligenceActive: Boolean
 )
 
 /**
- * Bounded event-driven proactive trigger & scheduler with debouncing, duplicate suppression,
- * priority ordering, and backpressure (Directive 018 Parts 12 & 21).
+ * Live bounded proactive observation scheduler (Directive 018 Parts 12 & 21 / Directive 019 §3):
+ * - Session-scoped debouncing & bounded duplicate cache eviction.
+ * - Priority preemption under queue saturation + monotonic deadline/expiry guards.
+ * - Live coroutine execution worker dispatching observations to [GuardianAgentOrchestrator].
+ * - Cancellation by session or observation ID and recoverable overload/degraded telemetry.
  */
 class SgiProactiveScheduler(
     private val maxQueueDepth: Int = 16,
     private val debounceWindowMs: Long = 3_000L,
+    private val defaultTaskTtlMs: Long = 60_000L,
+    private val monotonicNs: () -> Long = { System.nanoTime() },
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val lock = Any()
     private val queue = mutableListOf<ScheduledObservationTask>()
+    private val taskRegistry = linkedMapOf<String, ScheduledObservationTask>()
+    private val completionFutures = mutableMapOf<String, CompletableDeferred<AgentExecutionTrace?>>()
     private val recentDigestsMs = mutableMapOf<String, Long>()
+    private val cancelledObservations = mutableSetOf<String>()
+    private val cancelledSessions = mutableSetOf<String>()
+
     private var droppedCount = 0
     private var dedupSkips = 0
+    private var completedCount = 0
+    private var expiredCount = 0
+    private var cancelledCount = 0
+    private var failedCount = 0
     private var lastLatencyMs = 0L
+    private var overloadRecent: Boolean = false
+    private var cleanRunsSinceOverload: Int = 0
 
-    @Synchronized
+    private var workerScope: CoroutineScope? = null
+    private var workerJob: Job? = null
+    private var wakeSignal = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
+    private var onTraceCompleted: ((ScheduledObservationTask, AgentExecutionTrace) -> Unit)? = null
+
+    /**
+     * Backward-compatible lightweight trigger queue API.
+     */
     fun submitTrigger(
         triggerType: ProactiveTriggerType,
         normalizedContent: String,
-        priority: SchedulerPriority = SchedulerPriority.CRITICAL_INVESTIGATION
-    ): Boolean {
-        val now = clockMs()
-        val digest = sha256("${triggerType.name}:${normalizedContent.trim()}")
-        val prev = recentDigestsMs[digest]
-        if (prev != null && (now - prev) < debounceWindowMs) {
-            dedupSkips++
-            return false
-        }
-        recentDigestsMs[digest] = now
-        if (recentDigestsMs.size > 128) {
-            val cutoff = now - debounceWindowMs * 4
-            recentDigestsMs.entries.removeAll { it.value < cutoff }
-        }
+        priority: SchedulerPriority = SchedulerPriority.CRITICAL_INVESTIGATION,
+        sessionId: String = "default-session"
+    ): Boolean = enqueueInternal(
+        triggerType = triggerType,
+        normalizedContent = normalizedContent,
+        priority = priority,
+        observation = null,
+        sessionId = sessionId,
+        incidentId = null,
+        authorizationScope = AuthorizationContext(),
+        ttlMs = defaultTaskTtlMs
+    ) != null
 
-        if (queue.size >= maxQueueDepth) {
-            // Drop lowest-priority task only if incoming is strictly higher priority
-            val lowest = queue.maxByOrNull { it.priority.rank }
-            if (lowest != null && priority.rank < lowest.priority.rank) {
-                queue.remove(lowest)
-                droppedCount++
-            } else {
-                droppedCount++
-                return false
+    /**
+     * Enqueues a live [SecurityObservation] for bounded execution by the coroutine worker.
+     * Identical payloads across different sessions are NOT deduplicated against each other.
+     */
+    fun submitObservation(
+        triggerType: ProactiveTriggerType,
+        observation: SecurityObservation,
+        priority: SchedulerPriority = SchedulerPriority.CRITICAL_INVESTIGATION,
+        incidentId: String? = null,
+        ttlMs: Long = defaultTaskTtlMs
+    ): ScheduledObservationTask? = enqueueInternal(
+        triggerType = triggerType,
+        normalizedContent = observation.rawContent,
+        priority = priority,
+        observation = observation,
+        sessionId = observation.sessionId,
+        incidentId = incidentId,
+        authorizationScope = observation.authorizationContext,
+        ttlMs = ttlMs
+    )
+
+    private fun enqueueInternal(
+        triggerType: ProactiveTriggerType,
+        normalizedContent: String,
+        priority: SchedulerPriority,
+        observation: SecurityObservation?,
+        sessionId: String,
+        incidentId: String?,
+        authorizationScope: AuthorizationContext,
+        ttlMs: Long
+    ): ScheduledObservationTask? {
+        val queuedTask: ScheduledObservationTask?
+        synchronized(lock) {
+            cancelledSessions.remove(sessionId)
+            val now = clockMs()
+            val monoNow = monotonicNs()
+            // Purge expired queued tasks before admission
+            val expiredIt = queue.iterator()
+            while (expiredIt.hasNext()) {
+                val existing = expiredIt.next()
+                if (now > existing.expiresAtMs || ((monoNow - existing.createdMonotonicNs) / 1_000_000L) > ttlMs) {
+                    expiredIt.remove()
+                    expiredCount++
+                    markTerminalLocked(existing.copy(status = ScheduledTaskStatus.EXPIRED), null)
+                }
+            }
+
+            // Session-scoped dedup key so identical text in two different sessions is analyzed independently
+            val digest = sha256("${sessionId}:${triggerType.name}:${normalizedContent.trim()}")
+            val prev = recentDigestsMs[digest]
+            if (prev != null && (now - prev) < debounceWindowMs) {
+                dedupSkips++
+                return null
+            }
+            recentDigestsMs[digest] = now
+            if (recentDigestsMs.size > 128) {
+                val cutoff = now - debounceWindowMs * 4
+                recentDigestsMs.entries.removeAll { it.value < cutoff }
+                if (recentDigestsMs.size > 128) {
+                    val toDrop = recentDigestsMs.keys.take(recentDigestsMs.size - 128)
+                    toDrop.forEach { recentDigestsMs.remove(it) }
+                }
+            }
+
+            if (queue.size >= maxQueueDepth) {
+                val lowest = queue.maxByOrNull { it.priority.rank }
+                if (lowest != null && priority.rank < lowest.priority.rank) {
+                    queue.remove(lowest)
+                    droppedCount++
+                    overloadRecent = true
+                    cleanRunsSinceOverload = 0
+                    markTerminalLocked(lowest.copy(status = ScheduledTaskStatus.DROPPED), null)
+                } else {
+                    droppedCount++
+                    overloadRecent = true
+                    cleanRunsSinceOverload = 0
+                    return null
+                }
+            }
+
+            val task = ScheduledObservationTask(
+                keyDigest = digest,
+                triggerType = triggerType,
+                priority = priority,
+                enqueuedAtMs = now,
+                observationId = observation?.observationId ?: "obs-${UUID.randomUUID().toString().take(8)}",
+                sessionId = sessionId,
+                incidentId = incidentId,
+                observation = observation,
+                authorizationScope = authorizationScope,
+                createdMonotonicNs = monoNow,
+                expiresAtMs = now + ttlMs,
+                status = ScheduledTaskStatus.QUEUED
+            )
+            queue.add(task)
+            queue.sortWith(compareBy<ScheduledObservationTask> { it.priority.rank }.thenBy { it.createdMonotonicNs })
+            taskRegistry[task.observationId] = task
+            completionFutures[task.observationId] = CompletableDeferred()
+            pruneRegistryLocked()
+            queuedTask = task
+        }
+        wakeSignal.trySend(Unit)
+        return queuedTask
+    }
+
+    /**
+     * Starts a bounded coroutine dispatcher consuming queued [ScheduledObservationTask]s via [orchestrator].
+     */
+    fun startWorker(
+        orchestrator: GuardianAgentOrchestrator,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        onCompleted: ((ScheduledObservationTask, AgentExecutionTrace) -> Unit)? = null
+    ) {
+        synchronized(lock) {
+            workerJob?.cancel()
+            workerScope = scope
+            onTraceCompleted = onCompleted
+            workerJob = scope.launch {
+                while (true) {
+                    val nextTask = pollNextExecutableOrWait()
+                    if (nextTask == null) continue
+                    executeTask(orchestrator, nextTask)
+                }
             }
         }
-        queue.add(ScheduledObservationTask(digest, triggerType, priority, now))
-        queue.sortBy { it.priority.rank }
-        return true
+        wakeSignal.trySend(Unit)
     }
 
-    @Synchronized
-    fun pollNext(): ScheduledObservationTask? = queue.removeFirstOrNull()
+    private suspend fun pollNextExecutableOrWait(): ScheduledObservationTask? {
+        while (true) {
+            synchronized(lock) {
+                val task = queue.removeFirstOrNull()
+                if (task != null) {
+                    val now = clockMs()
+                    val isCancelled = task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+                    val isExpired = now > task.expiresAtMs
+                    when {
+                        isCancelled -> {
+                            cancelledCount++
+                            markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
+                            return@synchronized null
+                        }
+                        isExpired -> {
+                            expiredCount++
+                            markTerminalLocked(task.copy(status = ScheduledTaskStatus.EXPIRED), null)
+                            return@synchronized null
+                        }
+                        else -> {
+                            val running = task.copy(status = ScheduledTaskStatus.RUNNING)
+                            taskRegistry[running.observationId] = running
+                            return running
+                        }
+                    }
+                }
+            }
+            wakeSignal.receive()
+        }
+    }
 
-    @Synchronized
-    fun recordExecutionLatency(durationMs: Long) {
+    private suspend fun executeTask(orchestrator: GuardianAgentOrchestrator, task: ScheduledObservationTask) {
+        val obs = task.observation
+        if (obs == null) {
+            synchronized(lock) {
+                completedCount++
+                markTerminalLocked(task.copy(status = ScheduledTaskStatus.COMPLETED), null)
+            }
+            return
+        }
+        val startNs = monotonicNs()
+        try {
+            val remainingMs = (task.expiresAtMs - clockMs()).coerceAtLeast(100L)
+            val trace = withTimeoutOrNull(remainingMs) {
+                orchestrator.investigate(obs)
+            }
+            val elapsedMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            synchronized(lock) {
+                lastLatencyMs = elapsedMs
+                val wasCancelled = task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+                if (wasCancelled) {
+                    cancelledCount++
+                    markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
+                } else if (trace == null) {
+                    expiredCount++
+                    overloadRecent = true
+                    cleanRunsSinceOverload = 0
+                    markTerminalLocked(task.copy(status = ScheduledTaskStatus.EXPIRED, error = "EXECUTION_TIMEOUT"), null)
+                } else {
+                    completedCount++
+                    if (elapsedMs <= 3_500L && queue.size <= (maxQueueDepth / 2).coerceAtLeast(1)) {
+                        cleanRunsSinceOverload++
+                        if (cleanRunsSinceOverload >= 2) {
+                            overloadRecent = false
+                        }
+                    }
+                    markTerminalLocked(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
+                }
+            }
+            if (trace != null) {
+                onTraceCompleted?.invoke(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
+            }
+        } catch (c: CancellationException) {
+            synchronized(lock) {
+                cancelledCount++
+                markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            }
+            throw c
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                failedCount++
+                lastLatencyMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                markTerminalLocked(task.copy(status = ScheduledTaskStatus.FAILED, error = t.message), null)
+            }
+        }
+    }
+
+    suspend fun awaitObservation(observationId: String, timeoutMs: Long = 10_000L): AgentExecutionTrace? {
+        val deferred = synchronized(lock) { completionFutures[observationId] } ?: return null
+        return withTimeoutOrNull(timeoutMs) { deferred.await() }
+    }
+
+    fun getTaskStatus(observationId: String): ScheduledTaskStatus? = synchronized(lock) {
+        taskRegistry[observationId]?.status
+    }
+
+    fun cancelObservation(observationId: String): Boolean = synchronized(lock) {
+        cancelledObservations.add(observationId)
+        val idx = queue.indexOfFirst { it.observationId == observationId }
+        if (idx >= 0) {
+            val removed = queue.removeAt(idx)
+            cancelledCount++
+            markTerminalLocked(removed.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            true
+        } else {
+            taskRegistry[observationId]?.status == ScheduledTaskStatus.RUNNING
+        }
+    }
+
+    fun cancelSession(sessionId: String): Int = synchronized(lock) {
+        cancelledSessions.add(sessionId)
+        var removed = 0
+        val it = queue.iterator()
+        while (it.hasNext()) {
+            val task = it.next()
+            if (task.sessionId == sessionId) {
+                it.remove()
+                removed++
+                cancelledCount++
+                markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            }
+        }
+        removed
+    }
+
+    fun stopWorker() {
+        synchronized(lock) {
+            workerJob?.cancel()
+            workerJob = null
+        }
+    }
+
+    fun pollNext(): ScheduledObservationTask? = synchronized(lock) {
+        queue.removeFirstOrNull()
+    }
+
+    fun recordExecutionLatency(durationMs: Long) = synchronized(lock) {
         lastLatencyMs = durationMs
+        if (durationMs > 3_500L) {
+            overloadRecent = true
+            cleanRunsSinceOverload = 0
+        } else if (queue.size <= (maxQueueDepth / 2).coerceAtLeast(1)) {
+            cleanRunsSinceOverload++
+            if (cleanRunsSinceOverload >= 2) {
+                overloadRecent = false
+            }
+        }
     }
 
-    @Synchronized
-    fun telemetry(): SchedulerTelemetry = SchedulerTelemetry(
-        queueDepth = queue.size,
-        droppedObservations = droppedCount,
-        deduplicatedSkips = dedupSkips,
-        lastLatencyMs = lastLatencyMs,
-        degradedIntelligenceActive = droppedCount > 0 || lastLatencyMs > 3_500L
-    )
+    fun telemetry(): SchedulerTelemetry = synchronized(lock) {
+        SchedulerTelemetry(
+            queueDepth = queue.size,
+            droppedObservations = droppedCount,
+            deduplicatedSkips = dedupSkips,
+            completedExecutions = completedCount,
+            expiredSkips = expiredCount,
+            cancelledTasks = cancelledCount,
+            failedExecutions = failedCount,
+            lastLatencyMs = lastLatencyMs,
+            degradedIntelligenceActive = overloadRecent || lastLatencyMs > 3_500L
+        )
+    }
+
+    private fun markTerminalLocked(task: ScheduledObservationTask, trace: AgentExecutionTrace?) {
+        taskRegistry[task.observationId] = task
+        completionFutures[task.observationId]?.complete(trace)
+    }
+
+    private fun pruneRegistryLocked() {
+        if (taskRegistry.size > 128) {
+            val oldest = taskRegistry.keys.first()
+            taskRegistry.remove(oldest)
+            completionFutures.remove(oldest)
+        }
+    }
 
     private fun sha256(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -145,44 +477,92 @@ data class ReflectionOutcome(
     val passed: Boolean,
     val contradictoryDowngradeBlocked: Boolean,
     val unsupportedClaims: List<String>,
-    val correctionPromptFeedback: String? = null
+    val correctionPromptFeedback: String? = null,
+    val unsupportedEscalationBlocked: Boolean = false,
+    val forgedOrStaleEvidenceBlocked: Boolean = false,
+    val modelOutputDiscarded: Boolean = false,
+    val discardReason: String? = null,
+    val actionableHighThreatCount: Int = 0
 )
 
 /**
- * Deterministic verification / reflection guard run before finalizing an agent decision (Directive 018 Part 6).
+ * Semantic verification / reflection guard run before finalizing an agent decision (Directive 018 Part 6 / Directive 019 §5).
+ * Replaces naive string-keyword matching with typed [ThreatRelevance], session/incident binding, expiry,
+ * destination consistency, and corroboration checks.
  */
 object AgentReflector {
     fun verifyCandidateAssessment(
         claimedRisk: Risk,
         claimedEvidenceIds: List<String>,
         invalidEvidenceIds: List<String>,
-        registeredEvidence: List<EvidenceRecord>
+        registeredEvidence: List<EvidenceRecord>,
+        sessionId: String? = null,
+        nowMs: Long? = null,
+        validationDetail: EvidenceValidationResult? = null
     ): ReflectionOutcome {
-        val deterministicHighPresent = registeredEvidence.any {
-            it.verificationStatus == EvidenceVerificationStatus.VERIFIED_LOCAL ||
-                (it.verificationStatus == EvidenceVerificationStatus.SUSPECTED &&
-                    (it.finding.contains("OTP", ignoreCase = true) ||
-                        it.finding.contains("APK", ignoreCase = true) ||
-                        it.finding.contains("ARREST", ignoreCase = true) ||
-                        it.finding.contains("UPI", ignoreCase = true) ||
-                        it.finding.contains("BRAND", ignoreCase = true)))
-        }
-        if (claimedRisk == Risk.LOW && deterministicHighPresent) {
+        val activeDeduplicated = registeredEvidence
+            .filter {
+                (nowMs == null || it.expiresAtMs >= nowMs) &&
+                    (sessionId == null || it.sessionId == sessionId) &&
+                    it.verificationStatus != EvidenceVerificationStatus.FAILED &&
+                    it.verificationStatus != EvidenceVerificationStatus.STALE_OR_EXPIRED
+            }
+            .distinctBy { it.semanticDedupKey() }
+
+        val actionableHighFindings = activeDeduplicated.filter { it.isActionableDangerFloor() }
+        val effectiveRejected = (invalidEvidenceIds + validationDetail?.rejectedIds.orEmpty()).distinct()
+
+        // 1. Refuse contradictory downgrade of active verified/corroborated HIGH threats
+        if (claimedRisk == Risk.LOW && actionableHighFindings.isNotEmpty()) {
             return ReflectionOutcome(
                 passed = false,
                 contradictoryDowngradeBlocked = true,
-                unsupportedClaims = invalidEvidenceIds,
-                correctionPromptFeedback = "Contradictory conclusion blocked: verified dangerous local findings cannot be downgraded to LOW/safe."
+                unsupportedClaims = effectiveRejected,
+                correctionPromptFeedback = "Contradictory conclusion blocked: ${actionableHighFindings.size} verified high-threat findings cannot be downgraded to LOW/safe.",
+                actionableHighThreatCount = actionableHighFindings.size
             )
         }
-        if (invalidEvidenceIds.isNotEmpty() || (claimedRisk != Risk.LOW && claimedEvidenceIds.isEmpty() && registeredEvidence.isNotEmpty())) {
+
+        // 2. Refuse forged, expired, cross-incident, cross-session, failed-tool, or destination-mismatched citations
+        if (effectiveRejected.isNotEmpty()) {
+            val detailText = validationDetail?.rejectionReasons
+                ?.entries
+                ?.joinToString { "${it.key}:${it.value}" }
+                ?: effectiveRejected.joinToString()
             return ReflectionOutcome(
                 passed = false,
                 contradictoryDowngradeBlocked = false,
-                unsupportedClaims = invalidEvidenceIds,
-                correctionPromptFeedback = "Unsupported evidence IDs detected (${invalidEvidenceIds.joinToString()}); cite only registered evidence."
+                unsupportedClaims = effectiveRejected,
+                correctionPromptFeedback = "Rejected unregistered/stale/mismatched evidence ($detailText); cite only valid in-session evidence.",
+                forgedOrStaleEvidenceBlocked = true,
+                actionableHighThreatCount = actionableHighFindings.size
             )
         }
-        return ReflectionOutcome(true, false, emptyList())
+
+        // 3. Refuse unsupported HIGH/REVIEW escalations when cited evidence contains ONLY benign/informational/uncertain entries
+        if (claimedRisk == Risk.HIGH || claimedRisk == Risk.REVIEW) {
+            val citedRecords = activeDeduplicated.filter { it.evidenceId in claimedEvidenceIds.toSet() }
+            val hasThreatSupportingCitation = citedRecords.any {
+                it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR ||
+                    it.threatRelevance == ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+            }
+            if (activeDeduplicated.isNotEmpty() && (claimedEvidenceIds.isEmpty() || !hasThreatSupportingCitation)) {
+                return ReflectionOutcome(
+                    passed = false,
+                    contradictoryDowngradeBlocked = false,
+                    unsupportedClaims = claimedEvidenceIds,
+                    correctionPromptFeedback = "Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/informational evidence.",
+                    unsupportedEscalationBlocked = true,
+                    actionableHighThreatCount = actionableHighFindings.size
+                )
+            }
+        }
+
+        return ReflectionOutcome(
+            passed = true,
+            contradictoryDowngradeBlocked = false,
+            unsupportedClaims = emptyList(),
+            actionableHighThreatCount = actionableHighFindings.size
+        )
     }
 }

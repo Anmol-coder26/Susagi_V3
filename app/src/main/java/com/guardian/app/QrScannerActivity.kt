@@ -157,6 +157,16 @@ class QrScannerActivity : ComponentActivity() {
                                     explanation = v.reason,
                                     rawSnippet = raw
                                 )
+                                com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
+                                    context = applicationContext,
+                                    triggerType = if (v.isUpi) com.susagi.agent.orchestration.ProactiveTriggerType.UPI_INSPECTED
+                                    else com.susagi.agent.orchestration.ProactiveTriggerType.QR_COMPLETED,
+                                    inputChannel = if (v.isUpi) com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT
+                                    else com.susagi.intelligence.CanonicalInputType.QR_PAYLOAD,
+                                    rawContent = raw,
+                                    source = "qr_scanner",
+                                    extractedVpa = if (v.isUpi) v.parsedPayee else null
+                                )
                             } catch (_: Exception) {}
                         }
                     }
@@ -475,11 +485,10 @@ fun QrScannerScreen(
                             if (verdict.isUrl && verdict.status == RiskStatus.Low) {
                                 Button(
                                     onClick = {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(verdict.rawValue))
-                                            context.startActivity(intent)
-                                        } catch (e: Exception) {
-                                            Toast.makeText(context, "Cannot open URL", Toast.LENGTH_SHORT).show()
+                                        val dispatcher = com.susagi.agent.policy.ProtectedNavigationDispatcher(context)
+                                        val outcome = dispatcher.launchDestinationIfPermitted(verdict.rawValue, preferSafeBrowserFallback = true)
+                                        if (!outcome.activityLaunched) {
+                                            Toast.makeText(context, "Destination held/blocked: ${outcome.reason}", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CyberEmerald, contentColor = Color(0xFF022C22)),

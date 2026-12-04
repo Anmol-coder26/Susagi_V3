@@ -11,6 +11,7 @@ import com.susagi.agent.contracts.ModelChatTemplate
 import com.susagi.agent.evidence.EvidenceRegistry
 import com.susagi.agent.evidence.EvidenceSourceType
 import com.susagi.agent.evidence.EvidenceVerificationStatus
+import com.susagi.agent.contracts.ThreatRelevance
 import com.susagi.agent.knowledge.CybersecKnowledgeRetriever
 import com.susagi.agent.memory.IncidentMemoryEntry
 import com.susagi.agent.memory.PreferredLanguageCode
@@ -52,7 +53,10 @@ class SgiAutonomousGuardianDirective18Test {
             incidentId = "inc-1", sessionId = "s-1", observationId = "obs-1",
             sourceType = EvidenceSourceType.DETERMINISTIC_FINDING, toolIdentifier = "inspect_url",
             finding = "MALICIOUS APK URL detected", verificationStatus = EvidenceVerificationStatus.VERIFIED_LOCAL,
-            confidenceLimitations = "Offline check"
+            confidenceLimitations = "Offline check",
+            threatRelevance = ThreatRelevance.DANGEROUS_THREAT_FLOOR,
+            observedRisk = Risk.HIGH,
+            findingCategory = "MALICIOUS_APK"
         )
         reg.registerToolFinding(
             incidentId = "inc-2", sessionId = "s-2", observationId = "obs-2",

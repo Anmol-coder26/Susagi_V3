@@ -1,28 +1,15 @@
-# SuSagi Guardian Intelligence (SGI) — Directive 018 Execution Ledger
+# SGI Autonomy & Integrity Evidence Ledger (Directive 018 & Directive 019)
 
-**Branch:** `feature/anmol/guardian-agent-orchestrator`  
-**V2 Baseline (`D:\SuSagi_Guardian_V2`):** `3c6dbb99c3aea0ec2a5f50202e04aa507afe5c07` (Preserved, untouched)  
-**Owner Personal Phone Used:** `0` (`adb devices` empty)
+Truthful capability vs blocker accounting after Directive 019 realization work on branch `integration/anmol/sgi-validation` (reconciled with `feature/anmol/guardian-agent-orchestrator`).
 
-## 1. Feature Acceptance Gates A–M (`Part 33` Honest Matrix)
-
-| Gate | Requirement | Status | Verification Scope |
-| :--- | :--- | :--- | :--- |
-| **GATE A** | Deterministic protection (`SafetyBarrier`, `PaymentFields`, URL/QR) | `EMULATOR_VERIFIED` & `UNIT_TESTED` | `365` JVM unit tests passing + Level-B Emulator smoke (`47277118352`) |
-| **GATE B** | Genuine native LLM inference | `PENDING_HARSH_MODEL_OR_CREDS` | Adapted via `EdgeInferenceAgentModelAdapter`; blocked on trained/quantized `.pte` + ARM64/FTL OIDC |
-| **GATE C** | LLM-driven tool selection | `UNIT_TESTED` (Test-Double) / `PENDING_HARSH_MODEL_OR_CREDS` (Live LLM) | Iterative `CALL_TOOL` -> `ToolResult` -> `AgentReflector` -> `FINAL_ASSESSMENT`/`STOP_INVESTIGATION` verified via scripted `AgentModelClient` |
-| **GATE D** | Multi-step agent investigation | `UNIT_TESTED` | Bounded loop (`maxIterations=5`, `maxToolCalls=8`), duplicate/timeout/malformed recovery verified in `GuardianAgentAndRaceTest` & `SgiAutonomousGuardianDirective18Test` |
-| **GATE E** | Verified Android navigation protection | `UNIT_TESTED` & `EMULATOR_VERIFIED` | Isolated per-URL tracking (`ALLOWED` / `BLOCK_AUTHORIZED` / `BLOCK_CONFIRMED` / `FAILED` / `HELD_FOR_REVIEW`); never claims `BLOCK_CONFIRMED` without executor confirmation |
-| **GATE F** | Real speech recognition (Whisper dual-stream) | `PENDING_HARSH_MODEL_OR_CREDS` | Session-aware PCM contract + `ConversationProgressionAnalyzer` verified on JVM; ARM64 native Whisper pending device/model weights |
-| **GATE G** | Genuine two-client communication | `BLOCKED_EXTERNAL` (Harsh VoIP) | Preserves Harsh's `VoiceCallManager`/`VoipCallViewModel`; blocked on rotated Agora credentials & 2 isolated test devices |
-| **GATE H** | Actual call intervention (Pause/Resume/End) | `UNIT_TESTED` (Policy+Races) / `BLOCKED_EXTERNAL` (Live RTC) | 11-state `CallProtectionPolicyEngine` + `RtcInterventionBridge` confirmed ack contract verified |
-| **GATE I** | Genuine Trusted Contact SMS | `UNIT_TESTED` (Policy+Redact) / `BLOCKED_EXTERNAL` (Transport) | Thread-safe `TrustedContactAlertCoordinator`, redacted signals, rejects `console-stub` as `PROVIDER_UNCONFIGURED` |
-| **GATE J** | Authorized protective calling | `UNIT_TESTED` (Policy) / `BLOCKED_EXTERNAL` (Provider) | `ProtectiveOutboundCallPolicy` enforces separate opt-in, cooldowns & blocks emergency numbers |
-| **GATE K** | Cross-channel incident intelligence | `UNIT_TESTED` | `IncidentCorrelationEngine` + `LightweightThreatGraph` correlate shared domains/URLs/VPAs/handles without timestamp-only hallucination |
-| **GATE L** | Reviewable incident reporting | `UNIT_TESTED` | `CybercrimeIncidentReportManager` supports redaction, review gate, `https://cybercrime.gov.in/`, and `1930` (`autoSubmitSupported=false`) |
-| **GATE M** | Integrated fine-tuned intelligence | `PENDING_HARSH_MODEL_OR_CREDS` | Shared `sgi_agentic_v2` (`560` multi-turn records), `sgi_preference_v1` (`105` DPO pairs), and `sgi_model_handover_manifest_v1.json` ready for Harsh |
-
-## 2. Work Package Status (Directive 018 §36)
-- **WP-A..F (Completed & Tested):** AgentPlanner (`STOP_INVESTIGATION`, `AgentReflector`), `EvidenceRegistry`, `IntelligenceModeRouter`, 4-tier `SgiMemorySystem`, `LightweightThreatGraph`, `SgiProactiveScheduler`, `DestinationActionState` 8-state verification, `sgi_agentic_v2`, `sgi_preference_v1`, non-hardcoded `evaluate_agent.py`, and SHA-256 `CybersecKnowledgeRetriever` bundle updater/rollback.
-- **WP-G & H (Contracts & Policy Done; Executor Execution Harsh-Owned):** `ConversationProgressionAnalyzer`, `CallProtectionPolicyEngine` (11 states + race tests), `RtcInterventionBridge`, `TrustedContactAlertCoordinator` (9 states).
-- **WP-I & J (Blocked on Harsh/Compute Dependencies):** Live pretrained/fine-tuned native `.pte` weights + GPU/ARM64 hardware.
+| Gate | Capability Claimed | Real Verification Status | Honest Exact Scope & Any Blocker |
+| --- | --- | --- | --- |
+| Gate A | Deterministic Offline Shield, Contextual Phishing Rules & Prompt Injection Guard | VERIFIED_ON_TEST_HARNESS + EMULATOR_VERIFIED | All local SafetyBarrier, CanonicalSecurityEvaluator, 112-corpus, AgentReflector, and PromptInjectionGuard rules run offline. |
+| Gate B | Live Pretrained / Specialized LLM Inference in Orchestrator | PENDING_HARSH_MODEL_OR_CREDS | `EdgeInferenceAgentModelAdapter` & `IntelligenceModeRouter` verified with live JVM memory probing, lifecycle states, and test doubles; actual ExecuTorch `.pte` weights are not downloaded onto this CPU laptop or committed in git. |
+| Gate C | Model-Driven Tool Selection (10 Registered Tools) | VERIFIED_ON_TEST_HARNESS | All 10 read-only tools + SSRF guards + schema validators verified under mock/scripted `AgentModelClient`; genuine quantized weights pending Gate B. |
+| Gate D | Bounded Agent Loop, Typed Reflector, Semantic EvidenceRegistry & 4-Tier Memory Injection | VERIFIED_ON_TEST_HARNESS + EMULATOR_VERIFIED | Semantic `ThreatRelevance` prevents benign OTP/merchant false positives; unsupported conclusions are discarded onto deterministic fallback; concurrent `SgiMemorySystem` hints injected inside token budget; live `SgiProactiveScheduler` coroutine worker connected. |
+| Gate E | Verified Android Navigation Dispatch & Suppression | VERIFIED_ON_TEST_HARNESS + EMULATOR_VERIFIED | Real `ProtectedNavigationDispatcher` wired into `LinkCheckActivity`, `QrScannerActivity`, `SafeBrowsingActivity`, and `SuSagiAssistantScreen`; suppresses blocked external `Intent`s physically (`BLOCK_CONFIRMED`) and executes real Android `Intent`s ONLY for permitted destinations (`ALLOWED`), tested on instrumentation harness. |
+| Gate F | Real Speech Recognition (`Whisper` / `DualStt`) | PENDING_HARSH_MODEL_OR_CREDS | Branch `fix/anmol/offline-whisper` (`35ec5fd`) integrated; audio frame pipeline + live transcript forwarding from `TranscriptMerger` -> `SgiGuardianRuntime` verified, while real Whisper Tiny `.pte` spoken-speech accuracy requires physical/cloud model provisioning. |
+| Gate G/H/I/J | Two-Client Agora RTC, Call Pause/End Execution, Live SMS & Protective Outbound Call | PENDING_HARSH_MODEL_OR_CREDS | `SharedCommunicationExecutionContract` v1.0.0 (`CommunicationExecutionRequest`, `CommunicationExecutionGateway`), 9-state coordinator, and 11-state call policy implemented without modifying Harsh-owned files; two-device Agora RTC/SMS server delivery remains Harsh's scope. |
+| Gate K/L | Cross-Channel `LightweightThreatGraph` & Assisted Cybercrime Report Draft | VERIFIED_ON_TEST_HARNESS | Links SMS + Call + QR + URL via shared domain/VPA/phone entities only; generates redacted user-reviewable Cybercrime draft (`autoSubmitSupported = false`). |
+| Gate M | Fine-Tuned Cybersecurity Agent Alignment Dataset (`sgi_preference_v2`) | VERIFIED_ON_TEST_HARNESS | Rebuilt `ai/dataset/build_preference_pairs.py` -> **546** unique preference pairs (342 `decision_preference`, 204 `explanation_preference`, 499 unique `scenario_family_id`s, zero train/val/eval leakage, 4 languages, `review_status = SYNTHETIC_PILOT_REQUIRES_HUMAN_REVIEW`). Replaces deprecated 7-seed 105-pair v1 prototype. SFT/DPO GPU training remains Harsh's scope. |

@@ -255,16 +255,17 @@ class SafeBrowsingActivity : ComponentActivity() {
                 val nextUrl = nextUri.toString()
                 val scheme = nextUri.scheme?.lowercase(Locale.ROOT) ?: ""
 
-                // Reject non-web schemes or handle UPI / Tel safely
+                // Reject non-web schemes or route UPI safely through ProtectedNavigationDispatcher
                 if (scheme !in listOf("http", "https")) {
                     if (scheme == "upi") {
-                        try {
-                            val upiIntent = Intent(Intent.ACTION_VIEW, nextUri).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                            }
-                            startActivity(upiIntent)
-                        } catch (_: Exception) {
-                            Toast.makeText(this@SafeBrowsingActivity, "No UPI payment app available", Toast.LENGTH_SHORT).show()
+                        val dispatcher = com.susagi.agent.policy.ProtectedNavigationDispatcher(this@SafeBrowsingActivity)
+                        val dispatchRecord = dispatcher.launchDestinationIfPermitted(nextUrl, preferSafeBrowserFallback = false)
+                        if (!dispatchRecord.activityLaunched) {
+                            Toast.makeText(
+                                this@SafeBrowsingActivity,
+                                "UPI navigation blocked/unavailable: ${dispatchRecord.reason}",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     } else {
                         Toast.makeText(this@SafeBrowsingActivity, "Blocked unsupported scheme: $scheme", Toast.LENGTH_SHORT).show()

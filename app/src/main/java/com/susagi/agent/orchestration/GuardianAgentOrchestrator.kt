@@ -7,6 +7,7 @@ import com.susagi.agent.contracts.AgentModelRequest
 import com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter
 import com.susagi.agent.contracts.InferenceStatus
 import com.susagi.agent.contracts.RegisteredEvidence
+import com.susagi.agent.contracts.ThreatRelevance
 import com.susagi.agent.contracts.ToolCall
 import com.susagi.agent.contracts.ToolResult
 import com.susagi.agent.contracts.ToolResultStatus
@@ -22,6 +23,7 @@ import com.susagi.agent.routing.IntelligenceModeRouter
 import com.susagi.agent.routing.ModelRoutingDecision
 import com.susagi.agent.routing.RoutingSignals
 import com.susagi.agent.routing.SgiExecutionMode
+import com.susagi.agent.routing.SgiRuntimeLifecycleState
 import com.susagi.correlation.CoordinatedClusterSummary
 import com.susagi.correlation.LightweightThreatGraph
 import com.susagi.correlation.ThreatNodeType
@@ -99,7 +101,7 @@ data class AgentInvestigationConfig(
     val maxReflectionCorrections: Int = 1,
     val perToolTimeoutMs: Long = 2_000L,
     val overallDeadlineMs: Long = 8_000L,
-    val availableMemoryMb: Long = 2_048L,
+    val availableMemoryMb: Long = -1L, // <= 0 triggers live runtime memory probe
     val networkAvailable: Boolean = false
 )
 
@@ -125,7 +127,9 @@ data class AgentExecutionTrace(
     val inferenceStatus: InferenceStatus,
     val aiModelUsed: String,
     val clarificationQuestion: String? = null,
-    val finalExplanation: String
+    val finalExplanation: String,
+    val memoryHintsInjectedCount: Int = 0,
+    val modelOutputDiscarded: Boolean = false
 )
 
 /**
@@ -197,17 +201,22 @@ class GuardianAgentOrchestrator(
                     incidentId = incidentId,
                     sessionId = observation.sessionId,
                     observationId = observation.observationId,
-                    sourceType = if (res.observedRiskBand == Risk.HIGH) EvidenceSourceType.DETERMINISTIC_FINDING else EvidenceSourceType.DIRECT_OBSERVATION,
+                    sourceType = if (ev.observedRisk == Risk.HIGH || res.observedRiskBand == Risk.HIGH) EvidenceSourceType.DETERMINISTIC_FINDING else EvidenceSourceType.DIRECT_OBSERVATION,
                     toolIdentifier = res.toolId,
                     finding = ev.description,
                     verificationStatus = mappedStatus,
                     confidenceLimitations = res.limitations.joinToString("; ").ifBlank { "Offline local inspection" },
                     canonicalDestination = ev.canonicalDestination,
-                    sensitivity = EvidenceSensitivity.METADATA_ONLY
+                    sensitivity = EvidenceSensitivity.METADATA_ONLY,
+                    threatRelevance = ev.threatRelevance,
+                    observedRisk = ev.observedRisk,
+                    findingCategory = ev.findingCategory,
+                    isCorroborated = ev.isCorroborated,
+                    canonicalAction = ev.canonicalAction
                 )
                 registeredEvidence.add(ev.copy(evidenceId = rec.evidenceId))
             }
-            memorySystem.addWorkingResult(res, evidenceRegistry.getAllForIncident(incidentId))
+            memorySystem.addWorkingResult(res, evidenceRegistry.getAllForIncident(incidentId, observation.sessionId), observation.sessionId)
         }
 
         // Step 1: Immediate mandatory deterministic fast-path baseline screen (never skipped even if LLM hangs)
@@ -233,11 +242,59 @@ class GuardianAgentOrchestrator(
         recordToolResult(fastResult)
 
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
+        val queryEntities = buildSet {
+            discoveredUrlsInitial.forEach { dest ->
+                runCatching { URI(if ("://" in dest) dest else "https://$dest").host?.lowercase(Locale.ROOT) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
+                add(dest.lowercase(Locale.ROOT))
+            }
+            observation.extractedVpa?.takeIf { it.isNotBlank() }?.let { add(it.lowercase(Locale.ROOT)) }
+        }
+        val fastCategory = fastResult.facts["threatCategory"].orEmpty()
+        val hintBudgetChars = (modelClient.capability.maxContextTokens * 2).coerceIn(240, 1400)
+        val memoryHintsResult = memorySystem.buildBoundedContextHints(
+            queryEntities = queryEntities,
+            queryCategory = fastCategory,
+            sessionId = observation.sessionId,
+            maxBudgetChars = hintBudgetChars,
+            includeSessionTurns = observation.conversationContext.isEmpty()
+        )
+        memoryHintsResult.sourceIncidentIds.forEach { priorId ->
+            val memRec = evidenceRegistry.registerToolFinding(
+                incidentId = incidentId,
+                sessionId = observation.sessionId,
+                observationId = observation.observationId,
+                sourceType = EvidenceSourceType.MEMORY_RECORD,
+                toolIdentifier = "sgi_memory_system",
+                finding = "Related prior incident recalled: $priorId",
+                verificationStatus = EvidenceVerificationStatus.VERIFIED_LOCAL,
+                confidenceLimitations = "Historical incident context only; must not solely force HIGH without current threat evidence.",
+                sensitivity = EvidenceSensitivity.REDACTED_SUMMARY,
+                threatRelevance = ThreatRelevance.INFORMATIONAL_ONLY,
+                observedRisk = Risk.LOW,
+                findingCategory = "MEMORY_RECALL"
+            )
+            registeredEvidence.add(
+                RegisteredEvidence(
+                    evidenceId = memRec.evidenceId,
+                    sourceToolId = "sgi_memory_system",
+                    status = ToolResultStatus.CONFIRMED_OBSERVATION,
+                    description = memRec.finding,
+                    threatRelevance = ThreatRelevance.INFORMATIONAL_ONLY,
+                    observedRisk = Risk.LOW,
+                    findingCategory = "MEMORY_RECALL"
+                )
+            )
+        }
+
+        val effectiveRamMb = if (config.availableMemoryMb > 0L) config.availableMemoryMb else IntelligenceModeRouter.probeAvailableMemoryMb()
         val routingDecision = IntelligenceModeRouter.selectMode(
             RoutingSignals(
                 localModelStatus = modelClient.currentStatus(),
                 localCapability = modelClient.capability,
-                availableMemoryMb = config.availableMemoryMb,
+                availableMemoryMb = effectiveRamMb,
                 incidentRequiresDeepContext = fastResult.observedRiskBand != Risk.HIGH || discoveredUrlsInitial.size > 1 || modelClient.currentStatus() == InferenceStatus.READY,
                 strictLowLatencyRequired = false,
                 networkAvailable = config.networkAvailable,
@@ -249,7 +306,12 @@ class GuardianAgentOrchestrator(
         var completionStatus = LoopCompletionStatus.COMPLETED
         var finalModelDecision: AgentDecision? = null
         var malformedRetries = 0
+        var reflectionRetries = 0
         var retryFeedback: String? = null
+        var modelOutputDiscarded = false
+        var discardReason: String? = null
+        var lastFailedReflection: ReflectionOutcome? = null
+        val rawRejectedFromFinalDecision = mutableListOf<String>()
         var lastInferStatus = modelClient.currentStatus()
         val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
             val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
@@ -259,6 +321,7 @@ class GuardianAgentOrchestrator(
         }
 
         if (lastInferStatus == InferenceStatus.READY) {
+            IntelligenceModeRouter.transitionLifecycleState(SgiRuntimeLifecycleState.EXECUTING)
             var iteration = 0
             while (iteration < config.maxIterations && callsExecuted.size < config.maxToolCalls) {
                 if (!isActive) {
@@ -282,7 +345,7 @@ class GuardianAgentOrchestrator(
                     availableTools = toolRegistry.definitions.values.toList(),
                     registeredEvidence = registeredEvidence.toList(),
                     previousToolResults = results.toList(),
-                    incidentMemoryHints = emptyList(),
+                    incidentMemoryHints = memoryHintsResult.hints,
                     preferredLanguage = observation.language,
                     validationRetryFeedback = retryFeedback
                 )
@@ -375,17 +438,49 @@ class GuardianAgentOrchestrator(
                             dec.threatCategories.isEmpty() && dec.proposedProtectiveAction.isNullOrBlank() -> Risk.LOW
                             else -> Risk.HIGH
                         }
-                        val (_, invalidIds) = evidenceRegistry.validateReferences(incidentId, dec.evidenceIds)
+                        val detail = evidenceRegistry.validateReferencesDetailed(
+                            incidentId = incidentId,
+                            candidateIds = dec.evidenceIds,
+                            sessionId = observation.sessionId
+                        )
                         val refl = AgentReflector.verifyCandidateAssessment(
                             claimedRisk = claimedRisk,
                             claimedEvidenceIds = dec.evidenceIds,
-                            invalidEvidenceIds = invalidIds,
-                            registeredEvidence = evidenceRegistry.getAllForIncident(incidentId)
+                            invalidEvidenceIds = detail.rejectedIds,
+                            registeredEvidence = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId),
+                            sessionId = observation.sessionId,
+                            nowMs = clockMs(),
+                            validationDetail = detail
                         )
-                        if (!refl.passed && malformedRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
-                            malformedRetries++
-                            retryFeedback = refl.correctionPromptFeedback
-                            continue
+                        if (!refl.passed) {
+                            if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
+                                reflectionRetries++
+                                retryFeedback = refl.correctionPromptFeedback
+                                continue
+                            }
+                            lastFailedReflection = refl
+                            rawRejectedFromFinalDecision.clear()
+                            rawRejectedFromFinalDecision.addAll(detail.rejectedIds)
+                            val validThreatSupport = detail.validRecords.any {
+                                it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR ||
+                                    it.threatRelevance == ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+                            }
+                            val verdictItselfUnsupported = refl.contradictoryDowngradeBlocked ||
+                                refl.unsupportedEscalationBlocked ||
+                                (claimedRisk != Risk.LOW && !validThreatSupport)
+                            if (verdictItselfUnsupported) {
+                                // Reflection still rejected the core verdict: discard model conclusion onto deterministic fallback
+                                modelOutputDiscarded = true
+                                discardReason = refl.correctionPromptFeedback
+                                    ?: "Model output rejected by AgentReflector after retry budget exhausted."
+                                finalModelDecision = null
+                                completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
+                            } else {
+                                // Core risk matches verified valid evidence; strip only spurious ungrounded IDs
+                                finalModelDecision = dec.copy(evidenceIds = detail.validRecords.map { it.evidenceId })
+                                completionStatus = LoopCompletionStatus.COMPLETED
+                            }
+                            break
                         }
                         finalModelDecision = dec
                         completionStatus = LoopCompletionStatus.COMPLETED
@@ -398,6 +493,13 @@ class GuardianAgentOrchestrator(
             ) {
                 completionStatus = LoopCompletionStatus.BUDGET_EXHAUSTED
             }
+            IntelligenceModeRouter.transitionLifecycleState(
+                if (modelOutputDiscarded || completionStatus == LoopCompletionStatus.ABORTED_MALFORMED) {
+                    SgiRuntimeLifecycleState.DEGRADED
+                } else {
+                    SgiRuntimeLifecycleState.READY
+                }
+            )
         } else {
             // Unavailable native/cloud model -> deterministic URL inspection fallback so multi-URL links are still covered safely
             val discoveredUrls = extractUniqueDestinations(observation)
@@ -412,14 +514,28 @@ class GuardianAgentOrchestrator(
             }
         }
 
-        // Authoritative evidence registry validation (Directive 018 Part 9)
-        val (_, rejectedIds) = evidenceRegistry.validateReferences(incidentId, finalModelDecision?.evidenceIds.orEmpty())
-        val reflectionOutcome = AgentReflector.verifyCandidateAssessment(
-            claimedRisk = if (finalModelDecision?.threatCategories.isNullOrEmpty()) Risk.LOW else Risk.HIGH,
-            claimedEvidenceIds = finalModelDecision?.evidenceIds.orEmpty(),
-            invalidEvidenceIds = rejectedIds,
-            registeredEvidence = evidenceRegistry.getAllForIncident(incidentId)
+        // Authoritative evidence registry validation (Directive 018 Part 9 / Directive 019 §6)
+        val validationDetail = evidenceRegistry.validateReferencesDetailed(
+            incidentId = incidentId,
+            candidateIds = finalModelDecision?.evidenceIds.orEmpty() + rawRejectedFromFinalDecision,
+            sessionId = observation.sessionId
         )
+        val rejectedIds = validationDetail.rejectedIds
+        val reflectionOutcome = when {
+            lastFailedReflection != null -> lastFailedReflection!!.copy(
+                modelOutputDiscarded = modelOutputDiscarded,
+                discardReason = discardReason
+            )
+            else -> AgentReflector.verifyCandidateAssessment(
+                claimedRisk = if (finalModelDecision == null || finalModelDecision.threatCategories.isEmpty()) Risk.LOW else Risk.HIGH,
+                claimedEvidenceIds = finalModelDecision?.evidenceIds.orEmpty(),
+                invalidEvidenceIds = rejectedIds,
+                registeredEvidence = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId),
+                sessionId = observation.sessionId,
+                nowMs = clockMs(),
+                validationDetail = validationDetail
+            )
+        }
 
         // Independent canonical destination extraction & per-destination assessment/enforcement (Part 14)
         val destinations = extractUniqueDestinations(observation)
@@ -622,11 +738,12 @@ class GuardianAgentOrchestrator(
                     entities = listOfNotNull(extractedDom, observation.extractedVpa).toSet(),
                     confirmedFindings = topAssessment.detectedEvidence,
                     protectiveActionsTaken = destRecords.map { it.state.name },
-                    resolutionStatus = if (cyberDraft != null) "DRAFT_PREPARED" else "WARNED"
+                    resolutionStatus = if (cyberDraft != null) "DRAFT_PREPARED" else "WARNED",
+                    sessionId = observation.sessionId
                 )
             )
         }
-        memorySystem.clearWorkingMemory()
+        memorySystem.clearWorkingMemory(observation.sessionId)
 
         val dynamicRisk = when {
             topAssessment.riskBand == Risk.HIGH && registeredEvidence.size >= 2 -> DynamicIncidentRiskState.CRITICAL_CANDIDATE
@@ -643,7 +760,8 @@ class GuardianAgentOrchestrator(
             kbPassages = retrieval.passages,
             destRecords = destRecords,
             completionStatus = completionStatus,
-            injection = injection
+            injection = injection,
+            modelOutputDiscarded = modelOutputDiscarded
         )
 
         AgentExecutionTrace(
@@ -666,9 +784,11 @@ class GuardianAgentOrchestrator(
             cybercrimeReport = cyberDraft,
             recordedIncident = recordedIncident,
             inferenceStatus = lastInferStatus,
-            aiModelUsed = modelLabel,
+            aiModelUsed = if (modelOutputDiscarded) "DETERMINISTIC_FALLBACK (MODEL_OUTPUT_DISCARDED)" else modelLabel,
             clarificationQuestion = finalModelDecision?.clarificationQuestion,
-            finalExplanation = finalExplanation
+            finalExplanation = finalExplanation,
+            memoryHintsInjectedCount = memoryHintsResult.hints.size,
+            modelOutputDiscarded = modelOutputDiscarded
         )
     }
 
@@ -685,18 +805,20 @@ class GuardianAgentOrchestrator(
         kbPassages: List<KnowledgePassage>,
         destRecords: List<DestinationActionRecord>,
         completionStatus: LoopCompletionStatus,
-        injection: PromptInjectionInspection
+        injection: PromptInjectionInspection,
+        modelOutputDiscarded: Boolean = false
     ): String {
-        val modelNote = modelDecision?.userExplanation?.takeIf { it.isNotBlank() }
+        val modelNote = if (!modelOutputDiscarded) modelDecision?.userExplanation?.takeIf { it.isNotBlank() } else null
         val base = if (modelNote != null && assessment.riskBand != Risk.HIGH) modelNote
         else assessment.explanationForLanguage(language)
 
         val kbCitation = kbPassages.firstOrNull()?.let { "\nVerified Reference (${it.organization}): ${it.content}" }.orEmpty()
         val injNote = if (injection.detectedInjectionAttempt) "\nEmbedded instructions inside untrusted content were ignored." else ""
+        val discardNote = if (modelOutputDiscarded) "\nUnverified model output failed verification and was discarded; deterministic safety assessment applied." else ""
         val navNote = destRecords.joinToString("\n") { rec ->
             "[${rec.canonicalDestination}] -> ${rec.state.name}"
         }.let { if (it.isNotBlank()) "\n$it" else "" }
         val statusNote = if (completionStatus != LoopCompletionStatus.COMPLETED) "\nInvestigation Status: ${completionStatus.name}" else ""
-        return (base + kbCitation + injNote + navNote + statusNote).trim()
+        return (base + kbCitation + injNote + discardNote + navNote + statusNote).trim()
     }
 }

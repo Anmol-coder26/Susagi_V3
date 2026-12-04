@@ -166,20 +166,7 @@ fun SuSagiAssistantScreen(
     val llamaEngine = remember { ExecuTorchLlamaEngine(ctx, modelManager) }
     val incidentStore = remember { com.susagi.history.IncidentHistoryStore.getInstance(ctx) }
     val inAppNavExecutor = remember {
-        object : com.susagi.agent.policy.NavigationActionExecutor {
-            override fun executeDestinationAction(
-                canonicalDestination: String,
-                actionType: com.susagi.agent.policy.CentralActionType,
-                authorization: com.susagi.agent.policy.CentralActionAuthorization
-            ): com.susagi.agent.policy.BlockExecutionOutcome {
-                val nav = com.susagi.intelligence.NavigationPolicy.evaluateDestination(canonicalDestination)
-                return com.susagi.agent.policy.BlockExecutionOutcome(
-                    confirmedBlocked = !nav.shouldLaunchDestination,
-                    executorMechanism = "InAppAssistantNavigationGate",
-                    details = nav.reason
-                )
-            }
-        }
+        com.susagi.agent.policy.ProtectedNavigationDispatcher(context = ctx)
     }
     val agentOrchestrator = remember {
         com.susagi.agent.orchestration.GuardianAgentOrchestrator(
@@ -191,7 +178,9 @@ fun SuSagiAssistantScreen(
             ),
             knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
             incidentHistoryStore = incidentStore,
-            navigationExecutor = inAppNavExecutor
+            navigationExecutor = inAppNavExecutor,
+            memorySystem = com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem,
+            threatGraph = com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph
         )
     }
     val capabilityController = remember { com.susagi.intelligence.IntelligenceCapabilityController.getInstance(ctx) }

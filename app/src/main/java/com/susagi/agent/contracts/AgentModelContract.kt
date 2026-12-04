@@ -69,12 +69,25 @@ data class ToolCall(
         toolId + ":" + arguments.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value.trim()}" }
 }
 
+enum class ThreatRelevance {
+    BENIGN_CONFIRMED,
+    INFORMATIONAL_ONLY,
+    UNCERTAIN,
+    SUSPICIOUS_REQUIRES_REVIEW,
+    DANGEROUS_THREAT_FLOOR
+}
+
 data class RegisteredEvidence(
     val evidenceId: String,
     val sourceToolId: String,
     val status: ToolResultStatus,
     val description: String,
-    val canonicalDestination: String? = null
+    val canonicalDestination: String? = null,
+    val threatRelevance: ThreatRelevance = ThreatRelevance.UNCERTAIN,
+    val observedRisk: Risk = Risk.LOW,
+    val findingCategory: String = "UNSPECIFIED",
+    val isCorroborated: Boolean = false,
+    val canonicalAction: String? = null
 )
 
 data class ToolResult(

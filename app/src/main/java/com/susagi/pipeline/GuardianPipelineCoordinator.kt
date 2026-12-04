@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 enum class PipelineState {
     IDLE,
@@ -98,6 +99,30 @@ class GuardianPipelineCoordinator(
 
     private var audioFrameBridge: AudioFrameBridge? = null
     private var boundRtcEngine: RtcEngine? = null
+    private val sgiForwardScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+    )
+
+    init {
+        sgiForwardScope.launch {
+            merger.transcriptUpdates.collect { line ->
+                val session = activeSessionId
+                if (session != 0L && _pipelineState.value == PipelineState.RUNNING && line.isFinal) {
+                    val windowLines = merger.getRecentTranscriptWindow(windowMs = 45_000L)
+                        .lines()
+                        .filter { it.isNotBlank() }
+                    com.susagi.agent.orchestration.SgiGuardianRuntime.submitTranscriptEvent(
+                        context = context,
+                        sessionId = "call-$session",
+                        speaker = line.source.name,
+                        utterance = line.text,
+                        language = initialLanguage,
+                        recentWindow = windowLines
+                    )
+                }
+            }
+        }
+    }
 
     val transcriptsFlow: SharedFlow<TranscriptLine> = merger.transcriptUpdates
     val riskFlow: StateFlow<RiskResult> = riskEngine.riskResult
@@ -234,9 +259,13 @@ class GuardianPipelineCoordinator(
     fun stop() {
         if (_pipelineState.value == PipelineState.IDLE) return
         _pipelineState.value = PipelineState.STOPPING
-        CallDiagnostics.log("PIPELINE", "Stopping Guardian Pipeline (session=$activeSessionId)...")
+        val prevSession = activeSessionId
+        CallDiagnostics.log("PIPELINE", "Stopping Guardian Pipeline (session=$prevSession)...")
 
         activeSessionId = 0L
+        if (prevSession != 0L) {
+            com.susagi.agent.orchestration.SgiGuardianRuntime.endCallSession("call-$prevSession")
+        }
         audioFrameBridge?.invalidateSession()
         _isObserverRegistered.value = false
         _hasLocalFrameArrived.value = false

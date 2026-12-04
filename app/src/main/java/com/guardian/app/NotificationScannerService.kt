@@ -95,6 +95,13 @@ class NotificationScannerService : NotificationListenerService() {
                         assessment = assessment,
                         rawSnippet = fullContent
                     )
+                    com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
+                        context = applicationContext,
+                        triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                        inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                        rawContent = fullContent,
+                        source = sbn.packageName
+                    )
                 } catch (_: Exception) {}
 
                 val originalPendingIntent: PendingIntent? = sbn.notification.contentIntent

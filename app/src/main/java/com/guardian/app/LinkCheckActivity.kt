@@ -322,6 +322,20 @@ class LinkCheckActivity : ComponentActivity() {
                             assessment = raw,
                             rawSnippet = rawText
                         )
+                        com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
+                            context = applicationContext,
+                            triggerType = when (payload) {
+                                is SharedPayload.ViewUrl -> com.susagi.agent.orchestration.ProactiveTriggerType.LINK_HANDLED
+                                else -> com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE
+                            },
+                            inputChannel = when (channel) {
+                                "UPI_QR" -> com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT
+                                "LINK" -> com.susagi.intelligence.CanonicalInputType.URL
+                                else -> com.susagi.intelligence.CanonicalInputType.MESSAGE
+                            },
+                            rawContent = rawText,
+                            source = if (payload is SharedPayload.ViewUrl) "action_view" else "action_send"
+                        )
                     }
                 } catch (_: Exception) {}
             }
@@ -444,45 +458,31 @@ class LinkCheckActivity : ComponentActivity() {
     }
 
     private fun openInExternalBrowser(url: String) {
-        val uri = try {
-            val parsed = Uri.parse(url)
-            if (parsed.scheme == null) Uri.parse("https://$url") else parsed
-        } catch (_: Exception) {
-            Uri.parse(url)
-        }
-
-        val isWeb = uri.scheme?.lowercase(Locale.ROOT) in listOf("http", "https")
-        val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-            if (isWeb) {
-                addCategory(Intent.CATEGORY_BROWSABLE)
-            }
-            putExtra(EXTRA_PROCESSED_BY_GUARDIAN, true)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-
-        if (isWeb) {
-            val resolveInfos = packageManager.queryIntentActivities(browserIntent, PackageManager.MATCH_ALL)
-            val targetApp = resolveInfos.firstOrNull {
-                val pkg = it.activityInfo.packageName
-                pkg != packageName && !pkg.contains("guardian") && !pkg.contains("susagi")
-            }
-
-            if (targetApp != null) {
-                browserIntent.setClassName(targetApp.activityInfo.packageName, targetApp.activityInfo.name)
-                try {
-                    startActivity(browserIntent)
-                    return
-                } catch (e: Exception) {
-                    Log.e(TAG, "Cannot launch targeted browser: ${e.message}")
+        val dispatcher = com.susagi.agent.policy.ProtectedNavigationDispatcher(this)
+        val record = dispatcher.launchDestinationIfPermitted(
+            url = url,
+            preferSafeBrowserFallback = true
+        ) { parsedUri ->
+            val isWeb = parsedUri.scheme?.lowercase(Locale.ROOT) in listOf("http", "https")
+            Intent(Intent.ACTION_VIEW, parsedUri).apply {
+                if (isWeb) addCategory(Intent.CATEGORY_BROWSABLE)
+                putExtra(EXTRA_PROCESSED_BY_GUARDIAN, true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }.also { intent ->
+                if (isWeb) {
+                    val resolveInfos = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                    val targetApp = resolveInfos.firstOrNull {
+                        val pkg = it.activityInfo.packageName
+                        pkg != packageName && !pkg.contains("guardian") && !pkg.contains("susagi")
+                    }
+                    if (targetApp != null) {
+                        intent.setClassName(targetApp.activityInfo.packageName, targetApp.activityInfo.name)
+                    }
                 }
             }
         }
-
-        // If no external browser is available or launch failed, fall back safely to SuSagi Safe Browser
-        try {
-            startActivity(com.susagi.browser.SafeBrowsingActivity.createIntent(this, url))
-        } catch (e: Exception) {
-            Log.e(TAG, "Cannot launch safe browser fallback: ${e.message}")
+        if (!record.activityLaunched) {
+            Log.w(TAG, "Destination not launched (${record.resultingState}): ${record.reason}")
         }
     }
 

@@ -2,7 +2,6 @@ package com.susagi.agent.memory
 
 import com.susagi.agent.contracts.ToolResult
 import com.susagi.agent.evidence.EvidenceRecord
-import java.util.UUID
 
 enum class PreferredLanguageCode { EN, HI, HINGLISH }
 
@@ -24,7 +23,8 @@ data class IncidentMemoryEntry(
     val confirmedFindings: List<String>,
     val protectiveActionsTaken: List<String>,
     val resolutionStatus: String,
-    val expiresAtMs: Long = createdAtMs + 7 * 86_400_000L
+    val expiresAtMs: Long = createdAtMs + 7 * 86_400_000L,
+    val sessionId: String? = null
 )
 
 data class SessionTurnMemory(
@@ -35,10 +35,27 @@ data class SessionTurnMemory(
     val observedRiskBand: String
 )
 
+private data class WorkingInvestigationBucket(
+    val toolResults: MutableList<ToolResult> = mutableListOf(),
+    val evidence: MutableList<EvidenceRecord> = mutableListOf()
+)
+
+private data class SessionBucket(
+    val turns: MutableList<SessionTurnMemory> = mutableListOf(),
+    val requestedActions: MutableSet<String> = mutableSetOf(),
+    val interventions: MutableList<String> = mutableListOf()
+)
+
+data class BoundedMemoryHintsResult(
+    val hints: List<String>,
+    val sourceIncidentIds: List<String>,
+    val usedChars: Int
+)
+
 /**
- * 4-Tier Privacy-Conscious SGI Memory System (Directive 018 Part 10):
- * 1. Working memory: scoped strictly to the active investigation.
- * 2. Session memory: active call/conversation turns & intervention count; wiped on close/consent withdrawal.
+ * 4-Tier Privacy-Conscious SGI Memory System (Directive 018 Part 10 / Directive 019 §4):
+ * 1. Working memory: scoped cleanly per concurrent session/investigation so parallel runs stay isolated.
+ * 2. Session memory: isolated per sessionId; turns & intervention counts wiped on close/consent withdrawal.
  * 3. Incident memory: bounded entity & finding retention with TTL expiry and deletion controls (no OTPs / raw audio).
  * 4. User preference memory: verified user settings only — models CANNOT mutate preferences.
  */
@@ -47,15 +64,12 @@ class SgiMemorySystem(
     private val maxSessionTurns: Int = 24,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
-    // 1. Working Memory (transient investigation context)
-    private val workingToolResults = mutableListOf<ToolResult>()
-    private val workingEvidence = mutableListOf<EvidenceRecord>()
+    // 1. Working Memory (keyed per sessionId so concurrent investigations never clobber each other)
+    private val workingBySession = linkedMapOf<String, WorkingInvestigationBucket>()
 
-    // 2. Session Memory (bounded speaker-attributed context)
-    private var currentSessionId: String? = null
-    private val sessionTurns = mutableListOf<SessionTurnMemory>()
-    private val sessionRequestedActions = mutableSetOf<String>()
-    private val sessionInterventions = mutableListOf<String>()
+    // 2. Session Memory (keyed per sessionId so concurrent sessions stay isolated)
+    private var activeSessionId: String? = null
+    private val sessionsById = linkedMapOf<String, SessionBucket>()
 
     // 3. Incident Memory (minimal entity/finding memory with retention cap)
     private val incidentRecords = mutableListOf<IncidentMemoryEntry>()
@@ -66,54 +80,65 @@ class SgiMemorySystem(
 
     @Synchronized
     fun beginWorkingInvestigation(sessionId: String) {
-        workingToolResults.clear()
-        workingEvidence.clear()
-        if (currentSessionId != sessionId) {
-            currentSessionId = sessionId
-            sessionTurns.clear()
-            sessionRequestedActions.clear()
-            sessionInterventions.clear()
+        workingBySession[sessionId] = WorkingInvestigationBucket()
+        activeSessionId = sessionId
+        if (workingBySession.size > 32) {
+            val oldestKey = workingBySession.keys.firstOrNull { it != sessionId }
+            if (oldestKey != null) workingBySession.remove(oldestKey)
         }
     }
 
     @Synchronized
-    fun addWorkingResult(result: ToolResult, evidence: List<EvidenceRecord>) {
-        workingToolResults.add(result)
-        workingEvidence.addAll(evidence)
+    fun addWorkingResult(result: ToolResult, evidence: List<EvidenceRecord>, sessionId: String? = activeSessionId) {
+        val key = sessionId ?: activeSessionId ?: return
+        val bucket = workingBySession.getOrPut(key) { WorkingInvestigationBucket() }
+        bucket.toolResults.add(result)
+        bucket.evidence.addAll(evidence)
     }
 
     @Synchronized
-    fun clearWorkingMemory() {
-        workingToolResults.clear()
-        workingEvidence.clear()
+    fun clearWorkingMemory(sessionId: String? = null) {
+        if (sessionId == null) {
+            workingBySession.clear()
+        } else {
+            workingBySession.remove(sessionId)
+        }
     }
 
     @Synchronized
     fun appendSessionTurn(turn: SessionTurnMemory, requestedActions: List<String> = emptyList()) {
-        if (turn.sessionId != currentSessionId) {
-            currentSessionId = turn.sessionId
-            sessionTurns.clear()
-            sessionRequestedActions.clear()
-            sessionInterventions.clear()
-        }
+        activeSessionId = turn.sessionId
+        val bucket = sessionsById.getOrPut(turn.sessionId) { SessionBucket() }
         val safeTurn = turn.copy(redactedUtterance = redactSensitive(turn.redactedUtterance).take(200))
-        sessionTurns.add(safeTurn)
-        if (sessionTurns.size > maxSessionTurns) sessionTurns.removeAt(0)
-        sessionRequestedActions.addAll(requestedActions)
+        bucket.turns.add(safeTurn)
+        if (bucket.turns.size > maxSessionTurns) bucket.turns.removeAt(0)
+        bucket.requestedActions.addAll(requestedActions)
+        if (sessionsById.size > 16) {
+            val oldest = sessionsById.keys.firstOrNull { it != turn.sessionId }
+            if (oldest != null) sessionsById.remove(oldest)
+        }
     }
 
     @Synchronized
-    fun recordSessionIntervention(actionSummary: String) {
-        sessionInterventions.add(actionSummary)
+    fun recordSessionIntervention(actionSummary: String, sessionId: String? = activeSessionId) {
+        val key = sessionId ?: activeSessionId ?: return
+        val bucket = sessionsById.getOrPut(key) { SessionBucket() }
+        bucket.interventions.add(redactSensitive(actionSummary).take(160))
     }
 
     @Synchronized
-    fun closeSessionAndPurge() {
-        currentSessionId = null
-        sessionTurns.clear()
-        sessionRequestedActions.clear()
-        sessionInterventions.clear()
-        clearWorkingMemory()
+    fun closeSessionAndPurge(sessionId: String? = null) {
+        if (sessionId == null) {
+            activeSessionId = null
+            sessionsById.clear()
+            workingBySession.clear()
+        } else {
+            sessionsById.remove(sessionId)
+            workingBySession.remove(sessionId)
+            if (activeSessionId == sessionId) {
+                activeSessionId = sessionsById.keys.lastOrNull()
+            }
+        }
     }
 
     @Synchronized
@@ -124,6 +149,7 @@ class SgiMemorySystem(
             confirmedFindings = entry.confirmedFindings.map { redactSensitive(it) },
             entities = entry.entities.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
         )
+        incidentRecords.removeAll { it.incidentId == sanitized.incidentId }
         incidentRecords.add(0, sanitized)
         if (incidentRecords.size > maxIncidentEntries) {
             incidentRecords.subList(maxIncidentEntries, incidentRecords.size).clear()
@@ -131,16 +157,84 @@ class SgiMemorySystem(
     }
 
     @Synchronized
-    fun retrieveAuthorizedRelatedIncidents(queryEntities: Set<String>, queryCategory: String): List<IncidentMemoryEntry> {
+    fun retrieveAuthorizedRelatedIncidents(
+        queryEntities: Set<String>,
+        queryCategory: String,
+        currentSessionId: String? = null,
+        includeCrossSessionSharedIncidents: Boolean = true
+    ): List<IncidentMemoryEntry> {
         val now = clockMs()
+        incidentRecords.removeAll { now > it.expiresAtMs }
         val normEntities = queryEntities.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
         return incidentRecords
             .filter { now <= it.expiresAtMs }
             .filter { rec ->
-                (normEntities.isNotEmpty() && (rec.entities intersect normEntities).isNotEmpty()) ||
-                    (queryCategory.isNotBlank() && rec.threatCategory.equals(queryCategory, ignoreCase = true))
+                if (!includeCrossSessionSharedIncidents && rec.sessionId != null && currentSessionId != null && rec.sessionId != currentSessionId) {
+                    false
+                } else {
+                    (normEntities.isNotEmpty() && (rec.entities intersect normEntities).isNotEmpty()) ||
+                        (queryCategory.isNotBlank() && rec.threatCategory.equals(queryCategory, ignoreCase = true))
+                }
             }
             .take(5)
+    }
+
+    /**
+     * Retrieves sanitized, token/character-budgeted incident hints plus optional session-local turn hints
+     * for injection into [com.susagi.agent.contracts.AgentModelRequest.incidentMemoryHints].
+     */
+    @Synchronized
+    fun buildBoundedContextHints(
+        queryEntities: Set<String>,
+        queryCategory: String,
+        sessionId: String?,
+        maxBudgetChars: Int = 900,
+        includeSessionTurns: Boolean = false
+    ): BoundedMemoryHintsResult {
+        val budget = maxBudgetChars.coerceIn(120, 4096)
+        val related = retrieveAuthorizedRelatedIncidents(
+            queryEntities = queryEntities,
+            queryCategory = queryCategory,
+            currentSessionId = sessionId,
+            includeCrossSessionSharedIncidents = true
+        )
+        val hints = mutableListOf<String>()
+        val sourceIds = mutableListOf<String>()
+        var used = 0
+
+        for (inc in related) {
+            val topEntities = inc.entities.take(3).joinToString(",")
+            val topFinding = inc.confirmedFindings.firstOrNull()?.take(80).orEmpty()
+            val candidate = redactSensitive(
+                "[PRIOR_INCIDENT id=${inc.incidentId} cat=${inc.threatCategory} entities=$topEntities status=${inc.resolutionStatus} finding=$topFinding]"
+            ).take(220)
+            if (used + candidate.length <= budget) {
+                hints.add(candidate)
+                sourceIds.add(inc.incidentId)
+                used += candidate.length
+            } else {
+                break
+            }
+        }
+
+        if (includeSessionTurns && sessionId != null) {
+            val turns = sessionsById[sessionId]?.turns.orEmpty().takeLast(3)
+            for (t in turns) {
+                val candidate = redactSensitive("[SESSION_TURN ${t.speaker}]: ${t.redactedUtterance}").take(140)
+                if (used + candidate.length <= budget) {
+                    hints.add(candidate)
+                    used += candidate.length
+                } else {
+                    break
+                }
+            }
+        }
+
+        return BoundedMemoryHintsResult(
+            hints = hints,
+            sourceIncidentIds = sourceIds,
+            usedChars = used
+        )
     }
 
     @Synchronized
@@ -159,15 +253,19 @@ class SgiMemorySystem(
     }
 
     @Synchronized
-    fun snapshotSessionSummary(): List<String> =
-        sessionTurns.takeLast(8).map { "[${it.speaker}]: ${it.redactedUtterance}" }
+    fun snapshotSessionSummary(sessionId: String? = activeSessionId): List<String> {
+        val id = sessionId ?: return emptyList()
+        return sessionsById[id]?.turns?.takeLast(8)?.map { "[${it.speaker}]: ${it.redactedUtterance}" }.orEmpty()
+    }
 
     @Synchronized
-    fun incidentCount(): Int = incidentRecords.size
-
-    private fun redactSensitive(text: String): String {
-        return text
-            .replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
-            .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
+    fun sessionInterventionCount(sessionId: String? = activeSessionId): Int {
+        val id = sessionId ?: return 0
+        return sessionsById[id]?.interventions?.size ?: 0
     }
+
+    private fun redactSensitive(text: String): String =
+        text.replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
+            .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
+            .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[VPA_REDACTED]")
 }

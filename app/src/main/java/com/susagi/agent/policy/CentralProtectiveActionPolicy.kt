@@ -65,7 +65,8 @@ data class CentralActionAuthorization(
     val boundActionType: CentralActionType,
     val boundDestinationOrRecipient: String? = null,
     val reason: String,
-    val requiresUserConfirmation: Boolean = false
+    val requiresUserConfirmation: Boolean = false,
+    val expiresAtMs: Long = Long.MAX_VALUE
 )
 
 data class BlockExecutionOutcome(
@@ -121,7 +122,8 @@ class CentralProtectiveActionPolicy(
                 boundActionType = request.actionType,
                 boundDestinationOrRecipient = request.destinationOrRecipientRef,
                 reason = reason,
-                requiresUserConfirmation = confirm
+                requiresUserConfirmation = confirm,
+                expiresAtMs = request.expiresAtMs
             )
             processedIdempotency[request.idempotencyKey] = res
             if (auth) recentAuthorizationsMs.add(now)

@@ -1,6 +1,8 @@
 package com.susagi.agent.tools
 
+import com.susagi.agent.contracts.ModelCapability
 import com.susagi.agent.contracts.RegisteredEvidence
+import com.susagi.agent.contracts.ThreatRelevance
 import com.susagi.agent.contracts.ToolCall
 import com.susagi.agent.contracts.ToolDefinition
 import com.susagi.agent.contracts.ToolParameterSpec
@@ -8,6 +10,7 @@ import com.susagi.agent.contracts.ToolResult
 import com.susagi.agent.contracts.ToolResultStatus
 import com.susagi.agent.knowledge.CybersecKnowledgeRetriever
 import com.susagi.history.IncidentHistoryStore
+import com.susagi.intelligence.CanonicalSecurityAssessment
 import com.susagi.intelligence.GuardianToolRouter
 import com.susagi.intelligence.SecurityToolName
 import com.susagi.safety.Risk
@@ -142,10 +145,43 @@ class SecurityToolRegistry(
         }
 
         var nextId = evidenceCounterStart
-        fun reg(status: ToolResultStatus, desc: String, dest: String? = null): RegisteredEvidence {
+        fun reg(
+            status: ToolResultStatus,
+            desc: String,
+            dest: String? = null,
+            relevance: ThreatRelevance = riskToThreatRelevance(status),
+            risk: Risk = Risk.LOW,
+            category: String = "UNSPECIFIED",
+            corroborated: Boolean = false
+        ): RegisteredEvidence {
             nextId++
-            return RegisteredEvidence("ev-$nextId-${call.toolId}", call.toolId, status, desc, dest)
+            return RegisteredEvidence(
+                evidenceId = "ev-$nextId-${call.toolId}",
+                sourceToolId = call.toolId,
+                status = status,
+                description = desc,
+                canonicalDestination = dest,
+                threatRelevance = relevance,
+                observedRisk = risk,
+                findingCategory = category,
+                isCorroborated = corroborated
+            )
         }
+
+        fun regFromAssessment(
+            status: ToolResultStatus,
+            desc: String,
+            assess: CanonicalSecurityAssessment,
+            dest: String? = null
+        ): RegisteredEvidence = reg(
+            status = status,
+            desc = desc,
+            dest = dest,
+            relevance = riskToThreatRelevance(assess.riskBand),
+            risk = assess.riskBand,
+            category = assess.threatCategory,
+            corroborated = assess.detectedEvidence.size >= 2
+        )
 
         return when (call.toolId) {
             "analyze_message", "inspect_conversation_context" -> {
@@ -154,8 +190,8 @@ class SecurityToolRegistry(
                 val resp = router.execute(SecurityToolName.ANALYZE_MESSAGE, text)
                 val assess = resp.canonicalAssessment!!
                 val status = riskToToolStatus(assess.riskBand)
-                val ev = assess.detectedEvidence.map { reg(status, it) }
-                    .ifEmpty { listOf(reg(status, "Checked ${text.length} chars locally (${assess.riskBand.name}).")) }
+                val ev = assess.detectedEvidence.map { regFromAssessment(status, it, assess) }
+                    .ifEmpty { listOf(regFromAssessment(status, "Checked ${text.length} chars locally (${assess.riskBand.name}).", assess)) }
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
@@ -174,8 +210,8 @@ class SecurityToolRegistry(
                 val assess = resp.canonicalAssessment!!
                 val status = riskToToolStatus(assess.riskBand)
                 val host = runCatching { URI(if ("://" in url) url else "https://$url").host.orEmpty() }.getOrDefault("")
-                val ev = assess.detectedEvidence.map { reg(status, it, dest = url) }
-                    .ifEmpty { listOf(reg(status, "Offline URL inspection for $url -> ${assess.navigationOutcome.name}", dest = url)) }
+                val ev = assess.detectedEvidence.map { regFromAssessment(status, it, assess, dest = url) }
+                    .ifEmpty { listOf(regFromAssessment(status, "Offline URL inspection for $url -> ${assess.navigationOutcome.name}", assess, dest = url)) }
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
@@ -202,7 +238,7 @@ class SecurityToolRegistry(
                     observedRiskBand = assess.riskBand,
                     facts = resp.structuredFacts,
                     limitations = listOf("WHOIS and TLS certificate chain require online lookup."),
-                    registeredEvidence = listOf(reg(status, "Domain '${resp.structuredFacts["host"]}' -> ${resp.structuredFacts["linkStatus"]}", dest = normalized))
+                    registeredEvidence = listOf(regFromAssessment(status, "Domain '${resp.structuredFacts["host"]}' -> ${resp.structuredFacts["linkStatus"]}", assess, dest = normalized))
                 )
             }
 
@@ -211,6 +247,7 @@ class SecurityToolRegistry(
                 val resp = router.execute(SecurityToolName.INSPECT_QR_PAYLOAD, payload)
                 val assess = resp.canonicalAssessment!!
                 val status = riskToToolStatus(assess.riskBand)
+                val dest = payload.takeIf { p -> p.startsWith("http") || p.startsWith("upi://") }
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
@@ -219,7 +256,8 @@ class SecurityToolRegistry(
                     observedRiskBand = assess.riskBand,
                     facts = resp.structuredFacts,
                     limitations = assess.inspectionLimitations,
-                    registeredEvidence = assess.detectedEvidence.map { reg(status, it, dest = payload.takeIf { p -> p.startsWith("http") || p.startsWith("upi://") }) }
+                    registeredEvidence = assess.detectedEvidence.map { regFromAssessment(status, it, assess, dest = dest) }
+                        .ifEmpty { listOf(regFromAssessment(status, "Offline QR inspection (${assess.riskBand.name})", assess, dest = dest)) }
                 )
             }
 
@@ -236,7 +274,7 @@ class SecurityToolRegistry(
                     observedRiskBand = assess.riskBand,
                     facts = resp.structuredFacts,
                     limitations = listOf("Offline UPI field check cannot verify NPCI VPA ownership."),
-                    registeredEvidence = listOf(reg(status, "UPI pa=${resp.structuredFacts["payeeVpa"]} reverseDebit=${resp.structuredFacts["isAdvanceFeeOrReverseDebit"]}", dest = uri))
+                    registeredEvidence = listOf(regFromAssessment(status, "UPI pa=${resp.structuredFacts["payeeVpa"]} reverseDebit=${resp.structuredFacts["isAdvanceFeeOrReverseDebit"]}", assess, dest = uri))
                 )
             }
 
@@ -256,7 +294,7 @@ class SecurityToolRegistry(
                         "requestedAction" to assess.requestedAction,
                         "threatCategory" to assess.threatCategory
                     ),
-                    registeredEvidence = listOf(reg(status, "Identity='${assess.claimedIdentity}', Action='${assess.requestedAction}'"))
+                    registeredEvidence = listOf(regFromAssessment(status, "Identity='${assess.claimedIdentity}', Action='${assess.requestedAction}'", assess))
                 )
             }
 
@@ -286,7 +324,15 @@ class SecurityToolRegistry(
                             "topSource" to "${top.organization} (${top.verifiedUrl})",
                             "topContent" to top.content
                         ),
-                        registeredEvidence = kb.passages.map { reg(ToolResultStatus.CONFIRMED_OBSERVATION, "Guidance [${it.id}] (${it.organization}): ${it.content}") }
+                        registeredEvidence = kb.passages.map {
+                            reg(
+                                status = ToolResultStatus.CONFIRMED_OBSERVATION,
+                                desc = "Guidance [${it.id}] (${it.organization}): ${it.content}",
+                                relevance = ThreatRelevance.INFORMATIONAL_ONLY,
+                                risk = Risk.LOW,
+                                category = "REFERENCE_GUIDANCE"
+                            )
+                        }
                     )
                 }
             }
@@ -300,7 +346,15 @@ class SecurityToolRegistry(
                     succeeded = true,
                     status = ToolResultStatus.CONFIRMED_OBSERVATION,
                     facts = resp.structuredFacts,
-                    registeredEvidence = listOf(reg(ToolResultStatus.CONFIRMED_OBSERVATION, "Queried incident store: matched=${resp.matchedIncidentCount}"))
+                    registeredEvidence = listOf(
+                        reg(
+                            status = ToolResultStatus.CONFIRMED_OBSERVATION,
+                            desc = "Queried incident store: matched=${resp.matchedIncidentCount}",
+                            relevance = ThreatRelevance.INFORMATIONAL_ONLY,
+                            risk = Risk.LOW,
+                            category = "INCIDENT_MEMORY_LOOKUP"
+                        )
+                    )
                 )
             }
 
@@ -310,20 +364,30 @@ class SecurityToolRegistry(
                 val sufficient = words.size >= 6 && !transcript.contains("...")
                 val resp = router.execute(SecurityToolName.ANALYZE_MESSAGE, transcript)
                 val assess = resp.canonicalAssessment!!
+                val effectiveRisk = if (!sufficient) Risk.UNKNOWN else assess.riskBand
                 val status = if (!sufficient) ToolResultStatus.UNKNOWN_INFORMATION else riskToToolStatus(assess.riskBand)
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
                     succeeded = true,
                     status = status,
-                    observedRiskBand = if (!sufficient) Risk.UNKNOWN else assess.riskBand,
+                    observedRiskBand = effectiveRisk,
                     facts = mapOf(
                         "wordCount" to words.size.toString(),
                         "sufficientContext" to sufficient.toString(),
-                        "riskBand" to if (!sufficient) Risk.UNKNOWN.name else assess.riskBand.name
+                        "riskBand" to effectiveRisk.name
                     ),
                     limitations = if (!sufficient) listOf("Transcript too short or truncated; abstain from high-impact action.") else assess.inspectionLimitations,
-                    registeredEvidence = listOf(reg(status, "Transcript analysis (${words.size} words, sufficient=$sufficient)"))
+                    registeredEvidence = listOf(
+                        reg(
+                            status = status,
+                            desc = "Transcript analysis (${words.size} words, sufficient=$sufficient)",
+                            relevance = if (!sufficient) ThreatRelevance.UNCERTAIN else riskToThreatRelevance(assess.riskBand),
+                            risk = effectiveRisk,
+                            category = assess.threatCategory,
+                            corroborated = sufficient && assess.detectedEvidence.size >= 2
+                        )
+                    )
                 )
             }
 
@@ -342,5 +406,20 @@ class SecurityToolRegistry(
         Risk.REVIEW -> ToolResultStatus.SUSPICIOUS_INDICATOR
         Risk.UNKNOWN -> ToolResultStatus.UNKNOWN_INFORMATION
         Risk.LOW -> ToolResultStatus.CONFIRMED_OBSERVATION
+    }
+
+    private fun riskToThreatRelevance(risk: Risk): ThreatRelevance = when (risk) {
+        Risk.HIGH -> ThreatRelevance.DANGEROUS_THREAT_FLOOR
+        Risk.REVIEW -> ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+        Risk.UNKNOWN -> ThreatRelevance.UNCERTAIN
+        Risk.LOW -> ThreatRelevance.BENIGN_CONFIRMED
+    }
+
+    private fun riskToThreatRelevance(status: ToolResultStatus): ThreatRelevance = when (status) {
+        ToolResultStatus.FAILED_OPERATION,
+        ToolResultStatus.UNKNOWN_INFORMATION,
+        ToolResultStatus.INSPECTION_LIMITATION -> ThreatRelevance.UNCERTAIN
+        ToolResultStatus.SUSPICIOUS_INDICATOR -> ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+        ToolResultStatus.CONFIRMED_OBSERVATION -> ThreatRelevance.INFORMATIONAL_ONLY
     }
 }
