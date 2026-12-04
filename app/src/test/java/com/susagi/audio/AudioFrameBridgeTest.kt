@@ -176,4 +176,138 @@ class AudioFrameBridgeTest {
         assertEquals("Mixed playback must be accepted when pre-mixing has not occurred", 1, remotePipeline.receivedFramesCount)
         remotePipeline.stop()
     }
+
+    @Test
+    fun testControlledFallbackAndSessionReset_recoversAfterBeforeMixingStops() = runBlocking {
+        var clockNow = 1000L
+        val localPipeline = AudioFramePipeline("local") {}
+        val remotePipeline = AudioFramePipeline("remote") {}
+        localPipeline.start()
+        remotePipeline.start()
+
+        val bridge = AudioFrameBridge(
+            localPipeline = localPipeline,
+            remotePipeline = remotePipeline
+        ).apply {
+            monotonicClockMs = { clockNow }
+        }
+        bridge.resetSession(1L)
+
+        val frame = ByteBuffer.allocateDirect(320)
+        frame.put(ByteArray(320) { 1 })
+        frame.flip()
+
+        // 1. Pre-mixing arrives at t=1000ms
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 16000, frame, 0L, 0, 0)
+        assertEquals(1L, remotePipeline.receivedFramesCount)
+
+        // 2. Mixed playback at t=1500ms (< 2000ms grace) is suppressed
+        clockNow = 1500L
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, remotePipeline.receivedFramesCount)
+
+        // 3. Mixed playback at t=3500ms (>= 2000ms grace) resumes as controlled fallback
+        clockNow = 3500L
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(2L, remotePipeline.receivedFramesCount)
+
+        // 4. Stale session frame rejected by pipeline
+        remotePipeline.onAudioFrame(
+            AudioFramePacket(
+                sessionId = 999L,
+                source = AudioSource.REMOTE,
+                monotonicTimestampMs = clockNow,
+                sequenceNumber = 1L,
+                sampleRate = 16000,
+                channels = 1,
+                pcmBytes = ByteArray(320) { 1 }
+            )
+        )
+        assertEquals(1L, remotePipeline.metricsSnapshot().staleSessionFrames)
+
+        // 5. Session reset increments session ID and resets suppression state
+        val newSession = bridge.resetSession()
+        assertTrue(newSession > 1L)
+        assertEquals(newSession, remotePipeline.metricsSnapshot().sessionId)
+
+        localPipeline.stop()
+        remotePipeline.stop()
+    }
+
+    @Test
+    fun testInvalidateSession_rejectsLateCallbacksAndMalformedBeforeMixingDoesNotSuppressFallback() = runBlocking {
+        var clockNow = 1000L
+        val localPipeline = AudioFramePipeline("local") {}
+        val remotePipeline = AudioFramePipeline("remote") {}
+        localPipeline.start()
+        remotePipeline.start()
+
+        val bridge = AudioFrameBridge(localPipeline, remotePipeline).apply {
+            monotonicClockMs = { clockNow }
+        }
+        bridge.resetSession(10L)
+
+        // 1. Malformed before-mixing frame (invalid sample rate 0) must NOT suppress valid fallback
+        val frame = ByteBuffer.allocateDirect(320)
+        frame.put(ByteArray(320) { 1 })
+        frame.flip()
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 0, frame, 0L, 0, 0)
+        assertEquals(1L, remotePipeline.invalidFramesCount)
+
+        frame.position(0)
+        bridge.onPlaybackAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, remotePipeline.validFramesCount)
+
+        // 2. Invalidate session on hang-up -> late callbacks must be rejected
+        bridge.invalidateSession()
+        frame.position(0)
+        bridge.onRecordAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        frame.position(0)
+        bridge.onPlaybackAudioFrameBeforeMixing("c", 77, 0, 160, 2, 1, 16000, frame, 0L, 0, 0)
+
+        assertEquals(0L, localPipeline.validFramesCount)
+        assertEquals(1L, remotePipeline.validFramesCount)
+
+        // 3. Rapid restart with new session ID accepts new frames cleanly
+        val session2 = bridge.resetSession(11L)
+        assertEquals(11L, session2)
+        frame.position(0)
+        bridge.onRecordAudioFrame("c", 0, 160, 2, 1, 16000, frame, 0L, 0)
+        assertEquals(1L, localPipeline.validFramesCount)
+
+        localPipeline.stop()
+        remotePipeline.stop()
+    }
+
+    @Test
+    fun testExtractOwnedPcm_rejectsIncompleteOverflowAndMisalignedBuffers() {
+        // 1. Insufficient available bytes (expects 640 bytes, buffer only has 320)
+        val truncated = ByteBuffer.allocateDirect(320).apply {
+            put(ByteArray(320) { 1 })
+            flip()
+        }
+        org.junit.Assert.assertNull(
+            "Truncated buffer must be rejected instead of partially copied",
+            AudioFrameBridge.extractOwnedPcm(truncated, samplesPerChannel = 320, channels = 1, bytesPerSample = 2)
+        )
+
+        // 2. Integer overflow guard (samplesPerChannel = Int.MAX_VALUE)
+        val smallBuf = ByteBuffer.allocateDirect(16)
+        org.junit.Assert.assertNull(
+            "Overflowing byte count must be rejected safely",
+            AudioFrameBridge.extractOwnedPcm(smallBuf, samplesPerChannel = Int.MAX_VALUE, channels = 2, bytesPerSample = 2)
+        )
+
+        // 3. Misaligned odd-byte buffer (321 bytes for 160 samples * 1ch * 2B = 320 expected; wait: 161 samples = 322 > 321)
+        val misaligned = ByteBuffer.allocateDirect(321).apply {
+            put(ByteArray(321) { 1 })
+            flip()
+        }
+        org.junit.Assert.assertNull(
+            "Insufficient/misaligned buffer must be rejected",
+            AudioFrameBridge.extractOwnedPcm(misaligned, samplesPerChannel = 161, channels = 1, bytesPerSample = 2)
+        )
+    }
 }
