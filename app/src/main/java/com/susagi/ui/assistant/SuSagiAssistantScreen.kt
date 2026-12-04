@@ -162,26 +162,11 @@ fun SuSagiAssistantScreen(
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val modelManager = remember { ModelManager(ctx) }
-    val llamaEngine = remember { ExecuTorchLlamaEngine(ctx, modelManager) }
+    val modelManager = remember { com.susagi.agent.orchestration.SgiGuardianRuntime.getModelManager(ctx) }
+    val llamaEngine = remember { com.susagi.agent.orchestration.SgiGuardianRuntime.getLlamaEngine(ctx) }
     val incidentStore = remember { com.susagi.history.IncidentHistoryStore.getInstance(ctx) }
-    val inAppNavExecutor = remember {
-        com.susagi.agent.policy.ProtectedNavigationDispatcher(context = ctx)
-    }
     val agentOrchestrator = remember {
-        com.susagi.agent.orchestration.GuardianAgentOrchestrator(
-            modelClient = com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter(llamaEngine),
-            toolRegistry = com.susagi.agent.tools.SecurityToolRegistry(
-                router = com.susagi.intelligence.GuardianToolRouter(incidentStore),
-                knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
-                historyStore = incidentStore
-            ),
-            knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
-            incidentHistoryStore = incidentStore,
-            navigationExecutor = inAppNavExecutor,
-            memorySystem = com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem,
-            threatGraph = com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph
-        )
+        com.susagi.agent.orchestration.SgiGuardianRuntime.getOrchestrator(ctx)
     }
     val capabilityController = remember { com.susagi.intelligence.IntelligenceCapabilityController.getInstance(ctx) }
     val capState by capabilityController.state.collectAsState()

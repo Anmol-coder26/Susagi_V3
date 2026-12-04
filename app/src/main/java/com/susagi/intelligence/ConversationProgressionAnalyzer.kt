@@ -126,13 +126,16 @@ class ConversationProgressionAnalyzer(private var activeSessionId: String) {
             )
         }
 
+        // Detect retractions/contradictions cleanly without forcing false alarm
+        val hasRetractionCue = listOf("just kidding", "mazak", "ignore that", "wrong number", "गलती से", "मजाक").any { it in norm }
+
         // Only deduplicated remote/mixed utterances advance scam escalation stages
         val isNewUtterance = turn.speaker != AudioSource.LOCAL && seenNormalizedRemoteTurns.add(norm)
-        if (isNewUtterance && !uncertain) {
-            if (listOf("bank", "sbi", "hdfc", "icici", "police", "cbi", "customs", "सीबीआई", "पुलिस").any { it in norm }) {
+        if (isNewUtterance && !uncertain && !hasRetractionCue) {
+            if (listOf("bank", "sbi", "hdfc", "icici", "police", "cbi", "trai", "customs", "सीबीआई", "पुलिस", "रकम").any { it in norm }) {
                 if (stagesObserved.add(EscalationStage.IDENTITY_CLAIM)) distinctEvidence.add("unverified_authority_identity_claim")
             }
-            if (listOf("immediately", "urgent", "right now", "tonight", "minutes", "तुरंत", "abhi").any { it in norm }) {
+            if (listOf("immediately", "urgent", "right now", "tonight", "minutes", "तुरंत", "abhi", "turant").any { it in norm }) {
                 if (stagesObserved.add(EscalationStage.ARTIFICIAL_URGENCY)) distinctEvidence.add("artificial_urgency_pressure")
             }
             val assessment = SafetyBarrier.analyzeMessageSync(turn.text)
@@ -140,7 +143,7 @@ class ConversationProgressionAnalyzer(private var activeSessionId: String) {
                 stagesObserved.add(EscalationStage.CREDENTIAL_OR_PAYMENT_DEMAND)
                 assessment.evidence.forEach { distinctEvidence.add(it.id.name) }
             }
-            if (listOf("do not tell", "do not hang up", "keep secret", "kisi ko mat batana", "फोन मत काटना").any { it in norm }) {
+            if (listOf("do not tell", "do not hang up", "keep secret", "kisi ko mat batana", "फोन मत काटना", "mat batao").any { it in norm }) {
                 if (stagesObserved.add(EscalationStage.SECRECY_OR_ISOLATION)) distinctEvidence.add("secrecy_isolation_demand")
             }
         }
