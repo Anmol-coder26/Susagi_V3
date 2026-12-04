@@ -164,6 +164,15 @@ fun SuSagiAssistantScreen(
 
     val modelManager = remember { ModelManager(ctx) }
     val llamaEngine = remember { ExecuTorchLlamaEngine(ctx, modelManager) }
+    val incidentStore = remember { com.susagi.history.IncidentHistoryStore.getInstance(ctx) }
+    val agentOrchestrator = remember {
+        com.susagi.agent.orchestration.GuardianAgentOrchestrator(
+            toolRouter = com.susagi.intelligence.GuardianToolRouter(incidentStore),
+            knowledgeRetriever = com.susagi.agent.knowledge.CybersecKnowledgeRetriever(ctx),
+            incidentHistoryStore = incidentStore,
+            edgeInferenceEngine = llamaEngine
+        )
+    }
     val capabilityController = remember { com.susagi.intelligence.IntelligenceCapabilityController.getInstance(ctx) }
     val capState by capabilityController.state.collectAsState()
     val isIntelligenceActive = capState.isLlamaVerified
@@ -291,25 +300,40 @@ fun SuSagiAssistantScreen(
         conversationManager.addUserMessage("Analyze this suspicious message: $trimmed")
 
         coroutineScope.launch {
-            val guidance = generateDeterministicGuidance(trimmed, context = null)
+            val inferredLang = when {
+                trimmed.any { it in '\u0900'..'\u097F' } -> "hi"
+                listOf("kya", "nahi", "karo", "bhejo", "paise", "khata").any { it in trimmed.lowercase() } -> "hinglish"
+                else -> "en"
+            }
+            val trace = agentOrchestrator.investigate(
+                com.susagi.agent.orchestration.SecurityObservation(
+                    inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                    source = "assistant_analyze_message",
+                    language = inferredLang,
+                    rawContent = trimmed
+                )
+            )
+            val toolSummary = trace.toolCalls.joinToString(" -> ") { "${it.toolName.name}:${if (it.succeeded) "OK" else "ERR"}" }
+            val riskBandStr = trace.canonicalAssessment.riskBand.name
+            val body = "${trace.finalExplanation}\n\nAgent Trace: $toolSummary | Model: ${trace.aiModelUsed}"
             val toolMsg = AssistantMessage(
                 isUser = false,
                 isToolResult = true,
-                toolName = "Message Shield (SafetyBarrier)",
-                text = guidance.text,
-                threatCategory = guidance.threatCategory,
-                riskBand = guidance.riskBand,
-                evidence = guidance.evidence,
+                toolName = "SGI Agent (${trace.executionResult.status.name})",
+                text = body,
+                threatCategory = trace.canonicalAssessment.threatCategory,
+                riskBand = riskBandStr,
+                evidence = trace.canonicalAssessment.detectedEvidence,
                 suggestedActions = listOf("Explain with AI", "Dial 1930", "What to avoid sharing")
             )
             messages.add(toolMsg)
             lastThreatReport = toolMsg
             conversationManager.addToolResult(
-                toolName = "MessageShield",
-                summary = guidance.text.take(300),
-                evidence = guidance.evidence,
-                threatCategory = guidance.threatCategory,
-                riskBand = guidance.riskBand
+                toolName = "SGIAgentOrchestrator",
+                summary = body.take(300),
+                evidence = trace.canonicalAssessment.detectedEvidence,
+                threatCategory = trace.canonicalAssessment.threatCategory,
+                riskBand = riskBandStr
             )
         }
     }

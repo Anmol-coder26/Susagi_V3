@@ -9,10 +9,15 @@ import com.susagi.safety.Risk
 enum class ProtectionPolicyState {
     MONITORING,
     CAUTION,
+    INTERVENTION_PENDING,
+    PAUSING,
     PAUSED_FOR_SAFETY,
+    RESUMING,
     USER_CONTINUED,
+    TERMINATING,
     TERMINATED_BY_USER,
-    TERMINATED_BY_POLICY
+    TERMINATED_BY_POLICY,
+    ACTION_FAILED
 }
 
 data class AudioControlSnapshot(
@@ -90,6 +95,15 @@ class CallProtectionPolicyEngine(
     var currentState: ProtectionPolicyState = ProtectionPolicyState.MONITORING
         private set
 
+    var activeSessionId: String = "default-session"
+        private set
+
+    var consentWithdrawn: Boolean = false
+        private set
+
+    var remoteParticipantActive: Boolean = true
+        private set
+
     private var savedSnapshot: AudioControlSnapshot? = null
 
     fun isEmergencyCommunication(peerNumberOrChannel: String?): Boolean {
@@ -97,8 +111,54 @@ class CallProtectionPolicyEngine(
         return digitsOnly in emergencyNumbers
     }
 
+    @Synchronized
+    fun beginNewSession(sessionId: String) {
+        activeSessionId = sessionId
+        consentWithdrawn = false
+        remoteParticipantActive = true
+        savedSnapshot = null
+        currentState = ProtectionPolicyState.MONITORING
+    }
+
+    @Synchronized
+    fun onConsentWithdrawn(): ProtectionPolicyState {
+        consentWithdrawn = true
+        savedSnapshot = null
+        if (currentState != ProtectionPolicyState.TERMINATED_BY_USER &&
+            currentState != ProtectionPolicyState.TERMINATED_BY_POLICY
+        ) {
+            currentState = ProtectionPolicyState.TERMINATED_BY_USER
+        }
+        return currentState
+    }
+
+    @Synchronized
+    fun onRemoteParticipantLeft(): ProtectionPolicyState {
+        remoteParticipantActive = false
+        savedSnapshot = null
+        if (currentState != ProtectionPolicyState.TERMINATED_BY_USER &&
+            currentState != ProtectionPolicyState.TERMINATED_BY_POLICY
+        ) {
+            currentState = ProtectionPolicyState.TERMINATED_BY_USER
+        }
+        return currentState
+    }
+
+    @Synchronized
+    fun evaluateForSession(sessionId: String, input: PolicySignalInput): PolicyDecision {
+        if (sessionId != activeSessionId || consentWithdrawn || !remoteParticipantActive) {
+            return PolicyDecision(
+                state = currentState,
+                explanationText = "Ignored stale or closed session event ($sessionId)."
+            )
+        }
+        return evaluate(input)
+    }
+
+    @Synchronized
     fun evaluate(input: PolicySignalInput): PolicyDecision {
-        if (currentState == ProtectionPolicyState.TERMINATED_BY_USER ||
+        if (consentWithdrawn || !remoteParticipantActive ||
+            currentState == ProtectionPolicyState.TERMINATED_BY_USER ||
             currentState == ProtectionPolicyState.TERMINATED_BY_POLICY
         ) {
             return PolicyDecision(state = currentState)
@@ -145,18 +205,30 @@ class CallProtectionPolicyEngine(
             hasDeterministicHighRisk &&
             currentState != ProtectionPolicyState.USER_CONTINUED
         ) {
-            if (savedSnapshot == null && mediaController != null) {
-                savedSnapshot = mediaController.captureSnapshot()
-                mediaController.pauseMediaStream()
+            return try {
+                if (savedSnapshot == null && mediaController != null) {
+                    currentState = ProtectionPolicyState.PAUSING
+                    savedSnapshot = mediaController.captureSnapshot()
+                    mediaController.pauseMediaStream()
+                }
+                currentState = ProtectionPolicyState.PAUSED_FOR_SAFETY
+                PolicyDecision(
+                    state = currentState,
+                    warningBannerText = "Media paused for safety inspection: ${input.assessment.threatCategory}",
+                    explanationText = input.assessment.explanation,
+                    trustedContactAuthorized = hasCriticalCorroboratedRisk,
+                    cybercrimeDraft = buildIncidentDraft(input)
+                )
+            } catch (e: Exception) {
+                currentState = ProtectionPolicyState.ACTION_FAILED
+                PolicyDecision(
+                    state = ProtectionPolicyState.ACTION_FAILED,
+                    warningBannerText = "Media pause failed (${e.message ?: "SDK error"}). Keep manual hangup control ready.",
+                    explanationText = input.assessment.explanation,
+                    trustedContactAuthorized = hasCriticalCorroboratedRisk,
+                    cybercrimeDraft = buildIncidentDraft(input)
+                )
             }
-            currentState = ProtectionPolicyState.PAUSED_FOR_SAFETY
-            return PolicyDecision(
-                state = currentState,
-                warningBannerText = "Media paused for safety inspection: ${input.assessment.threatCategory}",
-                explanationText = input.assessment.explanation,
-                trustedContactAuthorized = hasCriticalCorroboratedRisk,
-                cybercrimeDraft = buildIncidentDraft(input)
-            )
         }
 
         // E1: Caution / clear non-technical warning on corroborated suspicious or high-risk evidence without forced media cutoff
@@ -176,19 +248,42 @@ class CallProtectionPolicyEngine(
         return PolicyDecision(state = currentState)
     }
 
+    @Synchronized
     fun onUserContinue(): ProtectionPolicyState {
+        if (currentState == ProtectionPolicyState.TERMINATED_BY_USER ||
+            currentState == ProtectionPolicyState.TERMINATED_BY_POLICY
+        ) {
+            return currentState
+        }
         if (currentState == ProtectionPolicyState.PAUSED_FOR_SAFETY) {
-            savedSnapshot?.let { snap ->
-                mediaController?.restoreMediaStream(snap)
+            try {
+                currentState = ProtectionPolicyState.RESUMING
+                savedSnapshot?.let { snap ->
+                    mediaController?.restoreMediaStream(snap)
+                }
+                savedSnapshot = null
+            } catch (_: Exception) {
+                currentState = ProtectionPolicyState.ACTION_FAILED
+                return currentState
             }
-            savedSnapshot = null
         }
         currentState = ProtectionPolicyState.USER_CONTINUED
         return currentState
     }
 
+    @Synchronized
     fun onUserTerminate(): ProtectionPolicyState {
-        mediaController?.terminateCallStream()
+        if (currentState == ProtectionPolicyState.TERMINATED_BY_USER ||
+            currentState == ProtectionPolicyState.TERMINATED_BY_POLICY
+        ) {
+            return currentState
+        }
+        currentState = ProtectionPolicyState.TERMINATING
+        try {
+            mediaController?.terminateCallStream()
+        } catch (_: Exception) {
+            // Still move to terminated user posture so call lifecycle never gets stuck open
+        }
         savedSnapshot = null
         currentState = ProtectionPolicyState.TERMINATED_BY_USER
         return currentState
