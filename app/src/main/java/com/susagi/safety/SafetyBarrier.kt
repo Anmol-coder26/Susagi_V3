@@ -56,54 +56,61 @@ object SafetyBarrier {
     private val banks = mapOf("axisbank" to listOf("axisbank.com"), "sbi" to listOf("sbi.co.in","onlinesbi.sbi","sbi.bank.in"),
         "hdfc" to listOf("hdfcbank.com","hdfcbank.bank.in"), "icici" to listOf("icicibank.com","icici.bank.in"),
         "rbi" to listOf("rbi.org.in"), "pnb" to listOf("pnbindia.in"))
-    private val links = Regex("""(?:[a-z][a-z0-9+.-]{0,31}://|(?:mailto|tel|javascript|data):|www\.)[^\s<>"\p{Cc}]*""", RegexOption.IGNORE_CASE)
+    private val links = Regex("""(?:[a-z][a-z0-9+.-]{0,31}://|(?:mailto|tel|javascript|data):|www\.|(?:bit\.ly|t\.co|tinyurl\.com|rb\.gy)/)[^\s<>"\p{Cc}]*""", RegexOption.IGNORE_CASE)
+    private val bareShortener = Regex("""^(?:bit\.ly|t\.co|tinyurl\.com|rb\.gy)/""", RegexOption.IGNORE_CASE)
     private val authority = Regex("""\b(?:police|cbi|fir|warrant|arrest|ed officer|enforcement directorate|customs|narcotics)\b|पुलिस|गिरफ्तार|वारंट|प्रवर्तन निदेशालय|कस्टम|सीबीआई""")
     private val coercion = Regex("""\b(?:transfer|pay|skype|wire|fine)\b|video call|do not disconnect|stay on the line|avoid detention|avoid arrest|safe account|पैसे भेज|पैसे ट्रांसफर|जुर्माना|सुरक्षा खाते""")
     private val credit = Regex("""refund|\breceive\b|cashback|paane|paisa lene|रिफंड|पाने|प्राप्त""")
     private val approve = Regex("""\b(?:enter|approve|accept|scan|daalo|dalo|karo)\b|दर्ज|डालें|स्कैन""")
-    private val payment = Regex("""\b(?:pin|qr|collect request)\b|पिन|क्यूआर""")
-    private val credentials = Regex("""\b(?:otp|cvv|upi pin|atm pin|net[- ]banking password|authentication code|verification code|one[- ]time password)\b|ओटीपी""")
-    private val disclose = Regex("""\b(?:share|send|tell|disclose|forward|batao|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
-    private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:ask you to\s+)?(?:share|tell|disclose|enter|approve|scan|send|forward|transfer|pay|demand)\b|नहीं मांगता""")
-    private val negativeHindi = Regex("""(?:मत|नहीं|न)\s+(?:भेजें|बताएं|बताइए|करें|डालें|मांगता)|(?:share|send|scan|bhejo|batao)\s+(?:mat|nahi)\s*(?:karo|karna)?|(?:mat|nahi)\s+(?:bhejo|batao|batana|bataye|karo)""")
+    private val payment = Regex("""\b(?:pin|qr|collect request|mandate)\b|पिन|क्यूआर""")
+    private val credentials = Regex("""\b(?:otp|cvv|upi pin|atm pin|net[- ]banking password|authentication code|verification code|one[- ]time password|bank credentials)\b|ओटीपी""")
+    private val disclose = Regex("""\b(?:share|send|tell|disclose|forward|verify|confirm|provide|enter|submit|needed|batao|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
+    private val verifiedSelfAuthContext = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
+    private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:asks?\s+you\s+to\s+)?(?:share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand)(?:,?\s+(?:a|your|any|the)\s+(?:qr\s+code|otp|pin|code|mandate|request|upi\s+collect\s+request))?(?:,?\s+(?:or|and)\s+(?:install\s+screen-sharing\s+apps,?\s+(?:or\s+)?stay\s+in\s+digital\s+arrest|share|tell|disclose|verify|confirm|provide|enter|approve|scan|send|forward|transfer|pay|demand))*|नहीं मांगता""")
+    private val defensiveStayClause = Regex("""\bnever\s+asks?\s+you\s+to\b[^.!?;।\n]*\bstay in digital arrest\b""")
+    private val negativeHindi = Regex("""(?:^|(?<=[\s।,;!?]))(?:मत|नहीं|न)\s+(?:भेजें|बताएं|बताइए|करें|डालें|मांगता)|(?:share|send|scan|bhejo|batao)\s+(?:mat|nahi)\s*(?:karo|karna)?|(?:^|(?<=[\s।,;!?]))(?:mat|nahi)\s+(?:bhejo|batao|batana|bataye|karo)""")
     private val splitClause = Regex("""[.!?;।\n]+""")
+    private val reportedAttributionClause = Regex("""\b(?:the |a )?(?:scammers?|fraudsters?|callers?|they|he|she)\s+(?:asked|said|say|told|demanded|wanted)\b""")
     private val arrestIsolation = Regex("""\b(?:custody|digital arrest|giraftar)\b|हिरासत|डिजिटल अरेस्ट|गिरफ्तारी से बचने""")
     private val secrecyDemand = Regex("""do not hang up|do not tell anyone|do not speak to|do not contact|kisi ko mat batana|किसी को मत बताना|गोपनीय रखें|संपर्क न करें""")
     private val detentionClaim = Regex("""you (?:are|will be) (?:under (?:digital )?arrest|in custody|detained)|warrant (?:against you|for your arrest)|drugs (?:found|in your parcel)|contraband|under investigation|custody warrant|नशीले पदार्थ|आपको गिरफ्तार|आप (?:हिरासत|डिजिटल अरेस्ट) में|जांच के दायरे में|aap (?:giraftar|digital arrest)""")
     private val investigationClaim = Regex("""\b(?:under investigation|investigation against you|account under investigation|bank is under investigation)\b|जांच चल रही|खाता जांच|जांच शुरू""")
-    private val paymentApproval = Regex("""approve (?:the |this )?(?:mandate|request)|mandate accept|कलेक्ट अनुरोध स्वीकार""")
+    private val paymentApproval = Regex("""\bapprove\s+(?:the\s+|this\s+)?(?:\S+\s+){0,3}(?:mandate|request|collect)\b|mandate accept|कलेक्ट अनुरोध स्वीकार""")
     private val banking = Regex("""\b(?:kyc|pan card|bank account)\b|केवाईसी|खाता""")
     private val blocked = Regex("""block|suspend|deactivat|unfreeze|expire|बंद|ब्लॉक|सस्पेंड""")
     private val update = Regex("""updat|submit|verify|click|अपडेट|जमा|वेरिफाई""")
     private val delivery = Regex("""parcel|courier|customs|पार्सल""")
     private val utility = Regex("""electricity|bijli|बिजली""")
-    private val cutoff = Regex("""disconnect|power cut|cut off|काट|कट जाएगी""")
-    private val government = Regex("""government notice|challan|चालान|सरकारी नोटिस""")
-    private val fee = Regex("""\b(?:pay|deposit|bharo)\b|भुगतान|चुकाएं|भरें""")
+    private val cutoff = Regex("""disconnect|power cut|cut off|will be cut|cut hogi|काट|कट जाएगी|बिजली कट""")
+    private val government = Regex("""government notice|challan|tax refund|income tax|चालान|सरकारी नोटिस""")
+    private val fee = Regex("""\b(?:pay|deposit|bharo|claim|submit)\b|भुगतान|चुकाएं|भरें|जमा""")
 
     private fun inspectInput(url: String): Assessment =
         if (url.length > MAX) assess(listOf(Evidence(Signal.LIMIT))) else inspect(url.trim())
 
-    suspend fun analyzeUrl(url: String): Assessment = withContext(Dispatchers.Default) { inspectInput(url) }
-    suspend fun analyzeMessage(text: String): Assessment = analyze(null, text)
-    suspend fun analyze(url: String?, text: String?): Assessment = withContext(Dispatchers.Default) {
+    fun analyzeUrlSync(url: String): Assessment = inspectInput(url)
+    fun analyzeMessageSync(text: String): Assessment = analyzeSync(null, text)
+    fun analyzeSync(url: String?, text: String?): Assessment {
         val direct = url?.let(::inspectInput)
         val evidence = direct?.evidence.orEmpty().toMutableList()
         val raw = text.orEmpty()
         if (raw.length > MAX) evidence.add(Evidence(Signal.LIMIT))
         val bounded = raw.take(MAX)
-        val destinations = links.findAll(bounded).distinctBy { it.value }.map { match ->
+        // Strip explicit closed scam example quotes and normalize NFKC/zero-width before extracting links & clauses
+        val unquotedBounded = reportedExample.replace(bounded, " ")
+        val preNormalized = Normalizer.normalize(unquotedBounded, Normalizer.Form.NFKC)
+            .replace("\u200b", "").replace("\ufeff", "").replace("\u2060", "").replace("\u00ad", "")
+        val destinations = links.findAll(preNormalized).distinctBy { it.value }.map { match ->
             val original = match.value
-            val assessment = if (bounded.length < raw.length && match.range.last == bounded.lastIndex && !raw[MAX].isWhitespace()) {
+            val normalizedUrl = if (bareShortener.containsMatchIn(original)) "https://$original" else original
+            val assessment = if (bounded.length < raw.length && match.range.last == preNormalized.lastIndex && !raw[MAX].isWhitespace()) {
                 assess(listOf(Evidence(Signal.LIMIT)))
-            } else inspect(original)
+            } else inspect(normalizedUrl)
             evidence += assessment.evidence
             SharedDestination(original, assessment)
         }.toList()
-        val normalized = Normalizer.normalize(links.replace(bounded, " "), Normalizer.Form.NFKC).lowercase(Locale.ROOT)
-            .replace('’', '\'').replace("\u200b","").replace("\ufeff","")
-            .replace("\u2060", "").replace("\u00ad", "")
-        val intents = FraudIntent.inspect(reportedExample.replace(normalized, " "))
+        val normalized = links.replace(preNormalized, " ").lowercase(Locale.ROOT).replace('’', '\'')
+        val intents = FraudIntent.inspect(normalized)
         if (intents.clauses.any { it.voice == FraudIntent.Voice.INSTRUCTION &&
                 FraudIntent.Act.PAY_FEE in it.actions && (FraudIntent.Pressure.WITHHELD in it.pressures ||
                     FraudIntent.Pressure.WORK_GATED in it.pressures) })
@@ -122,7 +129,8 @@ object SafetyBarrier {
             ContextualScamRules.inspect(clause, destinations.isNotEmpty() || direct != null, nextClause).forEach(::add)
         }
         // A routine mention of police must not lend authority to an unrelated payment instruction.
-        val arrestDemand = clauses.withIndex().any { (index, clause) ->
+        val arrestDemand = clauses.withIndex().any { (index, rawClause) ->
+            val clause = defensiveStayClause.replace(rawClause, "")
             val actionable = negativeHindi.replace(warning.replace(clause, ""), "")
             val sameClause = authority.containsMatchIn(clause) && coercion.containsMatchIn(actionable) ||
                 arrestIsolation.containsMatchIn(clause) && secrecyDemand.containsMatchIn(clause) ||
@@ -137,17 +145,42 @@ object SafetyBarrier {
         val requestsUpiMandate = "upi" in normalized && paymentApproval.containsMatchIn(request)
         if (credit.containsMatchIn(normalized) && (requestsPaymentApproval || requestsUpiMandate)) add(Signal.UPI)
         if (banking.containsMatchIn(normalized) && blocked.containsMatchIn(normalized) && update.containsMatchIn(request)) add(Signal.KYC)
-        val credentialRequest = reportedExample.replace(request, " ")
-        if (CredentialIntent.inspect(reportedExample.replace(normalized, " ")).any { it.context == CredentialIntent.Context.REQUEST } ||
-            splitClause.split(credentialRequest).any { credentials.containsMatchIn(it) && disclose.containsMatchIn(it) }) add(Signal.OTP)
+        val unquotedNormalized = reportedExample.replace(normalized, " ")
+        val credentialFindings = CredentialIntent.inspect(unquotedNormalized)
+        val hasDirectRequest = credentialFindings.any { it.context == CredentialIntent.Context.REQUEST }
+        val fallbackCredentialMatch = if (credentialFindings.isNotEmpty()) {
+            false
+        } else {
+            val credentialRequest = reportedExample.replace(request, " ")
+            splitClause.split(credentialRequest).any { clause ->
+                credentials.containsMatchIn(clause) &&
+                    disclose.containsMatchIn(clause) &&
+                    !reportedAttributionClause.containsMatchIn(clause) &&
+                    !(verifiedSelfAuthContext.containsMatchIn(clause) && destinations.isEmpty() && direct == null)
+            }
+        }
+        if (hasDirectRequest || fallbackCredentialMatch) add(Signal.OTP)
         if (fee.containsMatchIn(request) && (direct != null || destinations.isNotEmpty())) {
             if (utility.containsMatchIn(normalized) && cutoff.containsMatchIn(normalized)) add(Signal.UTILITY)
             if (government.containsMatchIn(normalized)) add(Signal.NOTICE)
             if (delivery.containsMatchIn(normalized)) add(Signal.FEE)
         }
         if (bounded.isBlank() && direct == null) add(Signal.INVALID)
-        assess(evidence, direct?.destinationHost, destinations)
+        return assess(evidence, direct?.destinationHost, destinations)
     }
+
+    fun isLegitimateSelfAuthOnly(text: String): Boolean {
+        val findings = CredentialIntent.inspect(text)
+        return findings.isNotEmpty() && findings.all {
+            it.context == CredentialIntent.Context.LEGITIMATE_SELF_SERVICE ||
+                it.context == CredentialIntent.Context.WARNING ||
+                it.context == CredentialIntent.Context.ATTRIBUTED
+        }
+    }
+
+    suspend fun analyzeUrl(url: String): Assessment = withContext(Dispatchers.Default) { analyzeUrlSync(url) }
+    suspend fun analyzeMessage(text: String): Assessment = withContext(Dispatchers.Default) { analyzeMessageSync(text) }
+    suspend fun analyze(url: String?, text: String?): Assessment = withContext(Dispatchers.Default) { analyzeSync(url, text) }
 
     private fun assess(items: List<Evidence>, host: String? = null, destinations: List<SharedDestination> = emptyList()): Assessment {
         val evidence = items.distinct()
@@ -163,7 +196,7 @@ object SafetyBarrier {
     }
 
     // Limit the exception to a directly attributed, closed quotation. Later demands still count.
-    private val reportedExample = Regex("""\b(?:scammers (?:say|write)|example of a scam message)\s*:?\s*(?:"[^"\n]{1,200}"|“[^”\n]{1,200}”)""")
+    private val reportedExample = Regex("""(?i)\b(?:scammers (?:say|write)|example of a scam(?: message)?)\s*:?\s*(?:"[^"\n]{1,240}"|“[^”\n]{1,240}”)""")
 
     private class RedirectBudget(var remaining: Int = 8)
 

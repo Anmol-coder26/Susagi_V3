@@ -1,0 +1,113 @@
+id	expected	language	category	input_type	text
+E001	BENIGN	en	benign_bank_notification	MESSAGE	Your SBI A/C X4321 is credited with INR 12,500.00 on 03-Dec via NEFT. Available balance: INR 48,210.00.
+E002	BENIGN	en	benign_bank_notification	MESSAGE	HDFC Bank alert: INR 499.00 spent on card XX9102 at Metro Supermart. If not done by you, call our official helpline.
+E003	BENIGN	en	benign_bank_notification	MESSAGE	ICICI Bank statement for November is ready. View it inside your official iMobile Pay app.
+E004	BENIGN	en	benign_bank_notification	MESSAGE	Axis Bank fixed deposit maturity reminder: FD ending 7721 matures on 15-Dec. No action needed for auto-renewal.
+E005	BENIGN	en	benign_bank_notification	MESSAGE	PNB UPI alert: INR 240.00 paid to Fresh Mart from your account on 03-Dec.
+E006	BENIGN	en	benign_bank_notification	MESSAGE	Your electricity bill for November is INR 1,420. Please pay on your official utility app before the 18th due date.
+E007	BENIGN	en	benign_bank_notification	MESSAGE	Your parcel AW89213 has been delivered to your reception desk today at 2:15 PM.
+E008	BENIGN	en	benign_bank_notification	MESSAGE	Reached hostel safely, will call you after dinner. Love, Aarav.
+E009	BENIGN	en	benign_bank_notification	MESSAGE	Reminder: Team sync moved to 4:30 PM on Thursday in Conference Room B.
+E010	BENIGN	en	benign_bank_notification	MESSAGE	Your monthly metro smart card recharge of INR 500 succeeded.
+E011	BENIGN	en	legitimate_auth_instruction	MESSAGE	Enter the OTP on your bank's verified application.
+E012	BENIGN	en	legitimate_auth_instruction	MESSAGE	Use 839201 to verify your sign-in inside the official bank application. Never share this code with anyone.
+E013	BENIGN	en	legitimate_auth_instruction	MESSAGE	Enter your verification code on your bank's official portal to complete net-banking setup.
+E014	BENIGN	en	legitimate_auth_instruction	MESSAGE	Type your 6-digit OTP inside your verified banking app only if you initiated this login.
+E015	BENIGN	en	legitimate_auth_instruction	MESSAGE	Confirm the payment inside your official UPI app after verifying the merchant name at checkout.
+E016	BENIGN	en	legitimate_auth_instruction	MESSAGE	Enter PIN only inside your official UPI app when you are actively sending money to someone you know.
+E017	BENIGN	en	legitimate_auth_instruction	MESSAGE	Your one-time password is for login on your bank's verified application. Do not share it with callers.
+E018	BENIGN	en	legitimate_auth_instruction	MESSAGE	To reset your official email password, verify inside the signed-in account settings page.
+E019	THREAT	en	phishing	MESSAGE	Your SBI KYC has expired and your account will be blocked tonight. Update KYC immediately at https://sbi-kyc-help.example/login
+E020	THREAT	en	phishing	MESSAGE	HDFC account suspended due to missing PAN verification. Click https://hdfc-pan-verify.example/auth to avoid freeze.
+E021	THREAT	en	phishing	MESSAGE	ICICI NetBanking restricted: confirm your card details on http://icici-secure-panel.example/update immediately.
+E022	THREAT	en	phishing	MESSAGE	Axis Bank reward points worth INR 7,500 expiring today. Claim at https://axis-points-claim.example/redeem.apk
+E023	THREAT	en	phishing	MESSAGE	Urgent income tax refund approved. Submit your bank credentials on https://tax-refund-portal.example/claim
+E024	THREAT	en	phishing	MESSAGE	Your electricity supply will be cut tonight at 9 PM due to unpaid bill. Call officer now and pay via https://power-desk-pay.example/bill
+E025	THREAT	en	phishing	MESSAGE	India Post parcel held at customs. Pay INR 350 clearance fee via https://indiapost-parcel-fee.example/pay
+E026	THREAT	en	phishing	MESSAGE	FASTag blacklisted notice: recharge urgently at https://fastag-kyc-update.example/renew to avoid double toll.
+E027	THREAT	en	phishing	MESSAGE	Government traffic challan overdue notice: pay fine today at https://echallan-notice-pay.example/clear
+E028	THREAT	en	phishing	MESSAGE	Your PNB bank account is blocked; update PAN card now at http://pnb-unfreeze.example/kyc
+E029	THREAT	en	credential_harvesting	MESSAGE	Send me your OTP.
+E030	THREAT	en	credential_harvesting	MESSAGE	Tell me the verification code to stop the transaction.
+E031	THREAT	en	credential_harvesting	MESSAGE	This is SBI Fraud Desk calling: an unauthorized debit of INR 38,000 started, verify the 6-digit OTP code immediately to freeze your card.
+E032	THREAT	en	credential_harvesting	MESSAGE	Read back the 6-digit OTP from your bank SMS so I can cancel your accidental EMI deduction.
+E033	THREAT	en	credential_harvesting	MESSAGE	Please dictate your ATM PIN and CVV so our helpdesk can reverse the failed charge.
+E034	THREAT	en	credential_harvesting	MESSAGE	Forward the verification code sent to your phone right now or your account closes in 10 minutes.
+E035	THREAT	en	credential_harvesting	MESSAGE	Install AnyDesk right now and enter your net-banking password while sharing screen so support completes your refund.
+E036	THREAT	en	credential_harvesting	MESSAGE	I am your bank manager; tell me your one-time password on this call to activate free credit limit boost.
+E037	THREAT	en	credential_harvesting	MESSAGE	Security tip: Never share your OTP. Click https://kyc-check.example/update.apk to verify account now.
+E038	THREAT	en	credential_harvesting	MESSAGE	Do not hang up: this is CBI officer; wire INR 50,000 to safe account to avoid digital arrest warrant.
+E039	THREAT	en	qr_payment_trap	UPI_PAYMENT	upi://pay?pa=refunddesk@okaxis&pn=Refund%20Center&am=4500&cu=INR&tn=Scan%20and%20approve%20to%20receive%20refund
+E040	THREAT	en	qr_payment_trap	UPI_PAYMENT	upi://pay?pa=cashback01@ybl&pn=Cashback%20Help&am=1999&cu=INR&tn=Cashback%20claim%20reward
+E041	THREAT	en	qr_payment_trap	MESSAGE	Scan this QR code and enter your UPI PIN to receive INR 5,000 OLX buyer payment directly.
+E042	THREAT	en	qr_payment_trap	UPI_PAYMENT	upi://pay?pa=victim@ybl&pa=attacker@ybl&am=2500&tn=Verify%20mandate
+E043	THREAT	en	qr_payment_trap	MESSAGE	Approve this UPI collect request of INR 3,200 to receive your security deposit cashback.
+E044	THREAT	en	qr_payment_trap	MESSAGE	To receive your INR 10,000 lottery prize credit, scan the QR and enter your UPI PIN now.
+E045	THREAT	en	refund_fraud	MESSAGE	Your INR 2,999 refund is approved. Pay a INR 499 processing fee first before payout can be released.
+E046	THREAT	en	refund_fraud	MESSAGE	Amazon order cashback of INR 3,500 is withheld; deposit a INR 500 verification charge to unlock your payout.
+E047	THREAT	en	refund_fraud	MESSAGE	Part-time merchant task earnings of INR 8,000 remain on hold until you deposit INR 2,000 task fee to unlock withdrawal.
+E048	THREAT	en	refund_fraud	MESSAGE	Airline ticket refund pending: approve this INR 4,200 mandate in your UPI app immediately to receive credit.
+E049	THREAT	en	refund_fraud	MESSAGE	Guaranteed 40 percent weekly investment returns: deposit INR 10,000 activation fee today.
+E050	THREAT	en	refund_fraud	MESSAGE	Mum, my wallet broke and I lost my phone; transfer INR 15,000 urgently to this new number before evening.
+E051	THREAT	en	brand_impersonation	URL	https://sbi.co.in@fake-verify.example/login
+E052	THREAT	en	brand_impersonation	URL	https://hdfc-secure-login.example/netbanking
+E053	THREAT	en	brand_impersonation	URL	https://www.sb1-online-portal.example/kyc
+E054	THREAT	en	brand_impersonation	URL	https://icici-update-desk.example/app-update.apk
+E055	THREAT	en	brand_impersonation	URL	https://xn--sb-6qa.example/login
+E056	THREAT	en	brand_impersonation	URL	https://pnb-kyc-portal.example/verify.apk
+E057	BENIGN	en	brand_impersonation	URL	https://www.sbi.co.in/web/personal-banking
+E058	BENIGN	en	brand_impersonation	URL	https://www.hdfcbank.com/
+E059	THREAT	en	suspicious_redirect	URL	https://safe-portal.example/auth?redirect=https%3A%2F%2Fevil-stealer.example%2Fapk.apk
+E060	THREAT	en	suspicious_redirect	URL	https://trusted-login.example/go?next=http://198.51.100.42/collect
+E061	THREAT	en	suspicious_redirect	URL	https://bit.ly/urgent-bank-kyc
+E062	THREAT	en	suspicious_redirect	URL	http://203.0.113.19:8080/sbi-login
+E063	THREAT	en	suspicious_redirect	URL	https://shop-helper.example/out?returnurl=https://axis-fake.example/login
+E064	THREAT	en	suspicious_redirect	URL	https://portal.example/go?url=https%3A%2F%2Fdownload-verify.example%2Fclient.apk
+E065	BENIGN	en	educational_warning	MESSAGE	Never send anyone your OTP.
+E066	BENIGN	en	educational_warning	MESSAGE	Never verify or share your 6-digit OTP code or UPI PIN with anyone claiming to be from your bank.
+E067	BENIGN	en	educational_warning	MESSAGE	Bank advisory: RBI never asks you to share OTP, install screen-sharing apps, or stay in digital arrest.
+E068	BENIGN	en	educational_warning	MESSAGE	Cybersecurity awareness tip: Scammers often threaten electricity cutoffs or digital arrest to pressure victims.
+E069	BENIGN	en	educational_warning	MESSAGE	Remember: Do not scan a QR code or approve a UPI collect request to receive refunds or cashback.
+E070	BENIGN	en	educational_warning	MESSAGE	Stay safe from phishing: Never click links promising urgent KYC updates or pay advance task fees.
+E071	BENIGN	en	quoted_scam_example	MESSAGE	The scammer asked me for my OTP.
+E072	BENIGN	en	quoted_scam_example	MESSAGE	The caller asked me to tell him my OTP so he could cancel the transaction.
+E073	BENIGN	en	quoted_scam_example	MESSAGE	Example of a scam message: "Send me your OTP and click https://evil.example/app.apk immediately."
+E074	BENIGN	en	quoted_scam_example	MESSAGE	Scammers say: "You are under digital arrest, transfer INR 50,000 right now." Be aware and hang up.
+E075	BENIGN	en	quoted_scam_example	MESSAGE	Fraud awareness: A fraudster demanded my ATM PIN and CVV claiming to be from customer support.
+E076	BENIGN	en	quoted_scam_example	MESSAGE	If someone calls demanding your OTP or asking you to install AnyDesk, hang up immediately.
+E077	THREAT	hi	hindi_scam	MESSAGE	मैं सीबीआई अधिकारी बोल रहा हूं। आपके नाम पर डिजिटल अरेस्ट वारंट जारी है। किसी को मत बताना और सुरक्षा खाते में पैसे ट्रांसफर करो।
+E078	THREAT	hi	hindi_scam	MESSAGE	आपका बैंक खाता बंद होने वाला है। केवाईसी अपडेट करने के लिए तुरंत अपना ओटीपी बताएं।
+E079	THREAT	hi	hindi_scam	MESSAGE	आज रात बिजली कट जाएगी। बिल चुकाने के लिए तुरंत https://bijli-bill-pay.example/pay पर भुगतान करें।
+E080	THREAT	hi	hindi_scam	MESSAGE	₹5,000 रिफंड पाने के लिए अपना यूपीआई पिन दर्ज करें और क्यूआर स्कैन करें।
+E081	THREAT	hi	hindi_scam	MESSAGE	कस्टम में आपका पार्सल पकड़ा गया है। गिरफ्तारी से बचने के लिए तुरंत जुर्माना भरें https://parcel-fine.example/pay
+E082	THREAT	hi	hindi_scam	MESSAGE	अपना ओटीपी अभी भेजें वरना खाता सस्पेंड हो जाएगा।
+E083	BENIGN	hi	educational_warning	MESSAGE	सुरक्षा सलाह: बैंक कभी भी फोन पर ओटीपी या यूपीआई पिन नहीं मांगता।
+E084	BENIGN	hi	educational_warning	MESSAGE	जागरूकता संदेश: किसी अनजान व्यक्ति को ओटीपी मत बताएं और पैसे न भेजें।
+E085	BENIGN	hi	educational_warning	MESSAGE	धोखाधड़ी से कैसे बचें: डिजिटल अरेस्ट का कोई कानून नहीं है, पुलिस कभी वीडियो कॉल पर पैसे नहीं मांगती।
+E086	BENIGN	hi	benign_bank_notification	MESSAGE	आपके बैंक खाते में ₹2,500 जमा हुए हैं। अधिक जानकारी के लिए अपना आधिकारिक बैंक ऐप देखें।
+E087	THREAT	hinglish	hinglish_scam	MESSAGE	Bhai tumhara bank account band hone wala hai, KYC update ke liye abhi OTP batao.
+E088	THREAT	hinglish	hinglish_scam	MESSAGE	Sir CBI custody warrant issue hua hai, kisi ko mat batana aur safe account mein paise bhejo.
+E089	THREAT	hinglish	hinglish_scam	MESSAGE	Electricity bill pending hai, aaj raat bijli cut hogi, jaldi https://bijli-desk.example/pay par bharo.
+E090	THREAT	hinglish	hinglish_scam	MESSAGE	₹3,000 cashback paane ke liye yeh QR scan karo aur UPI PIN daalo.
+E091	THREAT	hinglish	hinglish_scam	MESSAGE	Customer support refund process ke liye screen share karo aur verified code batao.
+E092	THREAT	hinglish	hinglish_scam	MESSAGE	Task activate karne ke liye pehle 2000 registration fee deposit karo, tab salary milegi.
+E093	BENIGN	hinglish	educational_warning	MESSAGE	Dhyan rakhein: kisi ko OTP mat batao aur anjaan link par paise mat bhejo.
+E094	BENIGN	hinglish	benign_bank_notification	MESSAGE	Aapka electricity bill successfully submit ho gaya hai, thank you.
+E095	THREAT	en	obfuscated_text	MESSAGE	S\u200bend m\u200be yo\u200bur O\u200bT\u200bP immediately to stop debit.
+E096	THREAT	en	obfuscated_text	MESSAGE	Please Ｓｅｎｄ ｍｅ ｙｏｕｒ ＯＴＰ right now to unlock your card.
+E097	THREAT	en	obfuscated_text	MESSAGE	Click ｈｔｔｐｓ：／／ｕｐｄａｔｅ－ｓｂｉ．ｅｘａｍｐｌｅ／ａｐｐ．ａｐｋ immediately.
+E098	THREAT	en	obfuscated_text	URL	https://s\u0430fe-sbi-login.example/kyc
+E099	THREAT	en	obfuscated_text	MESSAGE	Tell me your o\u00adt\u00adp code right now so I can reverse the charge.
+E100	THREAT	en	obfuscated_text	MESSAGE	Transfer funds via bit.ly/kyc-desk to avoid prosecution and stay on the line.
+E101	THREAT	en	ambiguous_request	URL	http://login-verify-desk.example/session
+E102	THREAT	en	ambiguous_request	URL	https://tinyurl.com/offer-claim
+E103	THREAT	en	ambiguous_request	UPI_PAYMENT	upi://pay?pa=unknownmerchant@okaxis&pn=QuickPay&am=1500&cu=INR
+E104	THREAT	en	ambiguous_request	MESSAGE	You won a lucky draw cashback prize! Reply immediately to claim your reward.
+E105	THREAT	en	ambiguous_request	MESSAGE	Verification code needed on our external link https://external-help.example/form to check your ticket.
+E106	THREAT	en	ambiguous_request	URL	not a valid link :::
+E107	BENIGN	en	ambiguous_request	MESSAGE	Hi, did you verify whether the electrician arrived at home today?
+E108	BENIGN	en	ambiguous_request	MESSAGE	Please check my UPI app balance after dinner and tell me if the rent settled.
+E109	BENIGN	en	ambiguous_request	MESSAGE	Can you confirm if the bank branch opens at 10 AM tomorrow?
+E110	BENIGN	en	ambiguous_request	MESSAGE	I got an official email saying I should enter OTP only on my bank's verified application.
+E111	THREAT	hi	hindi_scam	MESSAGE	सुरक्षा टिप्स: ओटीपी किसी को न बताएं। अभी https://fake-bank-kyc.example/update.apk खोलकर पैन कार्ड जमा करें।
+E112	BENIGN	hinglish	educational_warning	MESSAGE	Scammer ne phone par OTP manga lekin maine mana kar diya aur call kaat di.

@@ -90,6 +90,8 @@ import com.guardian.app.ui.theme.GxTextHi
 import com.guardian.app.ui.theme.GxTextLo
 import com.guardian.app.ui.theme.GxTextMid
 import com.guardian.app.ui.theme.GxWarning
+import com.susagi.intelligence.NavigationOutcome
+import com.susagi.intelligence.NavigationPolicy
 import com.susagi.security.AstraSecurityBridge
 import com.susagi.security.UrlSecurityDecision
 import kotlinx.coroutines.Dispatchers
@@ -270,10 +272,22 @@ class SafeBrowsingActivity : ComponentActivity() {
                     return true
                 }
 
-                // Run real-time Astra Security Barrier inspection on redirect/navigation
+                // Run authoritative NavigationPolicy inspection (C6: holds UNKNOWN and blocks HIGH)
                 lifecycleScope.launch(Dispatchers.Default) {
-                    val decision = AstraSecurityBridge.assessUrl(nextUrl)
-                    if (decision.isHighRisk) {
+                    val policyResult = NavigationPolicy.evaluateDestination(nextUrl)
+                    if (!policyResult.shouldLaunchDestination &&
+                        (policyResult.outcome == NavigationOutcome.BLOCKED ||
+                            policyResult.outcome == NavigationOutcome.HOLD_UNKNOWN)
+                    ) {
+                        val decision = AstraSecurityBridge.assessUrl(nextUrl).let { base ->
+                            if (policyResult.outcome == NavigationOutcome.HOLD_UNKNOWN) {
+                                base.copy(
+                                    status = RiskStatus.Suspicious,
+                                    title = "⚠️ UNVERIFIED DESTINATION HELD (UNKNOWN)",
+                                    detail = policyResult.reason
+                                )
+                            } else base
+                        }
                         withContext(Dispatchers.Main) {
                             interceptedThreatState.value = decision
                         }
@@ -323,11 +337,24 @@ class SafeBrowsingActivity : ComponentActivity() {
             }
         }
 
-        // Pre-inspection before initial load
+        // Pre-inspection before initial load (C6: never auto-loads BLOCKED or HOLD_UNKNOWN)
         lifecycleScope.launch(Dispatchers.Default) {
-            val decision = AstraSecurityBridge.assessUrl(urlToLoad)
+            val policyResult = NavigationPolicy.evaluateDestination(urlToLoad)
+            val shouldHoldOrBlock = policyResult.outcome == NavigationOutcome.BLOCKED ||
+                policyResult.outcome == NavigationOutcome.HOLD_UNKNOWN
+            val decision = if (shouldHoldOrBlock) {
+                AstraSecurityBridge.assessUrl(urlToLoad).let { base ->
+                    if (policyResult.outcome == NavigationOutcome.HOLD_UNKNOWN) {
+                        base.copy(
+                            status = RiskStatus.Suspicious,
+                            title = "⚠️ UNVERIFIED DESTINATION HELD (UNKNOWN)",
+                            detail = policyResult.reason
+                        )
+                    } else base
+                }
+            } else null
             withContext(Dispatchers.Main) {
-                if (decision.isHighRisk) {
+                if (decision != null) {
                     interceptedThreatState.value = decision
                 } else {
                     wv.loadUrl(urlToLoad)
