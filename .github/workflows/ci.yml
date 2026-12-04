@@ -100,7 +100,7 @@ jobs:
       - name: Run JVM unit tests, Android Lint, Debug APK & AndroidTest APK build
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace
 
-      - name: Summarize JVM unit test counts visibly
+      - name: Summarize JVM unit test counts & failures visibly
         if: always()
         run: |
           python3 - <<'PY'
@@ -109,10 +109,22 @@ jobs:
           if not files:
               print("::error::NOT_EXECUTED: No JVM unit test XML results found.")
               sys.exit(1)
-          tests = sum(int(ET.parse(f).getroot().attrib.get("tests", 0)) for f in files)
-          failures = sum(int(ET.parse(f).getroot().attrib.get("failures", 0)) for f in files)
-          errors = sum(int(ET.parse(f).getroot().attrib.get("errors", 0)) for f in files)
-          skipped = sum(int(ET.parse(f).getroot().attrib.get("skipped", 0)) for f in files)
+          tests = failures = errors = skipped = 0
+          for f in files:
+              root = ET.parse(f).getroot()
+              tests += int(root.attrib.get("tests", 0))
+              failures += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+              for tc in root.findall("testcase"):
+                  fail = tc.find("failure")
+                  err = tc.find("error")
+                  node = fail if fail is not None else err
+                  if node is not None:
+                      cls = tc.attrib.get("classname", "")
+                      name = tc.attrib.get("name", "")
+                      msg = (node.attrib.get("message", "") or (node.text or "")[:300]).replace("\n", " ")
+                      print(f"::error::UNIT_TEST_FAIL {cls}.{name}: {msg}")
           print(f"::notice::JVM_UNIT_TESTS suites={len(files)} tests={tests} failures={failures} errors={errors} skipped={skipped}")
           if tests == 0 or failures > 0 or errors > 0:
               sys.exit(1)
