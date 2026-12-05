@@ -48,7 +48,8 @@ data class AuthorizationContext(
     val retainIncidentEvidenceAllowed: Boolean = false,
     val pauseInAppCallAllowed: Boolean = false,
     val remoteInferenceAllowed: Boolean = false,
-    val revoked: Boolean = false
+    val revoked: Boolean = false,
+    val researchModeExperimental: Boolean = false
 )
 
 data class CentralActionRequest(
@@ -163,70 +164,77 @@ class CentralProtectiveActionPolicy(
             CentralActionType.SHOW_WARNING, CentralActionType.WARN_USER ->
                 finish(true, "LOW_PRIVILEGE_WARNING_ALLOWED")
 
-            CentralActionType.HOLD_NAVIGATION, CentralActionType.BLOCK_NAVIGATION -> {
-                if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled) {
-                    finish(false, "EXPLICIT_PROTECTION_CONSENT_REQUIRED", confirm = true)
-                } else if (request.destinationOrRecipientRef.isNullOrBlank()) {
-                    finish(false, "CANONICAL_DESTINATION_REQUIRED")
-                } else if (request.riskBand != Risk.HIGH && request.riskBand != Risk.UNKNOWN) {
-                    finish(false, "RISK_SUFFICIENCY_NOT_MET:${request.riskBand.name}")
-                } else {
-                    finish(true, "AUTHORIZED_${request.actionType.name}")
-                }
-            }
-
-            CentralActionType.PAUSE_CALL -> {
-                if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled) {
-                    finish(false, "EXPLICIT_CALL_PAUSE_CONSENT_REQUIRED", confirm = true)
-                } else if (request.riskBand != Risk.HIGH) {
-                    finish(false, "PAUSE_REQUIRES_HIGH_RISK")
-                } else {
-                    finish(true, "AUTHORIZED_PAUSE_CALL")
-                }
-            }
-
-            CentralActionType.RESUME_CALL -> {
-                if (!ctx.userConfirmedAction) {
-                    finish(false, "USER_CONFIRMATION_REQUIRED_TO_RESUME", confirm = true)
-                } else {
-                    finish(true, "AUTHORIZED_RESUME_CALL")
-                }
-            }
-
-            CentralActionType.END_CALL -> {
-                if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled || !ctx.strictTerminationOptIn) {
-                    finish(false, "STRICT_CALL_TERMINATION_OPT_IN_REQUIRED", confirm = true)
-                } else if (request.riskBand != Risk.HIGH || request.evidenceIds.size < 2) {
-                    finish(false, "STRICT_END_REQUIRES_CORROBORATED_MULTI_EVIDENCE")
-                } else {
-                    finish(true, "AUTHORIZED_END_CALL")
-                }
-            }
-
-            CentralActionType.SEND_TRUSTED_ALERT -> {
-                if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled || !ctx.recipientVerified) {
-                    finish(false, "TRUSTED_CONTACT_OPT_IN_AND_VERIFICATION_REQUIRED", confirm = true)
-                } else if (request.destinationOrRecipientRef.isNullOrBlank()) {
-                    finish(false, "VERIFIED_RECIPIENT_ID_REQUIRED")
-                } else if (request.riskBand != Risk.HIGH) {
-                    finish(false, "ALERT_REQUIRES_HIGH_RISK")
-                } else {
-                    finish(true, "AUTHORIZED_SEND_TRUSTED_ALERT")
-                }
-            }
-
-            CentralActionType.PLACE_TRUSTED_CONTACT_CALL -> {
-                if (!ctx.explicitOwnerConsent || !ctx.automatedOutboundCallOptIn || !ctx.recipientVerified) {
-                    finish(false, "OUTBOUND_CALL_SEPARATE_OPT_IN_REQUIRED", confirm = true)
-                } else if (request.destinationOrRecipientRef.isNullOrBlank() || request.riskBand != Risk.HIGH) {
-                    finish(false, "VERIFIED_RECIPIENT_AND_CRITICAL_RISK_REQUIRED")
-                } else {
-                    finish(true, "AUTHORIZED_PLACE_TRUSTED_CONTACT_CALL")
-                }
-            }
-
             CentralActionType.PREPARE_INCIDENT_REPORT ->
                 finish(true, "AUTHORIZED_PREPARE_REVIEWABLE_DRAFT", confirm = true)
+
+            else -> if (ctx.researchModeExperimental) {
+                finish(false, "RESEARCH_MODE_SENSITIVE_AUTO_ACTIONS_DISABLED", confirm = true)
+            } else when (request.actionType) {
+                CentralActionType.HOLD_NAVIGATION, CentralActionType.BLOCK_NAVIGATION -> {
+                    if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled) {
+                        finish(false, "EXPLICIT_PROTECTION_CONSENT_REQUIRED", confirm = true)
+                    } else if (request.destinationOrRecipientRef.isNullOrBlank()) {
+                        finish(false, "CANONICAL_DESTINATION_REQUIRED")
+                    } else if (request.riskBand != Risk.HIGH && request.riskBand != Risk.UNKNOWN) {
+                        finish(false, "RISK_SUFFICIENCY_NOT_MET:${request.riskBand.name}")
+                    } else {
+                        finish(true, "AUTHORIZED_${request.actionType.name}")
+                    }
+                }
+
+                CentralActionType.PAUSE_CALL -> {
+                    if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled) {
+                        finish(false, "EXPLICIT_CALL_PAUSE_CONSENT_REQUIRED", confirm = true)
+                    } else if (request.riskBand != Risk.HIGH) {
+                        finish(false, "PAUSE_REQUIRES_HIGH_RISK")
+                    } else {
+                        finish(true, "AUTHORIZED_PAUSE_CALL")
+                    }
+                }
+
+                CentralActionType.RESUME_CALL -> {
+                    if (!ctx.userConfirmedAction) {
+                        finish(false, "USER_CONFIRMATION_REQUIRED_TO_RESUME", confirm = true)
+                    } else {
+                        finish(true, "AUTHORIZED_RESUME_CALL")
+                    }
+                }
+
+                CentralActionType.END_CALL -> {
+                    if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled || !ctx.strictTerminationOptIn) {
+                        finish(false, "STRICT_CALL_TERMINATION_OPT_IN_REQUIRED", confirm = true)
+                    } else if (request.riskBand != Risk.HIGH || request.evidenceIds.size < 2) {
+                        finish(false, "STRICT_END_REQUIRES_CORROBORATED_MULTI_EVIDENCE")
+                    } else {
+                        finish(true, "AUTHORIZED_END_CALL")
+                    }
+                }
+
+                CentralActionType.SEND_TRUSTED_ALERT -> {
+                    if (!ctx.explicitOwnerConsent || !ctx.protectionSettingEnabled || !ctx.recipientVerified) {
+                        finish(false, "TRUSTED_CONTACT_OPT_IN_AND_VERIFICATION_REQUIRED", confirm = true)
+                    } else if (request.destinationOrRecipientRef.isNullOrBlank()) {
+                        finish(false, "VERIFIED_RECIPIENT_ID_REQUIRED")
+                    } else if (request.riskBand != Risk.HIGH) {
+                        finish(false, "ALERT_REQUIRES_HIGH_RISK")
+                    } else {
+                        finish(true, "AUTHORIZED_SEND_TRUSTED_ALERT")
+                    }
+                }
+
+                CentralActionType.PLACE_TRUSTED_CONTACT_CALL -> {
+                    if (!ctx.explicitOwnerConsent || !ctx.automatedOutboundCallOptIn || !ctx.recipientVerified) {
+                        finish(false, "OUTBOUND_CALL_SEPARATE_OPT_IN_REQUIRED", confirm = true)
+                    } else if (request.destinationOrRecipientRef.isNullOrBlank() || request.riskBand != Risk.HIGH) {
+                        finish(false, "VERIFIED_RECIPIENT_AND_CRITICAL_RISK_REQUIRED")
+                    } else {
+                        finish(true, "AUTHORIZED_PLACE_TRUSTED_CONTACT_CALL")
+                    }
+                }
+
+                CentralActionType.SHOW_WARNING, CentralActionType.WARN_USER, CentralActionType.PREPARE_INCIDENT_REPORT ->
+                    finish(true, "LOW_PRIVILEGE_ACTION_ALLOWED")
+            }
         }
     }
 }

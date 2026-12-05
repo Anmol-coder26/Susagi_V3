@@ -60,6 +60,14 @@ data class TrustedSessionRecord(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+enum class CapabilityTierLabel {
+    DETERMINISTIC_PROTECTION,
+    CONTROLLED_AGENTIC_DEMO,
+    GENUINE_REMOTE_RESEARCH_INFERENCE,
+    GENUINE_NATIVE_INFERENCE,
+    UNAVAILABLE_NATIVE_INTELLIGENCE
+}
+
 data class SgiRuntimeUiStatus(
     val initialized: Boolean = false,
     val hasApplicationContext: Boolean = false,
@@ -78,7 +86,9 @@ data class SgiRuntimeUiStatus(
     val lastActionState: DestinationActionState? = null,
     val lastIncidentSummary: String = "Deterministic offline guardian active.",
     val activeEpoch: Long = 0L,
-    val communicationExecutorsAttached: Boolean = false
+    val communicationExecutorsAttached: Boolean = false,
+    val capabilityTierLabel: CapabilityTierLabel = CapabilityTierLabel.DETERMINISTIC_PROTECTION,
+    val commsServicesStatus: String = "UNCONFIGURED_COMMUNICATION_SERVICES"
 )
 
 /**
@@ -260,6 +270,10 @@ object SgiGuardianRuntime {
         val effectiveProtectionSetting = if (isCallObservation) callConsent else msgShieldSetting
         val effectiveOwnerConsent = if (isCallObservation) callConsent else (msgShieldSetting && explicitSubmissionByUser)
 
+        val activeOrigin = customModelClient?.capability?.originClassification
+        val isResearchExperimental = activeOrigin == ModelOriginClassification.REMOTE_REFERENCE ||
+            activeOrigin == ModelOriginClassification.FINE_TUNED_EXPERIMENTAL
+
         AuthorizationContext(
             explicitOwnerConsent = effectiveOwnerConsent,
             userConfirmedAction = false,
@@ -273,7 +287,8 @@ object SgiGuardianRuntime {
             retainIncidentEvidenceAllowed = effectiveProtectionSetting || explicitSubmissionByUser,
             pauseInAppCallAllowed = callConsent,
             remoteInferenceAllowed = prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted,
-            revoked = false
+            revoked = false,
+            researchModeExperimental = isResearchExperimental
         )
     }
 
@@ -376,7 +391,8 @@ object SgiGuardianRuntime {
         approvedHosts: Set<String>,
         apiKey: String = "",
         modelName: String = "Qwen/Qwen2.5-1.5B-Instruct",
-        allowInsecureLocalhostForTesting: Boolean = false
+        allowInsecureLocalhostForTesting: Boolean = false,
+        allowUnauthenticatedLocalhostForTesting: Boolean = false
     ) {
         val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
             endpointUrl = endpointUrl,
@@ -387,7 +403,8 @@ object SgiGuardianRuntime {
                 prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted
             },
             approvedHosts = approvedHosts,
-            allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting
+            allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting,
+            allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting
         )
         replaceModelClient(client)
     }
@@ -536,6 +553,23 @@ object SgiGuardianRuntime {
             else -> ModelOriginClassification.DETERMINISTIC_FALLBACK
         }
 
+        val capLabel = when {
+            origin == ModelOriginClassification.NATIVE_RUNTIME_VERIFIED &&
+                readiness in setOf(ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED, ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED) ->
+                CapabilityTierLabel.GENUINE_NATIVE_INFERENCE
+            origin == ModelOriginClassification.REMOTE_REFERENCE &&
+                latestTrace?.inferenceStatus == InferenceStatus.READY ->
+                CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
+            llamaReady && !prev.modelReady ->
+                CapabilityTierLabel.UNAVAILABLE_NATIVE_INTELLIGENCE
+            else -> CapabilityTierLabel.DETERMINISTIC_PROTECTION
+        }
+        val commsStatus = if (executorsAttachedFlag) {
+            "COMMUNICATION_EXECUTORS_ATTACHED (LIVE_MEDIA_OR_PROVIDER_GATED)"
+        } else {
+            "UNCONFIGURED_COMMUNICATION_SERVICES"
+        }
+
         _runtimeStatus.value = prev.copy(
             initialized = orchestratorInstance != null,
             hasApplicationContext = orchestratorHasAppContext,
@@ -558,7 +592,9 @@ object SgiGuardianRuntime {
             lastActionState = latestTrace?.destinationRecords?.firstOrNull()?.state ?: prev.lastActionState,
             lastIncidentSummary = latestTrace?.canonicalAssessment?.threatCategory ?: prev.lastIncidentSummary,
             activeEpoch = generationEpoch.get(),
-            communicationExecutorsAttached = executorsAttachedFlag
+            communicationExecutorsAttached = executorsAttachedFlag,
+            capabilityTierLabel = capLabel,
+            commsServicesStatus = commsStatus
         )
     }
 

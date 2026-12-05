@@ -650,6 +650,7 @@ class RemoteReferenceAgentModelClient(
     private val authorizationProvider: () -> Boolean = { false },
     private val approvedHosts: Set<String> = emptySet(),
     private val allowInsecureLocalhostForTesting: Boolean = false,
+    private val allowUnauthenticatedLocalhostForTesting: Boolean = false,
     private val timeoutMs: Long = 10_000L
 ) : AgentModelClient {
 
@@ -691,6 +692,9 @@ class RemoteReferenceAgentModelClient(
         val isLocal = host == "127.0.0.1" || host == "localhost"
         if (scheme != "https" && !(allowInsecureLocalhostForTesting && isLocal && scheme == "http")) {
             return "HTTPS_REQUIRED_FOR_REMOTE_INFERENCE"
+        }
+        if (apiKey.isBlank() && !(allowUnauthenticatedLocalhostForTesting && isLocal)) {
+            return "AUTHENTICATED_BEARER_TOKEN_REQUIRED"
         }
         return null
     }

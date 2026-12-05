@@ -109,6 +109,16 @@ data class AgentInvestigationConfig(
     val networkAvailable: Boolean = false
 )
 
+data class IterationDecisionRecord(
+    val iteration: Int,
+    val decisionType: AgentDecisionType,
+    val toolId: String? = null,
+    val arguments: Map<String, String> = emptyMap(),
+    val toolStatus: String? = null,
+    val proposedAction: String? = null,
+    val note: String? = null
+)
+
 data class AgentExecutionTrace(
     val incidentId: String,
     val observation: SecurityObservation,
@@ -137,8 +147,83 @@ data class AgentExecutionTrace(
     val modelOutputDiscarded: Boolean = false,
     val proposedProtectiveAction: String? = null,
     val communicationAuthorization: CentralActionAuthorization? = null,
-    val communicationExecutionOutcome: CommunicationExecutionOutcome? = null
-)
+    val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
+    val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
+    val researchModeExperimental: Boolean = false
+) {
+    /**
+     * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
+     * cleanly for UI inspection, automated verification, and engineering audit.
+     */
+    fun toStructuredJson(): String {
+        val root = org.json.JSONObject()
+        root.put("incidentId", incidentId)
+        root.put("modelIdentity", aiModelUsed)
+        root.put("inferenceStatus", inferenceStatus.name)
+        root.put("executionMode", routingDecision.mode.name)
+        root.put("researchModeExperimental", researchModeExperimental)
+        root.put("completionStatus", completionStatus.name)
+
+        val initDec = iterationDecisions.firstOrNull()
+        root.put("initialDecision", initDec?.let {
+            org.json.JSONObject().apply {
+                put("iteration", it.iteration)
+                put("decisionType", it.decisionType.name)
+                if (it.toolId != null) put("toolId", it.toolId)
+                if (it.proposedAction != null) put("proposedAction", it.proposedAction)
+            }
+        } ?: org.json.JSONObject.NULL)
+
+        val subArr = org.json.JSONArray()
+        iterationDecisions.drop(1).forEach { dec ->
+            subArr.put(org.json.JSONObject().apply {
+                put("iteration", dec.iteration)
+                put("decisionType", dec.decisionType.name)
+                if (dec.toolId != null) put("toolId", dec.toolId)
+                if (dec.proposedAction != null) put("proposedAction", dec.proposedAction)
+                if (dec.note != null) put("note", dec.note)
+            })
+        }
+        root.put("subsequentDecisions", subArr)
+
+        val toolsArr = org.json.JSONArray()
+        toolCallsExecuted.zip(toolResults).forEach { (c, r) ->
+            toolsArr.put(org.json.JSONObject().apply {
+                put("toolId", c.toolId)
+                put("arguments", org.json.JSONObject(c.arguments))
+                put("succeeded", r.succeeded)
+                put("status", r.status.name)
+                put("observedRiskBand", r.observedRiskBand?.name ?: "N/A")
+                put("facts", org.json.JSONObject(r.facts))
+                put("limitations", org.json.JSONArray(r.limitations))
+                if (r.error != null) put("error", r.error)
+            })
+        }
+        root.put("toolsExecuted", toolsArr)
+        root.put("finalAssessment", org.json.JSONObject().apply {
+            put("riskBand", canonicalAssessment.riskBand.name)
+            put("threatCategory", canonicalAssessment.threatCategory)
+            put("uncertainty", canonicalAssessment.uncertainty)
+            put("limitations", org.json.JSONArray(canonicalAssessment.inspectionLimitations))
+        })
+        val primaryDestAuth = destinationRecords.firstOrNull()?.authorization
+        root.put("proposedProtectiveAction", proposedProtectiveAction ?: primaryDestAuth?.boundActionType?.name ?: "NONE")
+        root.put(
+            "independentAuthorization",
+            primaryDestAuth?.takeIf { !it.authorized }?.reason
+                ?: communicationAuthorization?.reason
+                ?: primaryDestAuth?.reason
+                ?: "NO_ACTION_REQUIRED"
+        )
+        root.put("destinationAuthorization", primaryDestAuth?.reason ?: "NO_DESTINATION_ACTION")
+        root.put("communicationAuthorization", communicationAuthorization?.reason ?: "NO_COMMUNICATION_ACTION")
+        root.put("executionOutcome", communicationExecutionOutcome?.let {
+            "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}:${it.failureReason ?: "OK"}"
+        } ?: destinationRecords.firstOrNull()?.state?.name ?: "NONE")
+        root.put("memoryHintsUsed", org.json.JSONArray(memoryHintsUsed))
+        return root.toString(2)
+    }
+}
 
 /**
  * Bounded, model-driven SGI Agent Orchestrator (Directive 017 Parts 4, 5, 6, 7, 14, 15, 26).
@@ -324,6 +409,7 @@ class GuardianAgentOrchestrator(
         var discardReason: String? = null
         var lastFailedReflection: ReflectionOutcome? = null
         val rawRejectedFromFinalDecision = mutableListOf<String>()
+        val iterationDecisions = mutableListOf<IterationDecisionRecord>()
         var lastInferStatus = modelClient.currentStatus()
         val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
             val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
@@ -425,22 +511,40 @@ class GuardianAgentOrchestrator(
 
                         callsExecuted.add(tc)
                         recordToolResult(execOut)
+                        iterationDecisions.add(
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                toolId = tc.toolId,
+                                arguments = tc.arguments,
+                                toolStatus = execOut.status.name
+                            )
+                        )
                     }
 
                     AgentDecisionType.REQUEST_CLARIFICATION -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.clarificationQuestion)
+                        )
                         completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
                         break
                     }
 
                     AgentDecisionType.ABSTAIN -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.abstainReason)
+                        )
                         completionStatus = LoopCompletionStatus.ABSTAINED
                         break
                     }
 
                     AgentDecisionType.STOP_INVESTIGATION -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType)
+                        )
                         completionStatus = LoopCompletionStatus.STOPPED_BY_PLANNER
                         break
                     }
@@ -495,6 +599,13 @@ class GuardianAgentOrchestrator(
                             break
                         }
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                proposedAction = dec.proposedProtectiveAction
+                            )
+                        )
                         completionStatus = LoopCompletionStatus.COMPLETED
                         break
                     }
@@ -870,7 +981,9 @@ class GuardianAgentOrchestrator(
             modelOutputDiscarded = modelOutputDiscarded,
             proposedProtectiveAction = proposedCommAction?.name ?: finalModelDecision?.proposedProtectiveAction,
             communicationAuthorization = commAuthorization,
-            communicationExecutionOutcome = commOutcome
+            communicationExecutionOutcome = commOutcome,
+            iterationDecisions = iterationDecisions.toList(),
+            researchModeExperimental = observation.authorizationContext.researchModeExperimental
         )
     }
 

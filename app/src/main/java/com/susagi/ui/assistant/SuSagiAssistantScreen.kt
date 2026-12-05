@@ -127,6 +127,8 @@ enum class ToolMode {
 data class AgentObservabilitySnapshot(
     val observationPreview: String,
     val investigationStatus: String,
+    val capabilityTierSummary: String,
+    val decisionChainSummary: String,
     val toolsExecuted: List<String>,
     val evidenceItems: List<String>,
     val uncertaintySummary: String,
@@ -359,9 +361,23 @@ fun SuSagiAssistantScreen(
                     "Offline evidence inspection only."
                 }
 
+            val decisionChain = if (trace.iterationDecisions.isNotEmpty()) {
+                trace.iterationDecisions.joinToString(" -> ") { d ->
+                    "${d.iteration}:${d.toolId ?: d.decisionType.name}"
+                }
+            } else {
+                "DETERMINISTIC_FAST_SCREEN"
+            }
+            val tierBadge = buildString {
+                append(runtimeSnapshot.capabilityTierLabel.name)
+                if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
+                append(" | ").append(runtimeSnapshot.commsServicesStatus)
+            }
             val traceSnapshot = AgentObservabilitySnapshot(
                 observationPreview = trimmed.take(120),
                 investigationStatus = trace.completionStatus.name,
+                capabilityTierSummary = tierBadge,
+                decisionChainSummary = decisionChain,
                 toolsExecuted = toolsDetailed,
                 evidenceItems = trace.registeredEvidence.take(5).map { "${it.evidenceId}: ${it.description}" },
                 uncertaintySummary = uncertainty,
@@ -1392,7 +1408,9 @@ private fun AssistantChatBubble(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text("Observation: ${trace.observationPreview}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Tier: ${trace.capabilityTierSummary}", color = GxTextMid, fontSize = 10.sp)
                                 Text("Status: ${trace.investigationStatus} | Model: ${trace.modelIdentityAndAvailability}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Trajectory: ${trace.decisionChainSummary}", color = GxTextMid, fontSize = 10.sp)
                                 if (trace.toolsExecuted.isNotEmpty()) {
                                     Text("Tools: ${trace.toolsExecuted.joinToString("; ")}", color = GxTextMid, fontSize = 10.sp)
                                 }
