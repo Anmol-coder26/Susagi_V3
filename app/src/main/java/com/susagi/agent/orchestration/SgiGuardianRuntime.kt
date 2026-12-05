@@ -403,6 +403,70 @@ object SgiGuardianRuntime {
     }
 
     /**
+     * Exercises Harsh's joint communication executor bridge ([com.susagi.policy.HarshRtcInterventionBridgeAdapter],
+     * [com.susagi.policy.HarshSmsTransportBridgeAdapter], [com.susagi.policy.HarshOutboundCallBridgeAdapter])
+     * directly on the canonical SGI gateway (Directive 024-B Workstream 3).
+     */
+    fun attachJointCommunicationExecutors(
+        context: Context? = null,
+        rtcExecutor: com.susagi.rtc.RtcProtectiveActionExecutor? = null,
+        smsTransport: com.guardian.app.protect.advanced.TrustedContactSmsTransport? = null,
+        protectiveCaller: com.guardian.app.protect.advanced.ProtectiveCallCoordinator? = null,
+        trustedContactProvider: () -> com.guardian.app.protect.advanced.TrustedContactManager.TrustedContact? = {
+            context?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it) }
+        },
+        backendUrl: String = com.guardian.app.BuildConfig.BACKEND_URL,
+        bearerTokenProvider: () -> String? = { null },
+        ownerAlertOptIn: Boolean = false
+    ) {
+        val rtcBridge = rtcExecutor?.let { com.susagi.policy.HarshRtcInterventionBridgeAdapter(it) }
+        val smsBridge = smsTransport?.let {
+            com.susagi.policy.HarshSmsTransportBridgeAdapter(
+                smsTransport = it,
+                contactNameProvider = { trustedContactProvider()?.name ?: "Trusted Contact" },
+                bearerTokenProvider = bearerTokenProvider
+            )
+        }
+        val alertCoord = smsBridge?.let {
+            com.susagi.policy.TrustedContactAlertCoordinator(
+                config = com.susagi.policy.AlertPolicyConfig(ownerOptInEnabled = ownerAlertOptIn),
+                transport = it
+            )
+        }
+        val callBridge = protectiveCaller?.let {
+            com.susagi.policy.HarshOutboundCallBridgeAdapter(
+                protectiveCaller = it,
+                trustedContactProvider = trustedContactProvider,
+                backendUrlProvider = { backendUrl },
+                bearerTokenProvider = bearerTokenProvider
+            )
+        }
+        val adapter = RtcAndAlertGatewayAdapter(
+            rtcBridge = rtcBridge,
+            alertCoordinator = alertCoord,
+            outboundCallExecutor = callBridge,
+            recipientLookup = {
+                val tc = trustedContactProvider()
+                if (tc != null) {
+                    com.susagi.policy.ConsentedTrustedRecipient(
+                        recipientId = tc.phone,
+                        displayName = tc.name.ifBlank { "Trusted Contact" },
+                        verifiedConsent = tc.enabled && tc.ownerOptIn && tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.VERIFIED,
+                        revoked = !tc.enabled || tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.REVOKED
+                    )
+                } else null
+            },
+            sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+            revokedCheck = { incId, sessId, target -> isSubjectRevoked(incId, sessId, target) }
+        )
+        attachCommunicationGateway(adapter)
+    }
+
+    fun disconnectRemoteReferenceModel() {
+        replaceModelClient(null)
+    }
+
+    /**
      * Configures an authorized remote reference inference model cleanly while honoring explicit owner consent
      * and HTTPS/allowlist guards inside [com.susagi.agent.contracts.RemoteReferenceAgentModelClient].
      */

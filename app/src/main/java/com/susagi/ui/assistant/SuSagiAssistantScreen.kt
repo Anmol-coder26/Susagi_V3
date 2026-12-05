@@ -49,8 +49,11 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -210,6 +213,13 @@ fun SuSagiAssistantScreen(
     }
 
     val recentRuntimeTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
+    val liveRuntimeStatus by com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.collectAsState()
+    var showReferenceServerDialog by remember { mutableStateOf(false) }
+    var refEndpointInput by remember { mutableStateOf("") }
+    var refHostInput by remember { mutableStateOf("") }
+    var refTokenInput by remember { mutableStateOf("") }
+    var refPinnedCertInput by remember { mutableStateOf("") }
+    var refConsentChecked by remember { mutableStateOf(false) }
     val renderedIncidentIds = remember { mutableSetOf<String>() }
 
     LaunchedEffect(recentRuntimeTraces) {
@@ -397,7 +407,8 @@ fun SuSagiAssistantScreen(
                 isCallObservation = false,
                 explicitSubmissionByUser = true
             )
-            val trace = agentOrchestrator.investigate(
+            val liveOrch = com.susagi.agent.orchestration.SgiGuardianRuntime.getOrchestrator(ctx)
+            val trace = liveOrch.investigate(
                 com.susagi.agent.orchestration.SecurityObservation(
                     sessionId = "assistant-session",
                     inputChannel = inputChannel,
@@ -407,6 +418,8 @@ fun SuSagiAssistantScreen(
                     authorizationContext = resolvedAuth
                 )
             )
+            renderedIncidentIds.add(trace.incidentId)
+            com.susagi.agent.orchestration.SgiGuardianRuntime.recordDirectInvestigationTrace(trace)
             val runtimeSnapshot = com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.value
             val toolSummary = trace.toolCallsExecuted.joinToString(" -> ") { it.toolId }
             val toolsDetailed = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
@@ -779,6 +792,100 @@ fun SuSagiAssistantScreen(
             .fillMaxSize()
             .background(GxBase)
     ) {
+        if (showReferenceServerDialog) {
+            AlertDialog(
+                onDismissRequest = { showReferenceServerDialog = false },
+                title = { Text("Hosted Research Reference Runtime (TLS)", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Connect an authenticated HTTPS reference server (e.g. Qwen2.5-1.5B-Instruct). " +
+                                "Explicitly runs in Research Mode with sensitive auto-actions disabled; never classified as on-device AI.",
+                            fontSize = 12.sp,
+                            color = GxTextMid
+                        )
+                        OutlinedTextField(
+                            value = refEndpointInput,
+                            onValueChange = { refEndpointInput = it },
+                            label = { Text("HTTPS Endpoint URL", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refHostInput,
+                            onValueChange = { refHostInput = it },
+                            label = { Text("Approved Hostname", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refTokenInput,
+                            onValueChange = { refTokenInput = it },
+                            label = { Text("Bearer Token (Session Only)", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refPinnedCertInput,
+                            onValueChange = { refPinnedCertInput = it },
+                            label = { Text("Pinned X.509 Cert PEM (Optional)", fontSize = 12.sp) },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = refConsentChecked, onCheckedChange = { refConsentChecked = it })
+                            Text(
+                                "Authorize synthetic research TLS queries (sensitive auto-actions disabled)",
+                                fontSize = 11.sp,
+                                color = GxTextHi
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = refConsentChecked && refEndpointInput.startsWith("https://") && refHostInput.isNotBlank() && refTokenInput.isNotBlank(),
+                        onClick = {
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+                                com.susagi.agent.memory.VerifiedUserPreferences(
+                                    explicitRemoteAiConsent = true,
+                                    remoteAiActiveDisclaimerAccepted = true
+                                )
+                            )
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
+                                endpointUrl = refEndpointInput.trim(),
+                                approvedHosts = setOf(refHostInput.trim()),
+                                apiKey = refTokenInput.trim(),
+                                pinnedTlsCertificatePem = refPinnedCertInput.trim().takeIf { it.isNotBlank() },
+                                timeoutMs = 90_000L,
+                                overallDeadlineMs = 180_000L
+                            )
+                            showReferenceServerDialog = false
+                            Toast.makeText(ctx, "Hosted TLS Reference Runtime configured (Research Mode).", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Connect TLS")
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(
+                            onClick = {
+                                com.susagi.agent.orchestration.SgiGuardianRuntime.disconnectRemoteReferenceModel()
+                                showReferenceServerDialog = false
+                                Toast.makeText(ctx, "Disconnected hosted reference runtime.", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text("Disconnect")
+                        }
+                        TextButton(onClick = { showReferenceServerDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            )
+        }
+
         // ----------------------------------------------------
         // Top Header
         // ----------------------------------------------------
@@ -823,17 +930,43 @@ fun SuSagiAssistantScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
+                            val tierSubtitle = when (liveRuntimeStatus.capabilityTierLabel) {
+                                com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE ->
+                                    "⚡ ON-DEVICE NATIVE AI (${liveRuntimeStatus.modelId})"
+                                com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE ->
+                                    "🔬 HOSTED TLS REFERENCE (${liveRuntimeStatus.modelId} • NOT On-Device AI)"
+                                else -> if (isIntelligenceActive) {
+                                    "⚡ On-Device Llama 3.2 1B • Build D74"
+                                } else {
+                                    "🛡️ OFFLINE DETERMINISTIC SHIELD • Native AI Unprovisioned"
+                                }
+                            }
                             Text(
-                                if (isIntelligenceActive) "⚡ On-Device Llama 3.2 1B • Build D74"
-                                else "General Conversational AI & Cybersecurity Advisor • Build D74",
-                                color = if (isIntelligenceActive) GxSafe else GxTextLo,
+                                tierSubtitle,
+                                color = when (liveRuntimeStatus.capabilityTierLabel) {
+                                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE -> GxSafe
+                                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE -> GxWarning
+                                    else -> if (isIntelligenceActive) GxSafe else GxTextLo
+                                },
                                 fontSize = 11.sp,
-                                fontWeight = if (isIntelligenceActive) FontWeight.Medium else FontWeight.Normal
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { showReferenceServerDialog = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Security,
+                                contentDescription = "Configure Research TLS Reference Runtime",
+                                tint = if (liveRuntimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE) GxWarning else GxTextMid,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
                         IconButton(
                             onClick = onOpenModelManager,
                             modifier = Modifier.size(36.dp)
@@ -910,12 +1043,15 @@ fun SuSagiAssistantScreen(
                     llamaEngine.isReady -> GxWarning
                     else -> GxTextLo
                 }
+                val isHostedRefActive = liveRuntimeStatus.capabilityTierLabel ==
+                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
                 val badgeText = when {
-                    capState.isLlamaVerified -> "⚡ SuSagi Intelligence Active (Llama 3.2 1B)"
+                    capState.isLlamaVerified -> "⚡ On-Device Native AI Active (Llama 3.2 1B)"
+                    isHostedRefActive -> "🔬 Hosted Reference LLM (${liveRuntimeStatus.modelId} • Research Mode • NOT On-Device AI)"
                     capState.isVerifyingLlama -> "⏳ Validating On-Device Llama Execution..."
                     llamaEngine.isReady && !capState.isLlamaVerified && capState.lastHealthCheckError != null -> "⚠️ Llama Verification Failed"
                     llamaEngine.isReady -> "● Llama Model Loaded (Tap to Verify)"
-                    else -> "SuSagi Core (No LLM Active)"
+                    else -> "🛡️ Offline Deterministic Shield (Native AI Unprovisioned)"
                 }
                 val badgeActionText = when {
                     capState.isLlamaVerified -> "• Manage"

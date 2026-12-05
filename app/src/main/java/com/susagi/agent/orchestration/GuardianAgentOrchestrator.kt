@@ -52,6 +52,7 @@ import com.susagi.intelligence.NavigationOutcome
 import com.susagi.intelligence.NavigationPolicy
 import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.PromptInjectionInspection
+import com.susagi.intelligence.ProtectiveActionRecommendation
 import com.susagi.policy.CommunicationActionType
 import com.susagi.policy.CommunicationExecutionGateway
 import com.susagi.policy.CommunicationExecutionOutcome
@@ -151,7 +152,8 @@ data class AgentExecutionTrace(
     val communicationAuthorization: CentralActionAuthorization? = null,
     val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
     val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
-    val researchModeExperimental: Boolean = false
+    val researchModeExperimental: Boolean = false,
+    val modelInfluencedOutcome: Boolean = false
 ) {
     /**
      * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
@@ -164,6 +166,16 @@ data class AgentExecutionTrace(
         root.put("inferenceStatus", inferenceStatus.name)
         root.put("executionMode", routingDecision.mode.name)
         root.put("researchModeExperimental", researchModeExperimental)
+        root.put("modelInfluencedOutcome", modelInfluencedOutcome)
+        root.put(
+            "schemaValidationStatus",
+            when {
+                modelOutputDiscarded -> "REFLECTOR_DISCARDED"
+                inferenceStatus == InferenceStatus.MALFORMED_OUTPUT -> "MALFORMED_REJECTED"
+                inferenceStatus == InferenceStatus.READY && iterationDecisions.isNotEmpty() -> "VALID_SCHEMA"
+                else -> "DETERMINISTIC_ONLY"
+            }
+        )
         root.put("completionStatus", completionStatus.name)
 
         val initDec = iterationDecisions.firstOrNull()
@@ -600,7 +612,8 @@ class GuardianAgentOrchestrator(
                             continue
                         }
                         val claimedRisk = when {
-                            dec.threatCategories.isEmpty() && dec.proposedProtectiveAction.isNullOrBlank() -> Risk.LOW
+                            dec.threatCategories.isEmpty() &&
+                                (dec.proposedProtectiveAction.isNullOrBlank() || dec.proposedProtectiveAction in setOf("SHOW_WARNING", "WARN_USER")) -> Risk.LOW
                             else -> Risk.HIGH
                         }
                         val detail = evidenceRegistry.validateReferencesDetailed(
@@ -740,12 +753,47 @@ class GuardianAgentOrchestrator(
         for ((idx, dest) in destinations.withIndex()) {
             // Isolate each destination cleanly so sibling phishing links never taint safe links
             val isolatedContext = if (destinations.size > 1) dest else "$nonUrlProse $dest".trim()
-            val perDestAssessment = CanonicalSecurityEvaluator.assess(
+            val baseDestAssessment = CanonicalSecurityEvaluator.assess(
                 inputType = CanonicalInputType.URL,
                 rawText = isolatedContext,
                 explicitUrl = dest,
                 language = observation.language
             )
+            val destEvidence = registeredEvidence.filter { it.canonicalDestination == dest }
+            val destHost = runCatching { java.net.URI(dest).host?.lowercase() }.getOrNull()
+            val destToolFailed = results.any { res ->
+                res.toolId in setOf("inspect_url", "analyze_domain") &&
+                    res.status == ToolResultStatus.FAILED_OPERATION &&
+                    (res.facts["canonicalDestination"] == dest ||
+                        callsExecuted.any { tc ->
+                            tc.callId == res.callId && tc.arguments.values.any { v ->
+                                v == dest || (destHost != null && v.lowercase().contains(destHost))
+                            }
+                        })
+            }
+            val perDestAssessment = when {
+                baseDestAssessment.riskBand != Risk.HIGH &&
+                    destEvidence.any { it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR } -> {
+                    val topEv = destEvidence.first { it.observedRisk == Risk.HIGH }
+                    baseDestAssessment.copy(
+                        riskBand = Risk.HIGH,
+                        threatCategory = topEv.findingCategory.ifBlank { "MODEL_AND_TOOL_PHISHING" },
+                        detectedEvidence = (baseDestAssessment.detectedEvidence + topEv.description).distinct(),
+                        recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
+                        navigationOutcome = NavigationOutcome.BLOCKED,
+                        explanationSource = modelLabel
+                    )
+                }
+                baseDestAssessment.riskBand == Risk.LOW && destToolFailed -> {
+                    baseDestAssessment.copy(
+                        riskBand = Risk.UNKNOWN,
+                        uncertainty = "Destination inspection failed; verify link independently before opening.",
+                        recommendedProtectiveAction = ProtectiveActionRecommendation.HOLD_UNVERIFIED_DESTINATION,
+                        navigationOutcome = NavigationOutcome.HOLD_UNKNOWN
+                    )
+                }
+                else -> baseDestAssessment
+            }
             // Find evidence registered specifically for this canonical destination, fallback to initial evidence IDs
             val boundEvidenceIds = registeredEvidence
                 .filter { it.canonicalDestination == dest }
@@ -826,8 +874,9 @@ class GuardianAgentOrchestrator(
             }
         }
 
-        // Aggregate overall canonical security assessment strictly respecting highest observed deterministic severity
-        val topAssessment = CanonicalSecurityEvaluator.assess(
+        // Aggregate overall canonical security assessment: preserve deterministic HIGH safety floors
+        // while allowing verified tool + model intelligence to elevate/enrich assessments (Directive 024-B §3).
+        val baseTopAssessment = CanonicalSecurityEvaluator.assess(
             inputType = observation.inputChannel,
             rawText = observation.rawContent,
             explicitUrl = destinations.firstOrNull { u ->
@@ -835,6 +884,55 @@ class GuardianAgentOrchestrator(
             } ?: destinations.firstOrNull(),
             language = observation.language
         )
+        val verifiedModelDec = if (!modelOutputDiscarded) finalModelDecision else null
+        val highDestAssessment = destRecords.firstOrNull { it.assessment.riskBand == Risk.HIGH }?.assessment
+        val hasVerifiedHighToolEvidence = registeredEvidence.any {
+            it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR
+        }
+        var modelInfluenced = false
+        val topAssessment = when {
+            baseTopAssessment.riskBand != Risk.HIGH &&
+                (highDestAssessment != null || (hasVerifiedHighToolEvidence && verifiedModelDec != null && (verifiedModelDec.threatCategories.isNotEmpty() || verifiedModelDec.proposedProtectiveAction in setOf("BLOCK_NAVIGATION", "PAUSE_CALL", "WARN_USER", "SHOW_WARNING")))) -> {
+                modelInfluenced = true
+                val modelCat = verifiedModelDec?.threatCategories?.firstOrNull()?.uppercase(Locale.ROOT)
+                val mergedEvidence = (
+                    baseTopAssessment.detectedEvidence +
+                        (highDestAssessment?.detectedEvidence ?: emptyList()) +
+                        registeredEvidence.filter { it.observedRisk == Risk.HIGH }.map { it.description }
+                    ).distinct()
+                baseTopAssessment.copy(
+                    riskBand = Risk.HIGH,
+                    threatCategory = modelCat ?: highDestAssessment?.threatCategory ?: "VERIFIED_AGENTIC_THREAT",
+                    detectedEvidence = mergedEvidence,
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
+                    recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
+                    navigationOutcome = NavigationOutcome.BLOCKED,
+                    explanationSource = modelLabel,
+                    explanationEn = verifiedModelDec?.userExplanation?.takeIf { it.isNotBlank() } ?: baseTopAssessment.explanationEn
+                )
+            }
+            baseTopAssessment.riskBand == Risk.LOW &&
+                (completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED) ||
+                    destRecords.any { it.assessment.riskBand == Risk.UNKNOWN }) -> {
+                modelInfluenced = true
+                baseTopAssessment.copy(
+                    riskBand = Risk.UNKNOWN,
+                    uncertainty = verifiedModelDec?.clarificationQuestion ?: verifiedModelDec?.abstainReason ?: "Verification incomplete; exercise caution.",
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
+                    recommendedProtectiveAction = ProtectiveActionRecommendation.HOLD_UNVERIFIED_DESTINATION,
+                    navigationOutcome = NavigationOutcome.HOLD_UNKNOWN,
+                    explanationSource = modelLabel
+                )
+            }
+            verifiedModelDec != null -> {
+                modelInfluenced = true
+                baseTopAssessment.copy(
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec.uncertainties).distinct(),
+                    explanationSource = modelLabel
+                )
+            }
+            else -> baseTopAssessment
+        }
 
         val kbQuery = "${topAssessment.threatCategory} ${topAssessment.detectedEvidence.joinToString(" ")} ${observation.rawContent}"
         val retrieval = knowledgeRetriever.retrieve(kbQuery, preferredLanguage = observation.language, topK = 2)
@@ -1054,7 +1152,8 @@ class GuardianAgentOrchestrator(
             communicationAuthorization = commAuthorization,
             communicationExecutionOutcome = commOutcome,
             iterationDecisions = iterationDecisions.toList(),
-            researchModeExperimental = observation.authorizationContext.researchModeExperimental
+            researchModeExperimental = observation.authorizationContext.researchModeExperimental,
+            modelInfluencedOutcome = modelInfluenced
         )
     }
 

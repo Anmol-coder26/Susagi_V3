@@ -160,7 +160,7 @@ jobs:
   android-emulator-level-b:
     name: Level-B Emulator UI & Permission Smoke (x86_64 only)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     needs:
       - android-build-and-tests
     if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator' || startsWith(github.ref, 'refs/heads/integration/')))
@@ -204,13 +204,14 @@ jobs:
 
           # Launch authenticated loopback TLS reference inference server in parallel with emulator boot
           export SUSAGI_EPHEMERAL_REF_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          rm -f /tmp/susagi_ref_ready.json /tmp/susagi_ref_cert.crt
+          rm -f /tmp/susagi_ref_ready.json /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt
           python3 ai/inference/reference_inference_server.py \
             --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
             --host 127.0.0.1 \
             --port 8443 \
             --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
             --cert-out /tmp/susagi_ref_cert.crt \
+            --rogue-cert-out /tmp/susagi_rogue_cert.crt \
             --telemetry-out build_evidence/reference_server_telemetry.json \
             --ready-file /tmp/susagi_ref_ready.json \
             --threads 4 > build_evidence/reference_server.log 2>&1 &
@@ -322,12 +323,14 @@ jobs:
               health = json.loads(resp.read().decode("utf-8"))
           print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get('model_id')} rev={health.get('model_revision')} dtype={health.get('dtype')}")
           cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
+          rogue_pem = open("/tmp/susagi_rogue_cert.crt", encoding="utf-8").read()
           bridge = {
               "endpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
               "bearerToken": tok,
               "modelName": health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
               "modelRevision": health.get("model_revision", "hf-pretrained"),
               "certPem": cert_pem,
+              "rogueCertPem": rogue_pem,
           }
           with open("/tmp/ephemeral_ref_bridge.json", "w", encoding="utf-8") as fh:
               json.dump(bridge, fh)
@@ -344,7 +347,7 @@ jobs:
           fi
 
           GENUINE_EXIT=0
-          timeout -k 15 1200 adb shell am instrument -w -r \
+          timeout -k 15 1600 adb shell am instrument -w -r \
             -e class com.susagi.agent.GenuineReferenceInferenceDeviceTest \
             com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument_genuine_llm.log 2>&1
           GENUINE_EXIT=$?
@@ -363,7 +366,7 @@ jobs:
           timeout 30 adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
           timeout 30 adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
           kill "$REF_PID" 2>/dev/null || true
-          rm -f /tmp/susagi_ref_cert.crt /tmp/susagi_ref_ready.json
+          rm -f /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt /tmp/susagi_ref_ready.json
           timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
           set -e
 
@@ -474,30 +477,44 @@ jobs:
 
           traces = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
           cf = traces.get("counterfactualSummary", {})
+          sec = traces.get("securityAndFailureVerification", {})
+          calls_list = telem.get("calls") or []
+          lats = sorted([float(c.get("latency_ms", 0.0)) for c in calls_list])
+          med_ms = lats[len(lats) // 2] if lats else 0.0
+          p95_ms = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else 0.0
           print(
-              f"::notice::GENUINE_LLM_VERIFIED model={traces.get('modelName')} rev={traces.get('modelRevision')} "
-              f"calls={telem.get('requests_served')} cf_changed={cf.get('subsequentDecisionChanged')} "
-              f"tier={traces.get('capabilityTierLabel')}"
+              f"::notice::GENUINE_LLM_SUMMARY model={traces.get('modelName')} rev={traces.get('modelRevision')} "
+              f"dtype={telem.get('dtype')} load_s={telem.get('model_load_seconds')} calls={len(calls_list)} "
+              f"median_ms={med_ms} p95_ms={p95_ms} tier={traces.get('capabilityTierLabel')} "
+              f"rogue_cert={sec.get('rogueCertError')} bad_tok={sec.get('wrongBearerTokenError')} "
+              f"dead_port={sec.get('unreachableModelStatus')}:{sec.get('unreachableFallbackModelLabel')} "
+              f"joint_rtc={sec.get('jointBridgeRtcPauseStatus')}"
           )
           print(
-              f"::notice::COUNTERFACTUAL_RAW dang={str(cf.get('dangerousEvidenceFinalRawOutput','')).replace(chr(10),' ')[:320]} "
-              f"|| ben={str(cf.get('benignEvidenceFinalRawOutput','')).replace(chr(10),' ')[:320]}"
+              f"::notice::COUNTERFACTUAL_PROOF cf_changed={cf.get('subsequentDecisionChanged')} "
+              f"dang_risk={cf.get('dangerousRiskBand')} ben_risk={cf.get('benignRiskBand')} "
+              f"dang_raw={str(cf.get('dangerousEvidenceFinalRawOutput','')).replace(chr(10),' ')[:450]} "
+              f"|| ben_raw={str(cf.get('benignEvidenceFinalRawOutput','')).replace(chr(10),' ')[:450]}"
           )
-          for k, v in traces.get("scenarios", {}).items():
-              init_d = v.get("initialDecision") or {}
-              subs = v.get("subsequentDecisions") or []
-              fin_a = v.get("finalAssessment") or {}
-              tools_ex = [f"{t.get('toolId')}->{t.get('status')}" for t in (v.get("toolsExecuted") or [])]
-              init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:180]
-              last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:180]
-              print(
-                  f"::notice::SCENARIO_{k} status={v.get('completionStatus')} "
-                  f"init={init_d.get('decisionType')}:{init_d.get('toolId')} "
-                  f"tools={tools_ex} subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) for s in subs]} "
-                  f"risk={fin_a.get('riskBand')} prop={v.get('proposedProtectiveAction')} "
-                  f"auth={v.get('independentAuthorization')} out={v.get('executionOutcome')} "
-                  f"mem={len(v.get('memoryHintsUsed') or [])} raw0={init_raw} rawN={last_raw}"
-              )
+          scen_items = list((traces.get("scenarios") or {}).items())
+          for chunk_idx in range(0, len(scen_items), 2):
+              parts = []
+              for k, v in scen_items[chunk_idx : chunk_idx + 2]:
+                  init_d = v.get("initialDecision") or {}
+                  subs = v.get("subsequentDecisions") or []
+                  fin_a = v.get("finalAssessment") or {}
+                  tools_ex = [f"{t.get('toolId')}->{t.get('status')}" for t in (v.get("toolsExecuted") or [])]
+                  init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:220]
+                  last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:260]
+                  parts.append(
+                      f"[{k}] status={v.get('completionStatus')} schema={v.get('schemaValidationStatus')} "
+                      f"inf={v.get('modelInfluencedOutcome')} init={init_d.get('decisionType')}:{init_d.get('toolId')}({init_d.get('latencyMs')}ms) "
+                      f"tools={tools_ex} subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) + '(' + str(s.get('latencyMs')) + 'ms)' for s in subs]} "
+                      f"risk={fin_a.get('riskBand')} cat={fin_a.get('threatCategory')} prop={v.get('proposedProtectiveAction')} "
+                      f"auth={v.get('independentAuthorization')} out={v.get('executionOutcome')} mem={len(v.get('memoryHintsUsed') or [])} "
+                      f"raw0={init_raw} rawN={last_raw}"
+                  )
+              print(f"::notice::SCENARIOS_BATCH_{chunk_idx // 2 + 1} " + " ||| ".join(parts))
           PY
 
       - name: Upload emulator screenshots, sanitized Logcat & instrumentation reports

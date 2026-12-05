@@ -151,6 +151,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
     parser.add_argument("--cert-out", required=True, help="Output path for ephemeral public X.509 cert")
+    parser.add_argument("--rogue-cert-out", default="", help="Optional second distinct X.509 cert for negative pinning verification")
     parser.add_argument("--telemetry-out", required=True, help="Output path for sanitized inference telemetry JSON")
     parser.add_argument("--ready-file", default="", help="Optional marker file written once HTTPS socket is listening")
     parser.add_argument("--max-new-tokens", type=int, default=180)
@@ -208,6 +209,12 @@ def main() -> None:
     if not model_revision:
         model_revision = "hf-resolved"
     cert_path, key_path = generate_ephemeral_tls_files(Path(args.cert_out))
+    if args.rogue_cert_out:
+        _, rogue_key = generate_ephemeral_tls_files(Path(args.rogue_cert_out))
+        try:
+            rogue_key.unlink(missing_ok=True)
+        except OSError:
+            pass
     telemetry_path = Path(args.telemetry_out)
     telemetry_path.parent.mkdir(parents=True, exist_ok=True)
 
