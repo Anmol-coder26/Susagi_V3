@@ -678,7 +678,12 @@ object SgiGuardianRuntime {
             extractedVpa = extractedVpa,
             authorizationContext = resolvedAuth
         )
-        return scheduler.submitObservation(triggerType, obs, priority)
+        val effectiveTtlMs = if (customModelClient?.capability?.originClassification == ModelOriginClassification.REMOTE_REFERENCE) {
+            customRemoteDeadlineMs.coerceAtLeast(60_000L)
+        } else {
+            60_000L
+        }
+        return scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
     }
 
     fun submitTranscriptEvent(

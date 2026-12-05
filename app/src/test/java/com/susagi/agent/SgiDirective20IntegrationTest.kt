@@ -318,6 +318,7 @@ class SgiDirective20IntegrationTest {
         assertFalse(callOutcome.executorAttached)
 
         // Repeated runtime investigations + releaseResources cleanup
+        SgiGuardianRuntime.releaseResources()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
         SgiGuardianRuntime.getOrchestrator(null)
         assertTrue(SgiGuardianRuntime.runtimeStatus.value.initialized)

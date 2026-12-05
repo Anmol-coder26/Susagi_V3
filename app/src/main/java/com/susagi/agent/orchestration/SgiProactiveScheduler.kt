@@ -341,10 +341,16 @@ class SgiProactiveScheduler(
                 orchestrator.investigate(obs)
             }
             val elapsedMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            val wasCancelled = synchronized(lock) {
+                task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+            }
+            if (!wasCancelled && trace != null) {
+                onTraceCompleted?.invoke(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
+            }
             synchronized(lock) {
                 lastLatencyMs = elapsedMs
-                val wasCancelled = task.observationId in cancelledObservations || task.sessionId in cancelledSessions
-                if (wasCancelled) {
+                val cancelledNow = wasCancelled || task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+                if (cancelledNow) {
                     cancelledCount++
                     markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
                 } else if (trace == null) {
@@ -362,9 +368,6 @@ class SgiProactiveScheduler(
                     }
                     markTerminalLocked(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
                 }
-            }
-            if (trace != null) {
-                onTraceCompleted?.invoke(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
             }
         } catch (c: CancellationException) {
             synchronized(lock) {
