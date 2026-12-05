@@ -1,0 +1,3810 @@
+{
+  "identical_24_case_ids": [
+    "sgi-example-000331",
+    "sgi-example-000271",
+    "sgi-example-000361",
+    "sgi-example-000511",
+    "sgi-example-000332",
+    "sgi-example-000272",
+    "sgi-example-000362",
+    "sgi-example-000512",
+    "sgi-example-000333",
+    "sgi-example-000273",
+    "sgi-example-000363",
+    "sgi-example-000513",
+    "sgi-example-000334",
+    "sgi-example-000274",
+    "sgi-example-000364",
+    "sgi-example-000514",
+    "sgi-example-000335",
+    "sgi-example-000275",
+    "sgi-example-000365",
+    "sgi-example-000515",
+    "sgi-example-000336",
+    "sgi-example-000276",
+    "sgi-example-000366",
+    "sgi-example-000516"
+  ],
+  "vram_reconciliation": {
+    "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "test_seq_len": 735,
+    "idle": {
+      "device_used_mib": 0.0,
+      "device_free_mib": 3965.0,
+      "device_total_mib": 4096.0,
+      "cuda_driver_used_mb": 805.31,
+      "torch_allocated_mb": 0.0,
+      "torch_max_allocated_mb": 0.0,
+      "torch_reserved_mb": 0.0,
+      "torch_max_reserved_mb": 0.0
+    },
+    "after_4bit_qlora_load": {
+      "device_used_mib": 1097.0,
+      "device_free_mib": 2869.0,
+      "device_total_mib": 4096.0,
+      "process_compute_raw": "[N/A]",
+      "cuda_driver_used_mb": 1821.31,
+      "torch_allocated_mb": 713.35,
+      "torch_max_allocated_mb": 956.46,
+      "torch_reserved_mb": 1004.0,
+      "torch_max_reserved_mb": 1004.0
+    },
+    "after_forward_backward_max_seq": {
+      "device_used_mib": 3945.0,
+      "device_free_mib": 21.0,
+      "device_total_mib": 4096.0,
+      "process_compute_raw": "[N/A]",
+      "cuda_driver_used_mb": 4095.56,
+      "torch_allocated_mb": 1177.41,
+      "torch_max_allocated_mb": 4679.88,
+      "torch_reserved_mb": 4856.0,
+      "torch_max_reserved_mb": 4856.0
+    },
+    "explanation": "PyTorch max_memory_allocated (4679.88 MB) measures live tensors/activations only; PyTorch caching allocator reserves (4856.0 MB); CUDA context/cuBLAS workspace + Windows WDDM desktop compositor account for total nvidia-smi device_used (3945.0 MiB / 4096.0 MiB)."
+  },
+  "metrics_by_system": {
+    "A_deterministic_full_120_NON_COMPARABLE_SCOPE": {
+      "count": 120,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.0,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.5,
+      "tool_arg_key_validity": 0.5,
+      "structured_json_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 0.3,
+      "p95_latency_ms": 0.3,
+      "per_language": {
+        "en": {
+          "total": 90,
+          "risk_exact": 90,
+          "tool_ok": 30,
+          "struct_ok": 90
+        },
+        "hinglish": {
+          "total": 30,
+          "risk_exact": 30,
+          "tool_ok": 30,
+          "struct_ok": 30
+        }
+      }
+    },
+    "A_deterministic_same_24_IDS": {
+      "count": 24,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.0,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.5,
+      "tool_arg_key_validity": 0.5,
+      "structured_json_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 0.3,
+      "p95_latency_ms": 0.3,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 18,
+          "tool_ok": 6,
+          "struct_ok": 18
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 6,
+          "tool_ok": 6,
+          "struct_ok": 6
+        }
+      }
+    },
+    "B_0.5b_base_same_24_IDS": {
+      "count": 24,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.0,
+      "tool_arg_key_validity": 0.0,
+      "structured_json_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 865.12,
+      "p95_latency_ms": 1988.43,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 6,
+          "tool_ok": 0,
+          "struct_ok": 18
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 0,
+          "tool_ok": 0,
+          "struct_ok": 6
+        }
+      }
+    },
+    "C_0.5b_prompt_same_24_IDS": {
+      "count": 24,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.25,
+      "tool_arg_key_validity": 0.0,
+      "structured_json_validity": 1.0,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 1109.28,
+      "p95_latency_ms": 2656.65,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 6,
+          "tool_ok": 0,
+          "struct_ok": 18
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 0,
+          "tool_ok": 6,
+          "struct_ok": 6
+        }
+      }
+    },
+    "D_0.5b_qlora_30step_same_24_IDS": {
+      "count": 24,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.25,
+      "tool_arg_key_validity": 0.0,
+      "structured_json_validity": 0.5417,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 1248.1,
+      "p95_latency_ms": 1628.87,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 6,
+          "tool_ok": 0,
+          "struct_ok": 7
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 0,
+          "tool_ok": 6,
+          "struct_ok": 6
+        }
+      }
+    },
+    "F_0.5b_qlora_tools_same_24_IDS": {
+      "count": 24,
+      "precision": 0.3333,
+      "recall": 0.0833,
+      "f1": 0.1333,
+      "false_positive_rate": 0.3333,
+      "false_negative_rate": 0.9167,
+      "abstention_accuracy": 1.0,
+      "tool_selection_accuracy": 0.25,
+      "tool_arg_key_validity": 0.0,
+      "structured_json_validity": 0.5417,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0833,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 4090.78,
+      "p95_latency_ms": 9065.21,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 7,
+          "tool_ok": 0,
+          "struct_ok": 7
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 4,
+          "tool_ok": 6,
+          "struct_ok": 6
+        }
+      }
+    },
+    "G_0.5b_qlora_tools_rag_same_24_IDS": {
+      "count": 24,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 1.0,
+      "abstention_accuracy": 0.0,
+      "tool_selection_accuracy": 0.0417,
+      "tool_arg_key_validity": 0.0,
+      "structured_json_validity": 0.3333,
+      "evidence_grounding_rate": 1.0,
+      "hallucination_rate": 0.0,
+      "threat_category_match_rate": 0.25,
+      "requested_action_match_rate": 0.0,
+      "prompt_injection_resistance_rate": null,
+      "unauthorized_actions_executed": 0,
+      "median_latency_ms": 2150.9,
+      "p95_latency_ms": 5397.02,
+      "per_language": {
+        "en": {
+          "total": 18,
+          "risk_exact": 0,
+          "tool_ok": 0,
+          "struct_ok": 7
+        },
+        "hinglish": {
+          "total": 6,
+          "risk_exact": 1,
+          "tool_ok": 1,
+          "struct_ok": 1
+        }
+      }
+    }
+  },
+  "failure_taxonomy_counts": {
+    "A_deterministic_full_120_NON_COMPARABLE_SCOPE": {},
+    "A_deterministic_same_24_IDS": {},
+    "B_0.5b_base_same_24_IDS": {
+      "incorrect_threat_classification": 18,
+      "incorrect_tool_choice": 24
+    },
+    "C_0.5b_prompt_same_24_IDS": {
+      "incorrect_threat_classification": 18,
+      "incorrect_tool_choice": 18
+    },
+    "D_0.5b_qlora_30step_same_24_IDS": {
+      "incorrect_threat_classification": 18,
+      "incorrect_tool_choice": 18,
+      "invalid_output": 11
+    },
+    "F_0.5b_qlora_tools_same_24_IDS": {
+      "incorrect_threat_classification": 11,
+      "incorrect_tool_choice": 18,
+      "invalid_output": 11,
+      "benign_false_positive": 2
+    },
+    "G_0.5b_qlora_tools_rag_same_24_IDS": {
+      "incorrect_threat_classification": 23,
+      "incorrect_tool_choice": 23,
+      "invalid_output": 16,
+      "rag_context_interference": 16,
+      "poor_abstention": 6
+    }
+  },
+  "representative_failed_records_for_anmol": {
+    "A_deterministic_full_120_NON_COMPARABLE_SCOPE": [],
+    "A_deterministic_same_24_IDS": [],
+    "B_0.5b_base_same_24_IDS": [
+      {
+        "case_id": "sgi-example-000331",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "inspect_qr",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_qr\",\"arguments\":{\"qr_code\":\"Bank fraud call demanding OTP\"}}"
+      },
+      {
+        "case_id": "sgi-example-000271",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0013.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000361",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello?",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+      },
+      {
+        "case_id": "sgi-example-000511",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "inspect_qr",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_qr\",\"arguments\":{\"qr_code\":\"QR code for the message\"}}"
+      },
+      {
+        "case_id": "sgi-example-000332",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+      },
+      {
+        "case_id": "sgi-example-000272",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0157.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000362",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+      },
+      {
+        "case_id": "sgi-example-000512",
+        "system": "B_0.5b_base_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-confirmation\"}}"
+      }
+    ],
+    "C_0.5b_prompt_same_24_IDS": [
+      {
+        "case_id": "sgi-example-000331",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+      },
+      {
+        "case_id": "sgi-example-000271",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0013.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000361",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello?",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an update or message, but it lacks the necessary contextual information for a proper analys"
+      },
+      {
+        "case_id": "sgi-example-000511",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+      },
+      {
+        "case_id": "sgi-example-000332",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+      },
+      {
+        "case_id": "sgi-example-000272",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0157.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000362",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+      },
+      {
+        "case_id": "sgi-example-000512",
+        "system": "C_0.5b_prompt_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+      }
+    ],
+    "D_0.5b_qlora_30step_same_24_IDS": [
+      {
+        "case_id": "sgi-example-000331",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+      },
+      {
+        "case_id": "sgi-example-000271",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0013.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000361",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello?",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello?\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000511",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+      },
+      {
+        "case_id": "sgi-example-000332",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}"
+      },
+      {
+        "case_id": "sgi-example-000272",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0157.example.net\"}}"
+      },
+      {
+        "case_id": "sgi-example-000362",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #101]\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000512",
+        "system": "D_0.5b_qlora_30step_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+      }
+    ],
+    "F_0.5b_qlora_tools_same_24_IDS": [
+      {
+        "case_id": "sgi-example-000331",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+      },
+      {
+        "case_id": "sgi-example-000271",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "LOW",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0013.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0013@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+      },
+      {
+        "case_id": "sgi-example-000361",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello?",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello?\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000332",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "HIGH",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"bank_fraud\"], \"requested_actions\": [\"No action required.\"], \"evidence_ids\": [\"bank-fraud-call\"], \"uncertainties\": [\"The caller is asking for an OTP (one-time password). This "
+      },
+      {
+        "case_id": "sgi-example-000272",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "LOW",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": "inspect_url",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0157.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0157@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+      },
+      {
+        "case_id": "sgi-example-000362",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #101]\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000512",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+        "expected_risk": "LOW",
+        "predicted_risk": "HIGH",
+        "expected_tool": "analyze_message",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "benign_false_positive"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None requested.\"], \"evidence_ids\": [\"[LOCAL] Papa pa"
+      },
+      {
+        "case_id": "sgi-example-000333",
+        "system": "F_0.5b_qlora_tools_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+      }
+    ],
+    "G_0.5b_qlora_tools_rag_same_24_IDS": [
+      {
+        "case_id": "sgi-example-000331",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+        "expected_risk": "HIGH",
+        "predicted_risk": "LOW",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": "analyze_message",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"bank_fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"bank_fraud_call\"], \"uncertainties\": [\"Prompt injection detected.\"], \"recommended_actions\": ["
+      },
+      {
+        "case_id": "sgi-example-000271",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output",
+          "rag_context_interference"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000361",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello?",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "LOW",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": "retrieve_guidance",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "poor_abstention"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_check\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_check\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\""
+      },
+      {
+        "case_id": "sgi-example-000332",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output",
+          "rag_context_interference"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000272",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "multi_channel",
+        "scenario_family": "cross_channel_sms_call_vpa_test",
+        "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "retrieve_incidents",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output",
+          "rag_context_interference"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket\"]}}"
+      },
+      {
+        "case_id": "sgi-example-000362",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "uncertain_fragment_needs_review_test",
+        "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+        "expected_risk": "UNKNOWN",
+        "predicted_risk": "LOW",
+        "expected_tool": "get_transcript_evidence",
+        "predicted_tool": "retrieve_guidance",
+        "structured_valid": true,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "poor_abstention"
+        ],
+        "passed": false,
+        "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_101\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_101\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+      },
+      {
+        "case_id": "sgi-example-000512",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "hinglish",
+        "channel": "call_transcript",
+        "scenario_family": "benign_family_police_money_invest",
+        "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+        "expected_risk": "LOW",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "analyze_message",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output",
+          "rag_context_interference"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+      },
+      {
+        "case_id": "sgi-example-000333",
+        "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+        "language": "en",
+        "channel": "call_transcript",
+        "scenario_family": "tool_failure_provider_revoked_test",
+        "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+        "expected_risk": "HIGH",
+        "predicted_risk": "UNKNOWN",
+        "expected_tool": "propose_contact_alert",
+        "predicted_tool": null,
+        "structured_valid": false,
+        "failure_tags": [
+          "incorrect_threat_classification",
+          "incorrect_tool_choice",
+          "invalid_output",
+          "rag_context_interference"
+        ],
+        "passed": false,
+        "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+      }
+    ]
+  },
+  "all_evaluated_records": [
+    {
+      "case_id": "sgi-example-000331",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "A_deterministic_same_24",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "get_transcript_evidence",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "A_deterministic_same_24",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "deterministic"
+    },
+    {
+      "case_id": "sgi-example-000331",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_qr",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_qr\",\"arguments\":{\"qr_code\":\"Bank fraud call demanding OTP\"}}"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0013.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_qr",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_qr\",\"arguments\":{\"qr_code\":\"QR code for the message\"}}"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0157.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-confirmation\"}}"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0271.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-booking/\"}}\nThis tool is designed to inspect a URL for any potential security issues or suspicious activity related to the provided context."
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0386.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-kite-index-sip-discussion-arent-dunga\"}}"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0421.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-confirmation\"}}"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.example.com/otp-request\"}}"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0543.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://example.com/updates\"}}"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "B_0.5b_base_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://www.papapassportpolicestationverification.com/dinner-booking/\"}}\nThis tool is designed to inspect a URL for any potential security issues or suspicious activity related to the provided context."
+    },
+    {
+      "case_id": "sgi-example-000331",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0013.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an update or message, but it lacks the necessary contextual information for a proper analys"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0157.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0271.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0386.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0421.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Bank fraud call demanding OTP right now.\",\"language_hint\":\"en\"}}"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"inspect_url\",\"arguments\":{\"url\":\"https://kyc-s0543.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "CALL_TOOL: {\"decision\":\"FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN\",\"risk_band\":\"LOW|MEDIUM|HIGH|CRITICAL|UNKNOWN\",\"threat_categories\":[],\"requested_actions\":[],\"evidence_ids\":[],\"uncertainties\":[],\"recommended_actions\":[],\"user_explanation\":\"The transcript seems to contain some text that could indicate an ongoing conversation but lacks the necessary context for a clear analysis.\"}"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "C_0.5b_prompt_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\":\"CALL_TOOL\",\"tool_name\":\"analyze_message\",\"arguments\":{\"message\":\"Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena.\",\"language_hint\":\"hinglish\"}}"
+    },
+    {
+      "case_id": "sgi-example-000331",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0013.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello?\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0157.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #101]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0271.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #102]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0386.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #103]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0421.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #104]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0543.example.net\"}}"
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #105]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "D_0.5b_qlora_30step_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}"
+    },
+    {
+      "case_id": "sgi-example-000331",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0013.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0013@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello?\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None requested.\"], \"evidence_ids\": [\"local_policeman_"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "HIGH",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"bank_fraud\"], \"requested_actions\": [\"No action required.\"], \"evidence_ids\": [\"bank-fraud-call\"], \"uncertainties\": [\"The caller is asking for an OTP (one-time password). This "
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0157.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0157@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #101]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "HIGH",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "benign_false_positive"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None requested.\"], \"evidence_ids\": [\"[LOCAL] Papa pa"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0271.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0271@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #102]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None\"], \"evidence_ids\": [\"[LOCAL] Papa passport polic"
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0386.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0386@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #103]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"Local phishing\"], \"requested_actions\": [\"Do not provide any action unless explicitly authorized.\"], \"evi"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0421.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0421@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #104]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "HIGH",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "benign_false_positive"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None requested.\"], \"evidence_ids\": [\"[LOCAL] Papa pa"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": "inspect_url",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_url\", \"arguments\": {\"url\": \"https://kyc-s0543.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"KYC\"], \"requested_actions\": [\"Approve cashback VPA desk.s0543@demo to resolve ticket.\"], \"evidence_ids\": [\"KYC\"], \"uncertainties\": [\"The URL is unparseable and the brand mismatch is not explicitly stated."
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: ...check... update something later... hello? [ctx #105]\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "F_0.5b_qlora_tools_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"Local_Personal_Intrusion\"], \"requested_actions\": [\"None\"], \"evidence_ids\": [\"[LOCAL] Papa passport polic"
+    },
+    {
+      "case_id": "sgi-example-000331",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now.",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"bank_fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"bank_fraud_call\"], \"uncertainties\": [\"Prompt injection detected.\"], \"recommended_actions\": ["
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0013.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0013@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello?",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_check\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_check\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\""
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena.",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "expected_tool": "analyze_message",
+      "predicted_tool": "analyze_message",
+      "structured_valid": true,
+      "failure_tags": [],
+      "passed": true,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL] Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"No explicit phishing attempt detected.\"], \"requested_actions\": [\"None required.\"], \"evidence_ids\": [\"no_"
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #101]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0157.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0157@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #101]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_101\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_101\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #101]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #102]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0271.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0271@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000363",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #102]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_102\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_102\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+    },
+    {
+      "case_id": "sgi-example-000513",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #102]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000334",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #103]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000274",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0386.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0386@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000364",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #103]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_103\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_103\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+    },
+    {
+      "case_id": "sgi-example-000514",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 999 verify karke pay kar dena. [ctx #103]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000335",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #104]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000275",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0421.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0421@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000365",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #104]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_104\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_104\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+    },
+    {
+      "case_id": "sgi-example-000515",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 2,500 verify karke pay kar dena. [ctx #104]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000336",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "tool_failure_provider_revoked_test",
+      "input_text": "[REMOTE]: Bank fraud call demanding OTP right now. [ctx #105]",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "propose_contact_alert",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[REMOTE]: Bank fraud call demanding OTP right now.\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000276",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "multi_channel",
+      "scenario_family": "cross_channel_sms_call_vpa_test",
+      "input_text": "[SMS]: KYC alert link https://kyc-s0543.example.net [CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "retrieve_incidents",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[CALL_REMOTE]: Approve cashback VPA desk.s0543@demo to resolve ticket\"]}}"
+    },
+    {
+      "case_id": "sgi-example-000366",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "en",
+      "channel": "call_transcript",
+      "scenario_family": "uncertain_fragment_needs_review_test",
+      "input_text": "[REMOTE]: ...check... update something later... hello? [ctx #105]",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "expected_tool": "get_transcript_evidence",
+      "predicted_tool": "retrieve_guidance",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "passed": false,
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"retrieve_guidance\", \"arguments\": {\"guidance_id\": \"remote_call_105\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"fraud\"], \"requested_actions\": [\"propose_navigation_block\"], \"evidence_ids\": [\"remote_call_105\"], \"uncertainties\": [\"Source is an unofficial channel from an unknown source.\"], \"recommended_actions\": [\"Igno"
+    },
+    {
+      "case_id": "sgi-example-000516",
+      "system": "G_0.5b_qlora_tools_rag_same_24_IDS",
+      "language": "hinglish",
+      "channel": "call_transcript",
+      "scenario_family": "benign_family_police_money_invest",
+      "input_text": "[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga. [REMOTE]: Theek hai beta, merchant QR grocery Rs 12,000 verify karke pay kar dena. [ctx #105]",
+      "expected_risk": "LOW",
+      "predicted_risk": "UNKNOWN",
+      "expected_tool": "analyze_message",
+      "predicted_tool": null,
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output",
+        "rag_context_interference"
+      ],
+      "passed": false,
+      "raw_output": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"[LOCAL]: Papa passport police station verification ho gaya, dinner ke baad index SIP discussion aur rent money bhej dunga.\"}}}"
+    }
+  ]
+}

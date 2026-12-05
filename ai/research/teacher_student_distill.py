@@ -67,13 +67,16 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         host_match = re.search(r"https?://([^/\s]+)", url, re.I)
         host = host_match.group(1) if host_match else "invalid"
         unparseable = "hxxp://[" in url.lower() or "%zz" in url.lower() or host == "invalid"
-        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "rbi", "echallan", "npci")) and not host.endswith(".gov.in")
+        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan")) and not host.endswith((".gov.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com"))
+        apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         return {
             "source": "DETERMINISTIC_URL_INSPECTOR_V1",
             "host": host,
             "unparseable": unparseable,
             "brand_mismatch": brand_spoof,
+            "apk_sideload": apk_sideload,
             "redirect_spoof": "@" in url or "bit.ly" in url.lower(),
+            "risk": "HIGH" if (brand_spoof or apk_sideload or unparseable) else "LOW",
         }
     if tool_name in {"inspect_upi", "inspect_qr"}:
         uri = str(arguments.get("uri") or arguments.get("payload") or observation)

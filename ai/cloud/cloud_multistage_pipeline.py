@@ -22,15 +22,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPOS_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = REPOS_ROOT
 sys.path.insert(0, str(REPO_ROOT / "ai" / "cloud"))
 sys.path.insert(0, str(REPO_ROOT / "ai" / "research"))
+sys.path.insert(0, str(REPO_ROOT / "ai" / "training"))
 
 from shared_agent_contract import (  # noqa: E402
     build_agentic_messages,
     build_cybersec_messages,
     resolve_dataset_root,
     verify_manifests,
+)
+from harsh_qlora_sgi_v2_train import (  # noqa: E402
+    build_preference_chosen_sft_messages,
+    build_v2_agentic_messages,
+    check_zero_held_out_leakage,
+    collect_v2_balanced_training_set,
 )
 from teacher_student_distill import synthesize_tool_verified_dpo_and_abstention_curriculum  # noqa: E402
 
@@ -92,6 +100,30 @@ def build_stage_datasets(dataset_root: Path, work_dir: Path) -> dict[str, Any]:
     stage1_records = [{"id": r["id"], "messages": build_cybersec_messages(r)} for r in cyber_train]
     stage2_records = [{"id": r["id"], "messages": build_agentic_messages(r)} for r in ag_train]
 
+    # Incorporate Anmol's coordinated v2 multi-turn & preference-chosen train trajectories when present.
+    v2_train_path = dataset_root / "sgi_agentic_v2" / "train.jsonl"
+    v2_pref_dec_path = dataset_root / "sgi_preference_v1" / "decision_preferences.jsonl"
+    v2_pref_pairs_path = dataset_root / "sgi_preference_v1" / "pairs.jsonl"
+    v2_count = 0
+    pref_sft_count = 0
+    if v2_train_path.exists():
+        with v2_train_path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    r = json.loads(line)
+                    stage2_records.append({"id": r["id"], "messages": build_v2_agentic_messages(r)})
+                    v2_count += 1
+    if v2_pref_dec_path.exists():
+        with v2_pref_dec_path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    r = json.loads(line)
+                    if r.get("split") == "train":
+                        msgs = build_preference_chosen_sft_messages(r)
+                        if msgs:
+                            stage2_records.append({"id": r["id"], "messages": msgs})
+                            pref_sft_count += 1
+
     # Incorporate validated abstention / missing-tool / roman_hi trajectories into Stage 2/3 without touching eval splits.
     sft_supp_path = Path(distill_report["sft_supplement_path"])
     stage3_records: list[dict[str, Any]] = []
@@ -119,12 +151,21 @@ def build_stage_datasets(dataset_root: Path, work_dir: Path) -> dict[str, Any]:
                 }
             )
 
+    dpo_path = str(v2_pref_pairs_path) if v2_pref_pairs_path.exists() else distill_report["dpo_pairs_path"]
+    dpo_sha = (
+        hashlib.sha256(v2_pref_pairs_path.read_bytes()).hexdigest()
+        if v2_pref_pairs_path.exists()
+        else distill_report["dpo_pairs_sha256"]
+    )
     return {
         "stage1_count": len(stage1_records),
         "stage2_count": len(stage2_records),
+        "sgi_agentic_v2_train_count": v2_count,
+        "sgi_preference_v2_chosen_train_count": pref_sft_count,
         "stage3_safety_count": len(stage3_records),
-        "stage4_dpo_pairs_path": distill_report["dpo_pairs_path"],
-        "stage4_dpo_pairs_sha256": distill_report["dpo_pairs_sha256"],
+        "stage4_dpo_pairs_path": dpo_path,
+        "stage4_dpo_pairs_sha256": dpo_sha,
+        "dataset_revision": "sgi_agentic_v2.0+sgi_preference_v2" if v2_count else "v1",
     }
 
 
@@ -216,7 +257,13 @@ def run_cloud_pipeline(profile_name: str, output_root: Path, dry_run: bool, resu
             target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
         )
         model = get_peft_model(base, lora)
-        convs = build_training_conversations(dataset_root, seed=42, agentic_repeat=3)
+        convs, train_ids = (
+            collect_v2_balanced_training_set(dataset_root, seed=42)
+            if (dataset_root / "sgi_agentic_v2" / "train.jsonl").exists()
+            else (build_training_conversations(dataset_root, seed=42, agentic_repeat=3), set())
+        )
+        if train_ids:
+            check_zero_held_out_leakage(dataset_root, train_ids)
         tokenized = [tokenize_with_assistant_loss_mask(tokenizer, c["messages"]) for c in convs]
         from transformers import Trainer
         sft_args = TrainingArguments(
@@ -246,8 +293,9 @@ def run_cloud_pipeline(profile_name: str, output_root: Path, dry_run: bool, resu
         model.save_pretrained(str(stage2_dir))
         tokenizer.save_pretrained(str(stage2_dir))
 
-    # Stage 4: DPO calibration on preference pairs
-    dpo_rows = [json.loads(l) for l in Path(stage_stats["stage4_dpo_pairs_path"]).read_text(encoding="utf-8").splitlines() if l.strip()]
+    # Stage 4: DPO calibration on preference pairs (strictly train split ONLY)
+    raw_dpo = [json.loads(l) for l in Path(stage_stats["stage4_dpo_pairs_path"]).read_text(encoding="utf-8").splitlines() if l.strip()]
+    dpo_rows = [{"prompt": r["prompt"], "chosen": r["chosen"], "rejected": r["rejected"]} for r in raw_dpo if r.get("split", "train") == "train"]
     dpo_base = AutoModelForCausalLM.from_pretrained(
         cfg["model_id"], quantization_config=bnb_cfg, device_map="auto", torch_dtype=compute_dtype
     )

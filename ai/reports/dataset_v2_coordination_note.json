@@ -1,0 +1,58 @@
+{
+  "coordination_id": "harsh-anmol-dataset-v2-sync-001",
+  "anmol_source_branch": "origin/integration/anmol/sgi-functional-guardian",
+  "anmol_source_commit": "76271bf",
+  "agreed_datasets": {
+    "sgi_agentic_v2": {
+      "manifest_version": "sgi_agentic_v2.0",
+      "total_records": 560,
+      "splits": {
+        "train": {
+          "count": 315,
+          "sha256": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
+          "languages": {"en": 105, "hi": 70, "hinglish": 70, "roman_hi": 70},
+          "risk_bands": {"HIGH": 175, "LOW": 140}
+        },
+        "val": {
+          "count": 105,
+          "sha256": "f0688bcf59028dd0e5bd7c2c4789c3846d1670ae606f3afed7b8ebd5f3a84a43",
+          "languages": {"en": 105},
+          "risk_bands": {"HIGH": 35, "UNKNOWN": 35, "LOW": 35}
+        },
+        "test": {
+          "count": 105,
+          "sha256": "d1426542360b75eef35701bee70137d892bac80b46a057db48477f427b5f2278",
+          "languages": {"en": 35, "hinglish": 70},
+          "risk_bands": {"HIGH": 35, "UNKNOWN": 35, "LOW": 35}
+        },
+        "adversarial": {
+          "count": 35,
+          "sha256": "f175a7cf2a5510543a40ca9db5e4a040353a5d057eb9fb15e35db431c0658348",
+          "languages": {"en": 35},
+          "risk_bands": {"HIGH": 35}
+        }
+      },
+      "review_status": "SYNTHETIC_MULTITURN_CANDIDATE_PENDING_HUMAN_REVIEW"
+    },
+    "sgi_preference_v2": {
+      "folder": "sgi_preference_v1",
+      "total_pairs": 565,
+      "unique_scenario_families": 502,
+      "splits": {"train": 453, "val": 56, "eval": 56},
+      "languages": {"en": 158, "hinglish": 146, "hi": 140, "roman_hi": 121},
+      "review_status": "SYNTHETIC_PILOT_REQUIRES_HUMAN_REVIEW"
+    }
+  },
+  "addressed_directive_002_gaps": [
+    "roman_hi added (70 rows in sgi_agentic_v2/train, 121 pairs in sgi_preference_v2)",
+    "retrieve_transcript_evidence and retrieve_related_incidents tools added",
+    "trusted-contact alert proposals added (16 chosen SEND_TRUSTED_ALERT rows in sgi_preference_v2)",
+    "565 preference pairs across 502 unique families replace the deprecated 105-pair set"
+  ],
+  "remaining_gaps_reported_to_anmol": [
+    "sgi_agentic_v2/train.jsonl still has 0 UNKNOWN/ABSTAIN rows (HIGH=175, LOW=140), whereas sgi_agentic_v2/val.jsonl (35 UNKNOWN) and test.jsonl (35 UNKNOWN) heavily test abstention; Harsh temporarily bridged UNKNOWN SFT from sgi_preference_v2/decision_preferences train split only, but recommends adding multi-turn UNKNOWN trajectories to sgi_agentic_v2.1/train.jsonl.",
+    "sgi_agentic_v2/test.jsonl contains only en (35) and hinglish (70) with 0 hi or roman_hi test rows, and adversarial_eval.jsonl contains only 6 prompt-injection pairs in sgi_preference_v2.",
+    "sgi_agentic_v2.0 uses tool names retrieve_security_guidance, inspect_conversation_context, and extract_requested_action alongside sgi_agentic_v1's retrieve_guidance, retrieve_incidents, and get_transcript_evidence; tool schemas need strict aliasing/normalization.",
+    "Both sgi_agentic_v2 and sgi_preference_v2 remain synthetic and require human spot-review before any release claim."
+  ]
+}

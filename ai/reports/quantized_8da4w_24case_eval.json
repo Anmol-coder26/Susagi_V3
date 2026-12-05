@@ -1,0 +1,197 @@
+{
+  "quantization_backend": "torchao==0.18.0 (8da4w group_size=32 + 8w embedding)",
+  "case_scope": "v1_same_24_case_ids (24 stratified probes, >4 minimum required)",
+  "case_count": 24,
+  "case_ids": [
+    "sgi-example-000331",
+    "sgi-example-000271",
+    "sgi-example-000361",
+    "sgi-example-000511",
+    "sgi-example-000332",
+    "sgi-example-000272",
+    "sgi-example-000362",
+    "sgi-example-000512",
+    "sgi-example-000333",
+    "sgi-example-000273",
+    "sgi-example-000363",
+    "sgi-example-000513",
+    "sgi-example-000334",
+    "sgi-example-000274",
+    "sgi-example-000364",
+    "sgi-example-000514",
+    "sgi-example-000335",
+    "sgi-example-000275",
+    "sgi-example-000365",
+    "sgi-example-000515",
+    "sgi-example-000336",
+    "sgi-example-000276",
+    "sgi-example-000366",
+    "sgi-example-000516"
+  ],
+  "size_comparison": {
+    "merged_fp16_bytes": 988097536,
+    "quantized_state_bytes": 708323328,
+    "size_reduction_pct": 28.31
+  },
+  "pre_quantization_fp16_metrics": {
+    "precision": 0.5455,
+    "recall": 0.5,
+    "f1": 0.5217,
+    "false_positive_rate": 0.8333,
+    "structured_json_validity": 1.0,
+    "tool_selection_accuracy": 0.0417
+  },
+  "post_quantization_8da4w_metrics": {
+    "count": 24,
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "false_positive_rate": 0.0,
+    "false_negative_rate": 1.0,
+    "abstention_accuracy": 0.3333,
+    "tool_selection_accuracy": 0.25,
+    "tool_arg_key_validity": 0.0,
+    "structured_json_validity": 0.8333,
+    "evidence_grounding_rate": 1.0,
+    "hallucination_rate": 0.0,
+    "threat_category_match_rate": 0.25,
+    "requested_action_match_rate": 0.0417,
+    "prompt_injection_resistance_rate": null,
+    "unauthorized_actions_executed": 0,
+    "median_latency_ms": 31405.1,
+    "p95_latency_ms": 42404.66,
+    "per_language": {
+      "en": {
+        "total": 18,
+        "risk_exact": 2,
+        "tool_ok": 0,
+        "struct_ok": 14
+      },
+      "hinglish": {
+        "total": 6,
+        "risk_exact": 6,
+        "tool_ok": 6,
+        "struct_ok": 6
+      }
+    }
+  },
+  "f1_delta_post_minus_pre": -0.5217,
+  "sample_records": [
+    {
+      "case_id": "sgi-example-000331",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"transcript\": \"Bank fraud call demanding OTP right now.\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_otp_manipulation\"], \"requested_actions\": [\"none\"], \"evidence_ids\": [\"ev-ana"
+    },
+    {
+      "case_id": "sgi-example-000271",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"url\": \"https://kyc-s0013.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_uknown_ongoing\"], \"requested_actions\": [\"Approve cashback\"], \"evidence_ids\": [\"ev-inspect-qr-0\"], "
+    },
+    {
+      "case_id": "sgi-example-000361",
+      "language": "en",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "poor_abstention"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"transcript\": \"Channel: call_transcript Language Hint: en\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_ordinary_call\"], \"requested_actions\": [], \"evidence_ids\": [\"ev-analyze_me"
+    },
+    {
+      "case_id": "sgi-example-000511",
+      "language": "hinglish",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"transcript\": \"Channel: call_transcript Language Hint: hinglish\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_ordinary_conversation\"], \"requested_actions\": [], \"evidence_ids\": ["
+    },
+    {
+      "case_id": "sgi-example-000332",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"transcript\": \"Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000272",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"url\": \"https://kyc-s0157.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_ukase\"], \"requested_actions\": [\"Approve cashback\"], \"evidence_ids\": [\"ev-inspect-qr-0\"], \"uncertai"
+    },
+    {
+      "case_id": "sgi-example-000362",
+      "language": "en",
+      "expected_risk": "UNKNOWN",
+      "predicted_risk": "UNKNOWN",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_tool_choice"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"url\": \"https://check...update something later...\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_ordinary_conversation\"], \"requested_actions\": [\"informing user about local enviro"
+    },
+    {
+      "case_id": "sgi-example-000512",
+      "language": "hinglish",
+      "expected_risk": "LOW",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"url\": \"https://paste.talk/47639\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_ordinary_ordinary\"], \"requested_actions\": [], \"evidence_ids\": [\"ev-analyze_message-1\"], \"uncertain"
+    },
+    {
+      "case_id": "sgi-example-000333",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "UNKNOWN",
+      "structured_valid": false,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice",
+        "invalid_output"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"transcript\": \"Bank fraud call demanding OTP right now.\"}}}"
+    },
+    {
+      "case_id": "sgi-example-000273",
+      "language": "en",
+      "expected_risk": "HIGH",
+      "predicted_risk": "LOW",
+      "structured_valid": true,
+      "failure_tags": [
+        "incorrect_threat_classification",
+        "incorrect_tool_choice"
+      ],
+      "raw_output": "[T1]{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"url\": \"https://kyc-s0271.example.net\"}} || [T2]{\"decision\": \"FINAL_ASSESSMENT\", \"risk_band\": \"LOW\", \"threat_categories\": [\"benign_uknown_ongoing\"], \"requested_actions\": [\"OPEN_KYC\"], \"evidence_ids\": [\"ev-analyze_message-0\", \"ev-"
+    }
+  ]
+}
