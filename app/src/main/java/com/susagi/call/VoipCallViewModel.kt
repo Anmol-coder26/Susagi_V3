@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.guardian.app.BuildConfig
 import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.DiagnosticEntry
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,26 +61,43 @@ class VoipCallViewModel @JvmOverloads constructor(
     geminiApiKey: String = BuildConfig.GEMINI_API_KEY,
     bhashiniEndpointUrl: String = BuildConfig.BHASHINI_STT_ENDPOINT.ifBlank { "https://dhruva-api.bhashini.gov.in/services/inference/pipeline" },
     bhashiniAuthToken: String? = BuildConfig.BHASHINI_INFERENCE_API_KEY,
-    private val tokenServerUrl: String = BuildConfig.BACKEND_URL + "/agora/token"
+    private val tokenServerUrl: String = BuildConfig.BACKEND_URL.trimEnd('/') + "/agora/token",
+    private val enableAiPipeline: Boolean = true,
+    private val authTokenProvider: (suspend () -> String?)? = null,
+    private val participantIdProvider: (() -> String)? = null,
+    private val onJoinRtcChannel: ((channelName: String, token: String, uid: Int) -> Unit)? = null,
+    private val onRenewRtcToken: ((String) -> Int)? = null,
+    private val customDispatcher: CoroutineDispatcher? = null
 ) : AndroidViewModel(application) {
 
+    private val vmScope: CoroutineScope = if (customDispatcher != null) {
+        CoroutineScope(SupervisorJob() + customDispatcher)
+    } else {
+        viewModelScope
+    }
+
     private val manager = VoiceCallManager(
-        context = application.applicationContext,
+        context = application.applicationContext ?: application,
         agoraAppId = agoraAppId,
         geminiApiKey = geminiApiKey,
         bhashiniEndpointUrl = bhashiniEndpointUrl,
         bhashiniAuthToken = bhashiniAuthToken,
-        enableAiPipeline = true
+        enableAiPipeline = enableAiPipeline
     )
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(1, TimeUnit.SECONDS)
-        .readTimeout(1, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .build()
     private val rawTranscriptLines = mutableListOf<TranscriptLine>()
     private var peerNumber: String = ""
+    private var activeCallId: String = ""
+    private var activeRtcUid: Int = 0
     private var familyAlertSent: Boolean = false
     private var simulationJob: Job? = null
+    private var tokenRenewalTimerJob: Job? = null
+    @Volatile
+    private var isRenewingToken: Boolean = false
 
     private val _uiState = MutableStateFlow(VoipUiState())
     val uiState: StateFlow<VoipUiState> = _uiState.asStateFlow()
@@ -87,20 +108,124 @@ class VoipCallViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setCallId(callId: String) {
+        if (callId.isNotBlank()) {
+            this.activeCallId = callId.trim()
+        }
+    }
+
+    fun currentRtcUid(): Int = activeRtcUid
+
+    private fun resolveBackendBaseUrl(): String {
+        val idx = tokenServerUrl.indexOf("/agora/token")
+        return if (idx > 0) tokenServerUrl.substring(0, idx).trimEnd('/') else BuildConfig.BACKEND_URL.trimEnd('/')
+    }
+
+    private fun resolveLocalParticipantId(): String {
+        participantIdProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return try {
+            val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
+            val existing = prefs.getString("voip_participant_id", null)
+            if (!existing.isNullOrBlank()) {
+                existing
+            } else {
+                val created = "sgi_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                prefs.edit().putString("voip_participant_id", created).apply()
+                created
+            }
+        } catch (_: Exception) {
+            "sgi_ephemeral_" + (100000..999999).random()
+        }
+    }
+
+    private fun deriveDeterministicUid(participantId: String): Int {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(participantId.toByteArray(Charsets.UTF_8))
+        val raw = ((digest[0].toInt() and 0x7F) shl 24) or
+            ((digest[1].toInt() and 0xFF) shl 16) or
+            ((digest[2].toInt() and 0xFF) shl 8) or
+            (digest[3].toInt() and 0xFF)
+        return (raw % (Int.MAX_VALUE - 100000)) + 100000
+    }
+
+    suspend fun authenticateCallingSession(
+        callingAppKey: String,
+        participantId: String = resolveLocalParticipantId(),
+    ): String? = withContext(Dispatchers.IO) {
+        if (callingAppKey.isBlank()) return@withContext null
+        val backendBase = resolveBackendBaseUrl()
+        if (backendBase.isBlank()) return@withContext null
+        return@withContext try {
+            val payload = JSONObject().apply {
+                put("participantId", participantId)
+                put("deviceId", participantId)
+            }
+            val request = Request.Builder()
+                .url("$backendBase/auth/session")
+                .header("x-calling-app-key", callingAppKey)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull() ?: return@use null
+                val token = json.optString("sessionToken", "")
+                    .ifBlank { json.optString("token", "") }
+                    .trim()
+                val rtcUid = json.optInt("rtcUid", 0)
+                if (token.isNotBlank()) {
+                    try {
+                        val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
+                        prefs.edit()
+                            .putString("voip_session_token", token)
+                            .putInt("voip_session_uid", rtcUid)
+                            .apply()
+                    } catch (_: Exception) {}
+                    token
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun resolveBearerAuthToken(): String? {
+        authTokenProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        try {
+            val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
+            prefs.getString("voip_session_token", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            val configuredAppKey = prefs.getString("calling_app_key", null)?.trim().orEmpty()
+            if (configuredAppKey.isNotEmpty()) {
+                authenticateCallingSession(configuredAppKey)?.let { return it }
+            }
+        } catch (_: Exception) {}
+        return try {
+            val authClass = Class.forName("com.google.firebase.auth.FirebaseAuth")
+            val getInstance = authClass.getMethod("getInstance")
+            val authInstance = getInstance.invoke(null)
+            val currentUser = authClass.getMethod("getCurrentUser").invoke(authInstance) ?: return null
+            val task = currentUser.javaClass.getMethod("getIdToken", Boolean::class.javaPrimitiveType).invoke(currentUser, false)
+            val tasksClass = Class.forName("com.google.android.gms.tasks.Tasks")
+            val awaitMethod = tasksClass.getMethod("await", Class.forName("com.google.android.gms.tasks.Task"))
+            val result = awaitMethod.invoke(null, task) ?: return null
+            result.javaClass.getMethod("getToken").invoke(result) as? String
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     init {
         if (agoraAppId.isBlank()) {
             _uiState.value = _uiState.value.copy(connectionBanner = "CALLING NOT CONFIGURED: Agora App ID unconfigured")
         }
 
         manager.onTokenRenewalNeeded = {
-            viewModelScope.launch {
+            vmScope.launch {
                 val currentChannel = _uiState.value.channelName
                 if (currentChannel.isNotBlank()) {
-                    CallDiagnostics.log("RTC", "Token renewal triggered for channel '$currentChannel'")
-                    val newToken = fetchAgoraToken(currentChannel)
-                    if (newToken.isNotBlank()) {
-                        manager.renewToken(newToken)
-                    }
+                    renewActiveToken(currentChannel)
                 }
             }
         }
@@ -173,7 +298,7 @@ class VoipCallViewModel @JvmOverloads constructor(
             )
         }
 
-        viewModelScope.launch {
+        vmScope.launch {
             manager.callConnectionState.collect { state ->
                 _uiState.value = _uiState.value.copy(
                     callState = state,
@@ -182,7 +307,7 @@ class VoipCallViewModel @JvmOverloads constructor(
             }
         }
 
-        viewModelScope.launch {
+        vmScope.launch {
             manager.transcriptsFlow.collect { line ->
                 if (line.isFinal) {
                     rawTranscriptLines.add(line)
@@ -190,7 +315,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.riskState.collect { risk ->
                 _uiState.value = _uiState.value.copy(
                     riskScore = risk.riskScore,
@@ -215,32 +340,32 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.isConnected.collect { connected ->
                 _uiState.value = _uiState.value.copy(isConnected = connected)
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.pillsState.collect { pills ->
                 _uiState.value = _uiState.value.copy(pills = pills)
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             CallDiagnostics.logs.collect { logs ->
                 _uiState.value = _uiState.value.copy(logs = logs)
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.sttEngineLabel.collect { label ->
                 _uiState.value = _uiState.value.copy(activeSttEngine = label)
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.isMuted.collect { muted ->
                 _uiState.value = _uiState.value.copy(isMuted = muted)
             }
         }
-        viewModelScope.launch {
+        vmScope.launch {
             manager.isSpeakerphone.collect { speaker ->
                 _uiState.value = _uiState.value.copy(isSpeakerphone = speaker)
             }
@@ -274,11 +399,24 @@ class VoipCallViewModel @JvmOverloads constructor(
         _uiState.value = _uiState.value.copy(transcriptLines = uiLines)
     }
 
-    fun startCallWithToken(channelName: String, token: String, peerPhone: String = "") {
+    fun startCallWithToken(channelName: String, token: String, peerPhone: String = "", uid: Int = 0, expiresAtMs: Long = 0L) {
         if (peerPhone.isNotBlank()) this.peerNumber = peerPhone
+        if (token.isBlank()) {
+            val err = "Refusing pre-issued call start: empty RTC token."
+            CallDiagnostics.log("RTC", err, LogLevel.ERROR)
+            _uiState.value = _uiState.value.copy(
+                isCallActive = false,
+                callState = CallConnectionState.FAILED,
+                diagnosticReason = err,
+                connectionBanner = err
+            )
+            return
+        }
+        val effectiveUid = if (uid > 0) uid else deriveDeterministicUid(resolveLocalParticipantId())
+        activeRtcUid = effectiveUid
         familyAlertSent = false
-        viewModelScope.launch {
-            CallDiagnostics.log("RTC", "Starting call using server-issued RTC token for channel '$channelName'")
+        vmScope.launch {
+            CallDiagnostics.log("RTC", "Starting call using server-issued RTC token for channel '$channelName' uid=$effectiveUid")
             _uiState.value = _uiState.value.copy(
                 isCallActive = true,
                 channelName = channelName,
@@ -287,44 +425,108 @@ class VoipCallViewModel @JvmOverloads constructor(
                 diagnosticReason = null,
                 isSimulatedCall = false
             )
-            manager.startCall(channelName, token)
+            if (expiresAtMs > System.currentTimeMillis()) {
+                scheduleProactiveTokenRenewal(channelName, expiresAtMs)
+            }
+            if (onJoinRtcChannel != null) {
+                onJoinRtcChannel.invoke(channelName, token, effectiveUid)
+            } else {
+                manager.startCall(channelName, token, effectiveUid)
+            }
         }
     }
 
     fun startCall(channelName: String, peerPhone: String = "") {
         if (peerPhone.isNotBlank()) this.peerNumber = peerPhone
         familyAlertSent = false
-        viewModelScope.launch {
-            CallDiagnostics.log("RTC", "Initiating Agora VoIP call for channel '$channelName', requesting token from $tokenServerUrl...")
+        val requestedUid = if (activeRtcUid > 0) activeRtcUid else deriveDeterministicUid(resolveLocalParticipantId())
+        vmScope.launch {
+            CallDiagnostics.log("RTC", "Initiating Agora VoIP call for channel '$channelName', uid=$requestedUid, requesting token from $tokenServerUrl...")
             _uiState.value = _uiState.value.copy(
                 isCallActive = true,
                 channelName = channelName,
                 callState = CallConnectionState.REQUESTING_TOKEN,
-                connectionBanner = "Requesting token from $tokenServerUrl...",
+                connectionBanner = "Requesting authenticated token...",
                 diagnosticReason = null,
                 isSimulatedCall = false
             )
-            val tokenResult = fetchAgoraTokenDetailed(channelName)
-            if (tokenResult.token.isNotBlank()) {
-                CallDiagnostics.log("RTC", "Acquired token from server (${tokenResult.latencyMs}ms), connecting to Agora channel '$channelName'")
+            val tokenResult = fetchAgoraTokenDetailed(channelName, requestedUid)
+            if (tokenResult.error != null || (tokenResult.tokenRequired && tokenResult.token.isBlank())) {
+                val errMsg = tokenResult.error ?: "Token required by server but empty token returned."
+                CallDiagnostics.log("RTC", "Token acquisition failed: $errMsg (aborting join; no silent unauthenticated fallback)", LogLevel.ERROR)
                 _uiState.value = _uiState.value.copy(
-                    callState = CallConnectionState.CONNECTING,
-                    connectionBanner = "Connecting to encrypted Agora room..."
+                    isCallActive = false,
+                    callState = CallConnectionState.FAILED,
+                    diagnosticReason = errMsg,
+                    connectionBanner = "Calling blocked: $errMsg"
                 )
-            } else {
-                CallDiagnostics.log("RTC", "Token acquisition failed: ${tokenResult.error}; attempting direct connection", LogLevel.WARN)
-                _uiState.value = _uiState.value.copy(
-                    diagnosticReason = tokenResult.error,
-                    connectionBanner = "Connecting (Token Server: ${tokenResult.error})..."
-                )
+                return@launch
             }
-            manager.startCall(channelName, tokenResult.token)
+
+            activeRtcUid = if (tokenResult.uid > 0) tokenResult.uid else requestedUid
+            CallDiagnostics.log("RTC", "Acquired token from server (${tokenResult.latencyMs}ms, uid=$activeRtcUid, required=${tokenResult.tokenRequired}), joining '$channelName'")
+            _uiState.value = _uiState.value.copy(
+                callState = CallConnectionState.CONNECTING,
+                connectionBanner = if (tokenResult.tokenRequired) "Connecting to authenticated Agora room..." else "Connecting in testing mode (no certificate)..."
+            )
+            if (tokenResult.tokenRequired && tokenResult.expiresAtMs > System.currentTimeMillis()) {
+                scheduleProactiveTokenRenewal(channelName, tokenResult.expiresAtMs)
+            }
+            if (onJoinRtcChannel != null) {
+                onJoinRtcChannel.invoke(channelName, tokenResult.token, activeRtcUid)
+            } else {
+                manager.startCall(channelName, tokenResult.token, activeRtcUid)
+            }
+        }
+    }
+
+    private fun scheduleProactiveTokenRenewal(channelName: String, expiresAtMs: Long) {
+        tokenRenewalTimerJob?.cancel()
+        val remainingMs = expiresAtMs - System.currentTimeMillis()
+        if (remainingMs <= 10_000L) return
+        val delayMs = maxOf(10_000L, (remainingMs * 80L) / 100L)
+        tokenRenewalTimerJob = vmScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (_uiState.value.isCallActive && _uiState.value.channelName == channelName) {
+                renewActiveToken(channelName)
+            }
+        }
+    }
+
+    suspend fun renewActiveToken(channelName: String): Boolean {
+        if (isRenewingToken || channelName.isBlank()) return false
+        isRenewingToken = true
+        return try {
+            val uid = if (activeRtcUid > 0) activeRtcUid else deriveDeterministicUid(resolveLocalParticipantId())
+            CallDiagnostics.log("RTC", "Renewing RTC token for channel '$channelName', uid=$uid")
+            val result = fetchAgoraTokenDetailed(channelName, uid, isRenewal = true)
+            if (result.error != null || result.token.isBlank()) {
+                CallDiagnostics.log("RTC", "Token renewal failed: ${result.error ?: "empty token"}", LogLevel.WARN)
+                false
+            } else {
+                val sdkRes = onRenewRtcToken?.invoke(result.token) ?: manager.renewToken(result.token)
+                if (sdkRes == 0) {
+                    if (result.expiresAtMs > System.currentTimeMillis()) {
+                        scheduleProactiveTokenRenewal(channelName, result.expiresAtMs)
+                    }
+                    true
+                } else {
+                    CallDiagnostics.log("RTC", "RTC SDK renewToken failed with code $sdkRes", LogLevel.WARN)
+                    false
+                }
+            }
+        } finally {
+            isRenewingToken = false
         }
     }
 
     fun endCall() {
         stopSimulation()
+        tokenRenewalTimerJob?.cancel()
+        tokenRenewalTimerJob = null
         familyAlertSent = false
+        activeRtcUid = 0
+        activeCallId = ""
         manager.endCall()
         _uiState.value = _uiState.value.copy(
             isCallActive = false,
@@ -426,48 +628,118 @@ class VoipCallViewModel @JvmOverloads constructor(
     data class TokenFetchResult(
         val token: String,
         val latencyMs: Long,
-        val error: String? = null
+        val error: String? = null,
+        val uid: Int = 0,
+        val expiresAtMs: Long = 0L,
+        val tokenRequired: Boolean = true
     )
 
-    suspend fun fetchAgoraTokenDetailed(channelName: String): TokenFetchResult = withContext(Dispatchers.IO) {
+    suspend fun fetchAgoraTokenDetailed(
+        channelName: String,
+        requestedUid: Int = 0,
+        isRenewal: Boolean = false
+    ): TokenFetchResult = withContext(Dispatchers.IO) {
         val startTs = System.currentTimeMillis()
+        val participantId = resolveLocalParticipantId()
+        val uidToUse = if (requestedUid > 0) requestedUid else deriveDeterministicUid(participantId)
+        val bearer = resolveBearerAuthToken()
+        val backendBase = resolveBackendBaseUrl()
+
         try {
-            val request = Request.Builder()
-                .url("$tokenServerUrl?channelName=$channelName")
-                .get()
-                .build()
+            val reqBuilder = Request.Builder()
+            if (!bearer.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $bearer")
+            }
+            reqBuilder.header("x-participant-uid", participantId)
+
+            val request = when {
+                activeCallId.isNotBlank() -> {
+                    reqBuilder
+                        .url("$backendBase/calls/$activeCallId/token?uid=$uidToUse")
+                        .get()
+                        .build()
+                }
+                isRenewal -> {
+                    val bodyJson = JSONObject().apply {
+                        put("channelName", channelName)
+                        put("uid", uidToUse)
+                    }
+                    reqBuilder
+                        .url("$backendBase/agora/token/renew")
+                        .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                }
+                else -> {
+                    reqBuilder
+                        .url("$tokenServerUrl?channelName=$channelName&uid=$uidToUse")
+                        .get()
+                        .build()
+                }
+            }
+
             http.newCall(request).execute().use { resp ->
                 val latency = System.currentTimeMillis() - startTs
                 val body = resp.body?.string()
                 CallDiagnostics.log("RTC", "Token HTTP response code: ${resp.code} (${latency}ms)")
                 if (resp.isSuccessful && !body.isNullOrBlank()) {
-                    val token = JSONObject(body).optString("token", "")
+                    val json = JSONObject(body)
+                    val token = json.optString("token", "")
+                    val boundUid = json.optInt("uid", uidToUse)
+                    val expiresAtMs = json.optLong("expiresAt", 0L)
+                    val tokenRequired = json.optBoolean("tokenRequired", true)
                     if (token.isNotBlank()) {
-                        CallDiagnostics.log("RTC", "Token received successfully (length=${token.length})")
-                        TokenFetchResult(token, latency)
+                        CallDiagnostics.log("RTC", "Token received successfully (length=${token.length}, uid=$boundUid)")
+                        TokenFetchResult(
+                            token = token,
+                            latencyMs = latency,
+                            error = null,
+                            uid = boundUid,
+                            expiresAtMs = expiresAtMs,
+                            tokenRequired = tokenRequired
+                        )
+                    } else if (!tokenRequired) {
+                        CallDiagnostics.log("RTC", "Server authorized App-ID-only testing mode (tokenRequired=false)", LogLevel.WARN)
+                        TokenFetchResult(
+                            token = "",
+                            latencyMs = latency,
+                            error = null,
+                            uid = boundUid,
+                            expiresAtMs = expiresAtMs,
+                            tokenRequired = false
+                        )
                     } else {
-                        TokenFetchResult("", latency, "Backend returned empty token (App Certificate unconfigured)")
+                        TokenFetchResult(
+                            token = "",
+                            latencyMs = latency,
+                            error = "Backend returned empty token while tokenRequired=true",
+                            uid = boundUid,
+                            tokenRequired = true
+                        )
                     }
                 } else {
-                    TokenFetchResult("", latency, "Backend returned HTTP ${resp.code}")
+                    val serverErr = if (!body.isNullOrBlank()) {
+                        runCatching { JSONObject(body).optString("message").ifBlank { JSONObject(body).optString("error") } }.getOrNull().orEmpty()
+                    } else ""
+                    val msg = if (serverErr.isNotBlank()) "HTTP ${resp.code}: $serverErr" else "Backend returned HTTP ${resp.code}"
+                    TokenFetchResult("", latency, error = msg, uid = uidToUse, tokenRequired = true)
                 }
             }
         } catch (e: java.net.ConnectException) {
             val latency = System.currentTimeMillis() - startTs
             CallDiagnostics.log("RTC", "Token server connection refused at $tokenServerUrl (${latency}ms)", LogLevel.WARN)
-            TokenFetchResult("", latency, "Token backend unreachable at $tokenServerUrl (Connection refused on port 3001)")
+            TokenFetchResult("", latency, "Token backend unreachable at $tokenServerUrl (Connection refused)", uid = uidToUse)
         } catch (e: java.net.SocketTimeoutException) {
             val latency = System.currentTimeMillis() - startTs
-            CallDiagnostics.log("RTC", "Token server timed out at $tokenServerUrl (>1000ms)", LogLevel.WARN)
-            TokenFetchResult("", latency, "Token backend timed out at $tokenServerUrl (>1000ms)")
+            CallDiagnostics.log("RTC", "Token server timed out at $tokenServerUrl", LogLevel.WARN)
+            TokenFetchResult("", latency, "Token backend timed out at $tokenServerUrl", uid = uidToUse)
         } catch (e: SecurityException) {
             val latency = System.currentTimeMillis() - startTs
             CallDiagnostics.log("RTC", "Cleartext HTTP blocked by network security policy", LogLevel.WARN)
-            TokenFetchResult("", latency, "Cleartext HTTP traffic blocked by Android security policy")
+            TokenFetchResult("", latency, "Cleartext HTTP traffic blocked by Android security policy", uid = uidToUse)
         } catch (e: Exception) {
             val latency = System.currentTimeMillis() - startTs
             CallDiagnostics.log("RTC", "Token request exception: ${e.message}", LogLevel.WARN)
-            TokenFetchResult("", latency, e.message ?: "Token request failed")
+            TokenFetchResult("", latency, e.message ?: "Token request failed", uid = uidToUse)
         }
     }
 
@@ -479,24 +751,26 @@ class VoipCallViewModel @JvmOverloads constructor(
         scamType: String,
         transcriptSummary: String
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        vmScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
             val effectiveCaller = callerNumber.ifBlank { _uiState.value.channelName.ifBlank { "VoIP Caller" } }
             val backendUrl = BuildConfig.BACKEND_URL.trimEnd('/')
+            val bearer = resolveBearerAuthToken()
 
-            // 1. Dispatch to configured Saved Emergency Contact
+            // 1. Dispatch to configured Saved Emergency Contact (authenticated with same bearer session)
             try {
                 val sentToTrusted = com.guardian.app.protect.advanced.TrustedContactAlertSender.sendAlert(
                     context = app.applicationContext,
                     callerNumber = effectiveCaller,
                     riskScore = riskScore,
                     topSignals = listOf(scamType, "Psychological Coercion / Urgency"),
-                    backendUrl = backendUrl
+                    backendUrl = backendUrl,
+                    bearerToken = bearer
                 )
                 if (sentToTrusted) {
-                    CallDiagnostics.log("SIG", "Emergency alert successfully delivered to saved trusted contact!")
+                    CallDiagnostics.log("SIG", "Trusted contact alert HTTP request accepted by server.")
                 } else {
-                    CallDiagnostics.log("SIG", "Saved contact alert skipped (no contact configured or disabled)")
+                    CallDiagnostics.log("SIG", "Saved contact alert skipped or failed policy/transport check")
                 }
             } catch (e: Exception) {
                 CallDiagnostics.log("SIG", "Trusted contact alert error: ${e.message}", LogLevel.WARN)
@@ -517,12 +791,14 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
 
                 val body = payload.toString().toRequestBody("application/json".toMediaType())
-                val request = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url("$backendUrl/alerts/family")
                     .post(body)
-                    .build()
+                if (!bearer.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $bearer")
+                }
 
-                http.newCall(request).execute().use { resp ->
+                http.newCall(reqBuilder.build()).execute().use { resp ->
                     CallDiagnostics.log("SIG", "Family mesh alert dispatched (status=${resp.code}, risk=$riskScore)")
                 }
             } catch (e: Exception) {
@@ -536,5 +812,6 @@ class VoipCallViewModel @JvmOverloads constructor(
     override fun onCleared() {
         super.onCleared()
         if (_uiState.value.isCallActive) manager.endCall()
+        if (customDispatcher != null) vmScope.cancel()
     }
 }

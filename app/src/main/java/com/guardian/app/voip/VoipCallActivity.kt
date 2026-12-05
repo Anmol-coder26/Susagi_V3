@@ -18,16 +18,18 @@ import com.susagi.call.VoipCallViewModel
 class VoipCallActivity : ComponentActivity() {
 
     private val viewModel: VoipCallViewModel by viewModels {
+        val aiEnabled = intent?.getBooleanExtra("enable_ai_pipeline", true) ?: true
         object : androidx.lifecycle.ViewModelProvider.Factory {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
                 @Suppress("UNCHECKED_CAST")
-                return VoipCallViewModel(application) as T
+                return VoipCallViewModel(application, enableAiPipeline = aiEnabled) as T
             }
         }
     }
     private var channelName: String = ""
     private var callId: String = ""
     private var rtcToken: String = ""
+    private var rtcUid: Int = 0
     private var peerName: String = ""
     private var peerNumber: String = ""
 
@@ -56,11 +58,15 @@ class VoipCallActivity : ComponentActivity() {
         channelName = incoming
         callId = intent.getStringExtra("call_id") ?: intent.getStringExtra("callId") ?: ""
         rtcToken = intent.getStringExtra("rtc_token") ?: intent.getStringExtra("rtcToken") ?: ""
+        rtcUid = intent.getIntExtra("rtc_uid", intent.getIntExtra("rtcUid", 0))
         peerName = intent.getStringExtra("peer_name") ?: intent.getStringExtra("peerName") ?: ""
         peerNumber = intent.getStringExtra("peer_number") ?: intent.getStringExtra("peerNumber") ?: ""
 
         if (peerNumber.isNotBlank()) {
             viewModel.setPeerInfo(peerNumber)
+        }
+        if (callId.isNotBlank()) {
+            viewModel.setCallId(callId)
         }
 
         CallDiagnostics.log("SIG", "VoipCallActivity launched for channel=$channelName, callId=$callId, peer=$peerName ($peerNumber)")
@@ -103,7 +109,7 @@ class VoipCallActivity : ComponentActivity() {
             CallDiagnostics.log("SIG", "VoipCallService start failed: ${e.message}", LogLevel.WARN)
         }
         if (rtcToken.isNotBlank()) {
-            viewModel.startCallWithToken(channelName, rtcToken, peerNumber)
+            viewModel.startCallWithToken(channelName, rtcToken, peerNumber, uid = rtcUid)
         } else {
             viewModel.startCall(channelName, peerNumber)
         }

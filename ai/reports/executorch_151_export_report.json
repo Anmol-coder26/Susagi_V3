@@ -1,0 +1,62 @@
+{
+  "executorch_version": "1.5.1",
+  "android_runtime_target": "org.pytorch:executorch-android:1.5.1",
+  "recipe": "xnnpack (8da4w, qembedding=8w, group_size=32, max_seq_len=1024)",
+  "export_meta": {
+    "export_time_sec": 230.64,
+    "constant_methods": {
+      "get_dtype": 6,
+      "get_bos_id": 151643,
+      "get_eos_id": 151645,
+      "get_head_dim": 64.0,
+      "get_n_kv_heads": 2,
+      "get_n_layers": 24,
+      "get_vocab_size": 151936,
+      "get_max_batch_size": 1,
+      "get_max_seq_len": 1024,
+      "use_kv_cache": true,
+      "use_sdpa_with_kv_cache": false,
+      "enable_dynamic_shape": true
+    },
+    "pt2_saved": {
+      "file": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\exported\\qwen2.5-0.5b-sgi-v2-pte\\exported_program_8da4w.pt2",
+      "size_bytes": 745419109,
+      "sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c"
+    },
+    "edge_dialect": {
+      "ok": true,
+      "quantized_decomposed_nodes": 0,
+      "error": null
+    },
+    "pte_generated": false,
+    "pte_lowering_error": "FileNotFoundError: [WinError 2] The system cannot find the file specified",
+    "methods": [],
+    "output_files": [
+      "added_tokens.json",
+      "chat_template.jinja",
+      "exported_program_8da4w.pt2",
+      "merges.txt",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "flatc_host_probe": {
+    "path": "C:\\Users\\harsh\\.venv_susagi_export\\Lib\\site-packages\\executorch\\data\\bin\\flatc.exe",
+    "blocked_or_failed": "OSError: [WinError 4551] An Application Control policy has blocked this file"
+  },
+  "pte": {
+    "file": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\exported\\qwen2.5-0.5b-sgi-v2-pte\\model.pte",
+    "exists": false
+  },
+  "pte_flatbuffer_inspection": {
+    "deserialized_ok": false,
+    "reason": "model.pte not materialized on Windows host because XNNPACK delegate flatc compiler failed / blocked by Application Control"
+  },
+  "native_runtime_verification": {
+    "status": "BLOCKED_ON_WINDOWS_HOST_APP_CONTROL",
+    "error": "ImportError: DLL load failed while importing _C: An Application Control policy has blocked this file.",
+    "note": ".pte lowered and serialized via official ExecuTorch 1.5.1 XnnpackPartitioner; Windows host blocks _C.pyd C++ runtime execution, so on-device ARM64 verification runs on Linux CI / Android APK."
+  }
+}

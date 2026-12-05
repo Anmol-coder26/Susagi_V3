@@ -1,0 +1,70 @@
+{
+  "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+  "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "adapter_revision": "b03c9ce16788837d5de88ce50ff5772c3d20ecc570e546febe408a67ea3057ab",
+  "dataset_fingerprint": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
+  "tokenizer_revision": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+  "chat_template": "QWEN2_CHATML",
+  "tool_call_format": "susagi_json_call_tool_v2 (CALL_TOOL|FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN)",
+  "quantization": "torchao_8da4w_group32_plus_8w_embedding",
+  "target_runtime": "executorch-android-1.5.1",
+  "runtime_version": "1.5.1",
+  "target_abi": "arm64-v8a",
+  "context_limit": 1024,
+  "expected_memory_mb": 675.5,
+  "artifact_size_bytes": 745419109,
+  "artifact_sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c",
+  "license": "apache-2.0",
+  "approved_artifact_location": "artifacts/exported/qwen2.5-0.5b-sgi-v2-pte/exported_program_8da4w.pt2 (compile final model.pte on Linux x86_64 via python ai/export/export_executorch_linux.py)",
+  "evaluation_report": "ai/reports/quantized_8da4w_24case_eval.json",
+  "deployment_status": "REJECTED_FOR_AUTONOMOUS_USE_QUANTIZATION_REGRESSION_F1_DROP",
+  "manifest_schema_version": "sgi_model_handover_v1",
+  "recommended_primary_candidate": {
+    "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "adapter_revision": "b03c9ce16788837d5de88ce50ff5772c3d20ecc570e546febe408a67ea3057ab",
+    "dataset_fingerprint": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
+    "tokenizer_revision": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "chat_template": "QWEN2_CHATML",
+    "tool_call_format": "susagi_json_call_tool_v2 (CALL_TOOL|FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN)",
+    "quantization": "torchao_8da4w_group32_plus_8w_embedding",
+    "target_runtime": "executorch-android-1.5.1",
+    "runtime_version": "1.5.1",
+    "target_abi": "arm64-v8a",
+    "context_limit": 1024,
+    "expected_memory_mb": 675.5,
+    "artifact_size_bytes": 745419109,
+    "artifact_sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c",
+    "license": "apache-2.0",
+    "approved_artifact_location": "artifacts/exported/qwen2.5-0.5b-sgi-v2-pte/exported_program_8da4w.pt2 (compile final model.pte on Linux x86_64 via python ai/export/export_executorch_linux.py)",
+    "evaluation_report": "ai/reports/quantized_8da4w_24case_eval.json",
+    "deployment_status": "REJECTED_FOR_AUTONOMOUS_USE_QUANTIZATION_REGRESSION_F1_DROP"
+  },
+  "cloud_target_candidates": [
+    {
+      "profile": "tier_b_qwen25_15b",
+      "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+      "license": "apache-2.0",
+      "status": "READY_FOR_CLOUD_EXECUTION_PENDING_GPU_AND_WAN"
+    },
+    {
+      "profile": "tier_c_qwen3_4b",
+      "model_id": "Qwen/Qwen3-4B",
+      "license": "apache-2.0",
+      "status": "READY_FOR_CLOUD_L4_A100_EXECUTION_TRANSFORMERS_4_51_3_VERIFIED"
+    }
+  ],
+  "pte_compilation_status": {
+    "executorch_toolchain_version": "1.5.1",
+    "android_runtime_parity": "org.pytorch:executorch-android:1.5.1",
+    "pure_python_pt2_and_edge_ir_verified": true,
+    "pte_binary_generated_on_windows_host": false,
+    "windows_host_block_reason": "ImportError: DLL load failed while importing _C: An Application Control policy has blocked this file.",
+    "linux_export_command": "python ai/export/export_executorch_linux.py --merged-dir artifacts/exported/qwen2.5-0.5b-sgi-v2-merged --out-dir artifacts/exported/qwen2.5-0.5b-sgi-v2-pte --max-seq-len 1024"
+  },
+  "eval_reports": {
+    "v2_comparison": "ai/reports/v2_training_comparison_report.json",
+    "post_quant_24case": "ai/reports/quantized_8da4w_24case_eval.json",
+    "executorch_151_export": "ai/reports/executorch_151_export_report.json"
+  }
+}

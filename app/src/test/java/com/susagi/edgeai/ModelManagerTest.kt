@@ -19,8 +19,7 @@ class ModelManagerTest {
 
     @Before
     fun setUp() {
-        val baseDir = File("D:/SuSagi_Guardian_V2/app/build/tmp/test_models").apply { mkdirs() }
-        modelsDir = File(baseDir, "run_${System.nanoTime()}").apply { mkdirs() }
+        modelsDir = tempFolder.newFolder("test_models")
         modelManager = ModelManager(context = null, overrideModelsDir = modelsDir)
     }
 
