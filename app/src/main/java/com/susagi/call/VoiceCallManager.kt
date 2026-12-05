@@ -187,12 +187,23 @@ class VoiceCallManager(
 
     private var rtcJoinedFlag = false
     private var peerPresentFlag = false
+    private var localAudioPublishedFlag = false
+    private var remoteAudioReceivingFlag = false
     private var callStartTs = 0L
+    @Volatile
+    private var activeRtcUid: Int = 0
+    @Volatile
+    private var activeChannelName: String = ""
 
     var onTokenRenewalNeeded: (() -> Unit)? = null
     var onRemoteUserHungUp: ((reason: Int) -> Unit)? = null
     var onConnectionStateUpdate: ((state: Int, reason: Int) -> Unit)? = null
     var onErrorOccurred: ((err: Int) -> Unit)? = null
+
+    fun currentLocalUid(): Int = activeRtcUid
+    fun currentChannelName(): String = activeChannelName
+    fun isLocalAudioPublished(): Boolean = localAudioPublishedFlag
+    fun isRemoteAudioReceiving(): Boolean = remoteAudioReceivingFlag
 
     private var connectivityManager: android.net.ConnectivityManager? = null
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
@@ -238,6 +249,7 @@ class VoiceCallManager(
     private val eventHandler = object : IRtcEngineEventHandler() {
         override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
             CallDiagnostics.log("RTC", "onJoinChannelSuccess: channel=$channel, uid=$uid, elapsed=${elapsed}ms")
+            activeRtcUid = uid
             rtcJoinedFlag = true
             _isConnected.value = true
             _callConnectionState.value = if (peerPresentFlag) CallConnectionState.PEER_CONNECTED else CallConnectionState.JOINED
@@ -249,7 +261,10 @@ class VoiceCallManager(
             peerPresentFlag = true
             _callConnectionState.value = CallConnectionState.PEER_CONNECTED
             try {
-                rtcEngine.muteRemoteAudioStream(uid, false)
+                val res = rtcEngine.muteRemoteAudioStream(uid, false)
+                if (res != 0) {
+                    CallDiagnostics.log("RTC", "muteRemoteAudioStream(false) failed for uid=$uid code=$res", LogLevel.WARN)
+                }
             } catch (_: Exception) {}
             updatePills()
         }
@@ -258,15 +273,36 @@ class VoiceCallManager(
             val reasonDesc = mapConnectionReason(reason)
             CallDiagnostics.log("RTC", "onUserOffline: peer uid=$uid, reason=$reason ($reasonDesc)", LogLevel.WARN)
             peerPresentFlag = false
+            remoteAudioReceivingFlag = false
             _callConnectionState.value = if (rtcJoinedFlag) CallConnectionState.JOINED else CallConnectionState.DISCONNECTED
             updatePills()
             onRemoteUserHungUp?.invoke(reason)
+        }
+
+        override fun onLocalAudioStateChanged(state: Int, error: Int) {
+            localAudioPublishedFlag = (state == Constants.LOCAL_AUDIO_STREAM_STATE_RECORDING || state == Constants.LOCAL_AUDIO_STREAM_STATE_ENCODING)
+            CallDiagnostics.log("PCM", "onLocalAudioStateChanged: state=$state, error=$error, published=$localAudioPublishedFlag")
+            updatePills()
+        }
+
+        override fun onRemoteAudioStateChanged(uid: Int, state: Int, reason: Int, elapsed: Int) {
+            remoteAudioReceivingFlag = (state == Constants.REMOTE_AUDIO_STATE_DECODING || state == Constants.REMOTE_AUDIO_STATE_STARTING)
+            CallDiagnostics.log("PCM", "onRemoteAudioStateChanged: uid=$uid, state=$state, reason=$reason, receiving=$remoteAudioReceivingFlag")
+            if (remoteAudioReceivingFlag && rtcJoinedFlag) {
+                peerPresentFlag = true
+                if (!enableAiPipeline) {
+                    _callConnectionState.value = CallConnectionState.AUDIO_ACTIVE
+                }
+            }
+            updatePills()
         }
 
         override fun onLeaveChannel(stats: RtcStats?) {
             CallDiagnostics.log("RTC", "onLeaveChannel: duration=${stats?.totalDuration}s")
             rtcJoinedFlag = false
             peerPresentFlag = false
+            localAudioPublishedFlag = false
+            remoteAudioReceivingFlag = false
             _isConnected.value = false
             _callConnectionState.value = CallConnectionState.DISCONNECTED
             updatePills()
@@ -369,37 +405,48 @@ class VoiceCallManager(
         }
     }
 
-    fun renewToken(newToken: String) {
-        if (this::rtcEngine.isInitialized) {
-            val res = rtcEngine.renewToken(newToken)
-            CallDiagnostics.log("RTC", "renewToken result=$res for new token length=${newToken.length}")
+    fun renewToken(newToken: String): Int {
+        if (!this::rtcEngine.isInitialized || newToken.isBlank()) {
+            return -1
         }
+        val res = rtcEngine.renewToken(newToken)
+        CallDiagnostics.log("RTC", "renewToken result=$res for new token length=${newToken.length}", if (res == 0) LogLevel.INFO else LogLevel.WARN)
+        return res
     }
 
     fun startCall(channelName: String, token: String, uid: Int = 0) {
         callStartTs = System.currentTimeMillis()
+        activeChannelName = channelName
         _callConnectionState.value = CallConnectionState.CONNECTING
         try {
             if (agoraAppId.isBlank()) {
-                CallDiagnostics.log("RTC", "Agora App ID is unconfigured or blank; direct dev mode fallback", LogLevel.WARN)
+                CallDiagnostics.log("RTC", "Agora App ID is unconfigured or blank; cannot start RTC session", LogLevel.ERROR)
                 onErrorOccurred?.invoke(101)
                 return
             }
             rtcEngine = AgoraEngineManager.get(context, agoraAppId, eventHandler)
             try { rtcEngine.addHandler(eventHandler) } catch (_: Exception) {}
 
-            val myUid = if (uid != 0) uid else (100000..999999).random()
+            val myUid = if (uid > 0) uid else (100000..999999).random()
+            activeRtcUid = myUid
 
             // 1. Audio Scenario & Profile Configuration
             rtcEngine.setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION)
             rtcEngine.setClientRole(Constants.CLIENT_ROLE_BROADCASTER)
             rtcEngine.setAudioProfile(Constants.AUDIO_PROFILE_DEFAULT, Constants.AUDIO_SCENARIO_DEFAULT)
-            rtcEngine.enableAudio()
-            rtcEngine.enableLocalAudio(true)
-            rtcEngine.muteLocalAudioStream(false)
-            rtcEngine.muteAllRemoteAudioStreams(false)
-            rtcEngine.setDefaultAudioRoutetoSpeakerphone(true)
-            rtcEngine.setEnableSpeakerphone(true)
+            val enableAudioRes = rtcEngine.enableAudio()
+            val enableLocalRes = rtcEngine.enableLocalAudio(true)
+            val muteLocalRes = rtcEngine.muteLocalAudioStream(_isMuted.value)
+            val muteRemoteRes = rtcEngine.muteAllRemoteAudioStreams(false)
+            if (enableAudioRes != 0 || enableLocalRes != 0 || muteLocalRes != 0 || muteRemoteRes != 0) {
+                CallDiagnostics.log(
+                    "RTC",
+                    "Audio init return codes: enableAudio=$enableAudioRes, enableLocal=$enableLocalRes, muteLocal=$muteLocalRes, muteRemote=$muteRemoteRes",
+                    LogLevel.WARN
+                )
+            }
+            rtcEngine.setDefaultAudioRoutetoSpeakerphone(_isSpeakerphone.value)
+            rtcEngine.setEnableSpeakerphone(_isSpeakerphone.value)
             rtcEngine.adjustRecordingSignalVolume(100)
             rtcEngine.adjustPlaybackSignalVolume(100)
             rtcEngine.enableAudioVolumeIndication(200, 3, true)
@@ -410,14 +457,14 @@ class VoiceCallManager(
             if (enableAiPipeline) {
                 pipelineCoordinator.attachToAgora(rtcEngine)
             } else {
-                CallDiagnostics.log("RTC", "Pure minimal VoIP mode active: AI/STT pipeline detached for zero-latency direct two-way audio.")
+                CallDiagnostics.log("RTC", "Pure minimal VoIP mode active: AI/STT pipeline detached for isolated two-way audio.")
             }
 
             // 3. Start diagnostic pill monitoring loop
             startPillMonitor()
 
-            // 4. Join channel
-            val tokenToPass = if (token.isNullOrBlank()) null else token
+            // 4. Join channel with exact bound UID
+            val tokenToPass = if (token.isBlank()) null else token
             val options = ChannelMediaOptions().apply {
                 channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION
                 clientRoleType = Constants.CLIENT_ROLE_BROADCASTER
@@ -499,8 +546,12 @@ class VoiceCallManager(
     }
 
     fun endCall() {
-        CallDiagnostics.log("RTC", "Ending call")
+        if (_callConnectionState.value == CallConnectionState.ENDED && !rtcJoinedFlag) {
+            return
+        }
+        CallDiagnostics.log("RTC", "Ending call cleanly for channel='$activeChannelName', uid=$activeRtcUid")
         pillMonitorJob?.cancel()
+        pillMonitorJob = null
 
         // Decouple pipeline if active
         if (enableAiPipeline) {
@@ -509,7 +560,8 @@ class VoiceCallManager(
 
         if (this::rtcEngine.isInitialized) {
             try {
-                rtcEngine.leaveChannel()
+                val leaveRes = rtcEngine.leaveChannel()
+                CallDiagnostics.log("RTC", "leaveChannel return code=$leaveRes")
                 rtcEngine.removeHandler(eventHandler)
             } catch (e: Exception) {
                 CallDiagnostics.log("RTC", "Error in endCall: ${e.message}", LogLevel.WARN)
@@ -519,12 +571,18 @@ class VoiceCallManager(
         headsetReceiver?.let {
             try { context.unregisterReceiver(it) } catch (_: Exception) {}
         }
+        headsetReceiver = null
         networkCallback?.let {
             try { connectivityManager?.unregisterNetworkCallback(it) } catch (_: Exception) {}
         }
+        networkCallback = null
 
         rtcJoinedFlag = false
         peerPresentFlag = false
+        localAudioPublishedFlag = false
+        remoteAudioReceivingFlag = false
+        activeRtcUid = 0
+        activeChannelName = ""
         _isConnected.value = false
         _callConnectionState.value = CallConnectionState.ENDED
         updatePills()
@@ -545,14 +603,23 @@ class VoiceCallManager(
             _pillsState.value = DiagnosticsPillsState(
                 rtcJoined = if (rtcJoinedFlag) PillStatus.GREEN else PillStatus.RED,
                 peerPresent = if (peerPresentFlag) PillStatus.GREEN else PillStatus.AMBER,
-                localPcmFlowing = if (rtcJoinedFlag && !_isMuted.value) PillStatus.GREEN else PillStatus.RED,
-                remotePcmFlowing = if (peerPresentFlag) PillStatus.GREEN else PillStatus.AMBER,
-                sttLocalStatus = PillStatus.AMBER, // Marked standby in pure VoIP mode
+                localPcmFlowing = when {
+                    _isMuted.value -> PillStatus.AMBER
+                    rtcJoinedFlag && localAudioPublishedFlag -> PillStatus.GREEN
+                    rtcJoinedFlag -> PillStatus.AMBER
+                    else -> PillStatus.RED
+                },
+                remotePcmFlowing = when {
+                    peerPresentFlag && remoteAudioReceivingFlag -> PillStatus.GREEN
+                    peerPresentFlag -> PillStatus.AMBER
+                    else -> PillStatus.RED
+                },
+                sttLocalStatus = PillStatus.AMBER, // AI/STT intentionally detached in pure VoIP verification mode
                 sttRemoteStatus = PillStatus.AMBER,
-                localPcmCount = if (rtcJoinedFlag) 1 else 0,
-                remotePcmCount = if (peerPresentFlag) 1 else 0,
-                localNoAudioWarning = false,
-                remoteNoAudioWarning = false
+                localPcmCount = if (rtcJoinedFlag && localAudioPublishedFlag) 1 else 0,
+                remotePcmCount = if (peerPresentFlag && remoteAudioReceivingFlag) 1 else 0,
+                localNoAudioWarning = rtcJoinedFlag && !_isMuted.value && !localAudioPublishedFlag && (System.currentTimeMillis() - callStartTs > 4000),
+                remoteNoAudioWarning = peerPresentFlag && !remoteAudioReceivingFlag && (System.currentTimeMillis() - callStartTs > 4000)
             )
             return
         }

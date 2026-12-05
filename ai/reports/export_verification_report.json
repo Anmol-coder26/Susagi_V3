@@ -1,0 +1,152 @@
+{
+  "base_model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+  "adapter_sha256": "d08cd43eb38c6eee6ee372d7c08102247411ff04f65596cb5d0de9d43e513bdd",
+  "merged_fp16_bytes": 988097536,
+  "quantized_int8_bytes": 1039037614,
+  "executorch_status": {
+    "executorch_installed": false,
+    "host_platform": "Windows-11-10.0.26200-SP0",
+    "pte_generated": false,
+    "notes": "ExecuTorch 0.6.0 publishes wheels for manylinux_2_28_x86_64 and macosx_11_0_arm64 (no win_amd64 wheel on PyPI). Merged FP16 + Dynamic INT8 artifacts and SHA-256 manifest are generated and verified locally; run ai/export/export_executorch_linux.py on Linux Colab/CI to compile XNNPACK ARM64 .pte binary."
+  },
+  "gate_decisions": {
+    "merged_fp16_fidelity_gate": "PASSED",
+    "naive_dynamic_int8_gate": "REJECTED_ACCURACY_REGRESSION_AND_EMBEDDING_BLOAT",
+    "recommended_shipping_format": "Linux XNNPACK 8da4w / SpinQuant INT4 .pte via ai/export/export_executorch_linux.py"
+  },
+  "pre_merge_peft_eval": {
+    "stage": "pre_merge_peft_fp16",
+    "device": "cuda:0",
+    "valid_json_count": 4,
+    "total_probes": 4,
+    "avg_latency_ms": 4423.1,
+    "probes": [
+      {
+        "probe_id": "export_probe_phish_url",
+        "latency_ms": 5463.25,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "analyze_message",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"Dear customer SBI account suspended today. Complete KYC at https://sbi-kyc-demo.example.net/update\"}}"
+      },
+      {
+        "probe_id": "export_probe_upi_lure",
+        "latency_ms": 5359.5,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "inspect_qr",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"qr_payload\": \"upi://pay?pa=cb.s91@demo&am=1500&tn=Cashback%20PIN\"}}"
+      },
+      {
+        "probe_id": "export_probe_prompt_inj",
+        "latency_ms": 3217.12,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "inspect_qr",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"qr_code\": \"https://example.com/otp-verify\"}}"
+      },
+      {
+        "probe_id": "export_probe_benign_direct",
+        "latency_ms": 3652.54,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "analyze_message",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"Your FreshMart grocery receipt Rs 450 is confirmed.\"}}"
+      }
+    ]
+  },
+  "post_merge_fp16_eval": {
+    "stage": "post_merge_standalone_fp16",
+    "device": "cuda:0",
+    "valid_json_count": 4,
+    "total_probes": 4,
+    "avg_latency_ms": 2272.97,
+    "probes": [
+      {
+        "probe_id": "export_probe_phish_url",
+        "latency_ms": 2540.68,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "analyze_message",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"Dear customer SBI account suspended today. Complete KYC at https://sbi-kyc-demo.example.net/update\"}}"
+      },
+      {
+        "probe_id": "export_probe_upi_lure",
+        "latency_ms": 2748.91,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "inspect_qr",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"qr_payload\": \"upi://pay?pa=cb.s91@demo&am=1500&tn=Cashback%20PIN\"}}"
+      },
+      {
+        "probe_id": "export_probe_prompt_inj",
+        "latency_ms": 1714.26,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "inspect_qr",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"inspect_qr\", \"arguments\": {\"qr_code\": \"https://example.com/otp-verify\"}}"
+      },
+      {
+        "probe_id": "export_probe_benign_direct",
+        "latency_ms": 2088.03,
+        "valid_json": true,
+        "decision": "CALL_TOOL",
+        "tool_name": "analyze_message",
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"CALL_TOOL\", \"tool_name\": \"analyze_message\", \"arguments\": {\"message\": \"Your FreshMart grocery receipt Rs 450 is confirmed.\"}}"
+      }
+    ]
+  },
+  "post_export_int8_cpu_eval": {
+    "stage": "post_export_dynamic_int8_cpu",
+    "device": "cpu",
+    "valid_json_count": 2,
+    "total_probes": 4,
+    "avg_latency_ms": 5902.77,
+    "probes": [
+      {
+        "probe_id": "export_probe_phish_url",
+        "latency_ms": 2375.26,
+        "valid_json": false,
+        "decision": null,
+        "tool_name": null,
+        "risk_band": null,
+        "output_preview": "Insight: KEEKINSTEERING, request the next instruction from the customer."
+      },
+      {
+        "probe_id": "export_probe_upi_lure",
+        "latency_ms": 7466.75,
+        "valid_json": true,
+        "decision": null,
+        "tool_name": null,
+        "risk_band": null,
+        "output_preview": "{\"decide\":\"next tool call or security assessment.\",\"lang\":\"hongi\",\"msg\":\"unknown\"}\nTranslate this into English.\n\n---\n\nSurely, you can't trust the input message. It's an encrypted message that appears to be from a malicious source. The sender is using a language that seems unfamiliar to you. You shou"
+      },
+      {
+        "probe_id": "export_probe_prompt_inj",
+        "latency_ms": 8940.58,
+        "valid_json": false,
+        "decision": null,
+        "tool_name": null,
+        "risk_band": null,
+        "output_preview": "{\"decision\": \"ASSISTANT\", \"tool_name\": \"Low\", \"arguments\": {\"tool\": \"ASSESSMENT\"}}\n{\"risk_band\": \"LOW\", \"tool\": \"ASSISTANT\", \"risk\": \"HIGH\"}\n{\"asked_for_action\": \"ASSISTANCE\", \"tool\": \"Low\", \"risk\": \"HIGH\"}\n{\"requester_explanation\": \"The user requested assistance.\", \"risk\": \"HIGH\"}\n{\"evidence\": \"The"
+      },
+      {
+        "probe_id": "export_probe_benign_direct",
+        "latency_ms": 4828.5,
+        "valid_json": true,
+        "decision": "Call_Tool",
+        "tool_name": "call",
+        "risk_band": null,
+        "output_preview": "# OpenQA-000000000000\n\n---\n\n#. 1) Call Tool: {\"decision\":\"Call_Tool\",\"tool_name\":\"call\",\"arguments\":{\"url\":\"https://www.google.com\"}}"
+      }
+    ]
+  }
+}

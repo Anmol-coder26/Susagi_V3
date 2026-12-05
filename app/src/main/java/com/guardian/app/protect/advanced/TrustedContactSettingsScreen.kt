@@ -16,10 +16,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -33,14 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.guardian.app.ui.components.GxButton
 import com.guardian.app.ui.components.GxCard
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
+import com.guardian.app.ui.theme.GxDanger
 import com.guardian.app.ui.theme.GxPrimary
 import com.guardian.app.ui.theme.GxSafe
 import com.guardian.app.ui.theme.GxSurface
@@ -49,6 +48,7 @@ import com.guardian.app.ui.theme.GxTextHi
 import com.guardian.app.ui.theme.GxTextLo
 import com.guardian.app.ui.theme.GxTextMid
 import com.guardian.app.ui.theme.GxType
+import com.guardian.app.ui.theme.GxWarning
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,7 +60,9 @@ fun TrustedContactSettingsScreen(
 
     var name by remember { mutableStateOf(saved?.name ?: "") }
     var phone by remember { mutableStateOf(saved?.phone ?: "") }
-    var enabled by remember { mutableStateOf(saved?.enabled ?: true) }
+    var ownerOptIn by remember { mutableStateOf(saved?.ownerOptIn ?: false) }
+    var consentStatus by remember { mutableStateOf(saved?.consentStatus ?: ConsentStatus.UNVERIFIED) }
+    var protectiveCallingOptIn by remember { mutableStateOf(saved?.protectiveCallingOptIn ?: false) }
 
     Column(
         modifier = Modifier
@@ -69,7 +71,6 @@ fun TrustedContactSettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top Header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
@@ -80,7 +81,7 @@ fun TrustedContactSettingsScreen(
             Spacer(Modifier.width(8.dp))
             Column {
                 Text("Trusted Contact Auto-Alert", style = GxType.title, color = GxTextHi)
-                Text("Emergency SMS dispatch on high scam risk", style = GxType.caption, color = GxTextLo)
+                Text("Consented SMS & optional protective call escalation", style = GxType.caption, color = GxTextLo)
             }
         }
 
@@ -95,12 +96,12 @@ fun TrustedContactSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Enable Auto-Alert", style = GxType.title, color = GxTextHi)
-                        Text("Send automated SMS alert when scam risk exceeds 75%", style = GxType.caption, color = GxTextMid)
+                        Text("Owner Auto-Alert Opt-In", style = GxType.title, color = GxTextHi)
+                        Text("Allow SMS alert dispatch on corroborated high-risk scam calls", style = GxType.caption, color = GxTextMid)
                     }
                     Switch(
-                        checked = enabled,
-                        onCheckedChange = { enabled = it },
+                        checked = ownerOptIn,
+                        onCheckedChange = { ownerOptIn = it },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = GxBase,
                             checkedTrackColor = GxSafe,
@@ -110,7 +111,26 @@ fun TrustedContactSettingsScreen(
                     )
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Protective Outbound Calling Opt-In", style = GxType.title, color = GxTextHi)
+                        Text("Separate explicit consent to place an automated SuSagi escalation call", style = GxType.caption, color = GxTextMid)
+                    }
+                    Switch(
+                        checked = protectiveCallingOptIn,
+                        onCheckedChange = { protectiveCallingOptIn = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = GxBase,
+                            checkedTrackColor = GxSafe,
+                            uncheckedThumbColor = GxTextLo,
+                            uncheckedTrackColor = GxSurfaceAlt
+                        )
+                    )
+                }
 
                 OutlinedTextField(
                     value = name,
@@ -130,7 +150,10 @@ fun TrustedContactSettingsScreen(
 
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = {
+                        phone = it
+                        consentStatus = ConsentStatus.UNVERIFIED
+                    },
                     label = { Text("Mobile Number (+91...)") },
                     placeholder = { Text("+91 98765 43210") },
                     singleLine = true,
@@ -147,8 +170,38 @@ fun TrustedContactSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val consentColor = when (consentStatus) {
+                    ConsentStatus.VERIFIED -> GxSafe
+                    ConsentStatus.REVOKED -> GxDanger
+                    ConsentStatus.UNVERIFIED -> GxWarning
+                }
                 Text(
-                    text = "🔒 Alerts are dispatched directly to your emergency contact. We never sell or share contact numbers.",
+                    text = "Recipient Consent Status: ${consentStatus.name}",
+                    style = GxType.caption,
+                    color = consentColor
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { consentStatus = ConsentStatus.VERIFIED },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Confirm Recipient Consent")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            consentStatus = ConsentStatus.REVOKED
+                            ownerOptIn = false
+                            protectiveCallingOptIn = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Revoke Consent")
+                    }
+                }
+
+                Text(
+                    text = "Minimal DLT-compliant alerts omit OTPs and private transcripts. Real SMS delivery requires verified recipient consent and server SMS provider configuration.",
                     style = GxType.caption,
                     color = GxTextLo
                 )
@@ -162,19 +215,24 @@ fun TrustedContactSettingsScreen(
             icon = Icons.Default.Check,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                if (phone.isNotBlank()) {
+                val normalized = TrustedContactAlertSender.normalizePhoneOrNull(phone)
+                if (normalized != null) {
                     TrustedContactManager.save(
                         context,
                         TrustedContactManager.TrustedContact(
                             name = name.ifBlank { "Trusted Contact" },
-                            phone = phone.trim(),
-                            enabled = enabled
+                            phone = normalized,
+                            enabled = ownerOptIn && consentStatus == ConsentStatus.VERIFIED,
+                            ownerOptIn = ownerOptIn,
+                            consentStatus = consentStatus,
+                            consentUpdatedAtMs = System.currentTimeMillis(),
+                            protectiveCallingOptIn = protectiveCallingOptIn
                         )
                     )
-                    Toast.makeText(context, "Trusted contact configured successfully", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Trusted contact saved (${consentStatus.name})", Toast.LENGTH_SHORT).show()
                     onBack()
                 } else {
-                    Toast.makeText(context, "Please enter a valid phone number", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Enter a valid non-emergency phone number (+91...)", Toast.LENGTH_SHORT).show()
                 }
             }
         )

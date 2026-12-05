@@ -1,0 +1,52 @@
+{
+  "profile": "tier_b_qwen25_15b",
+  "config": {
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "target_runtime": "Colab T4 16GB / L4 24GB",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "max_seq_length": 1536,
+    "stage1_epochs": 2.0,
+    "stage2_epochs": 3.0,
+    "stage3_dpo_beta": 0.1,
+    "stage3_dpo_steps": 120,
+    "learning_rate_sft": 0.0001,
+    "learning_rate_dpo": 2e-05
+  },
+  "precision": {
+    "device": "NVIDIA GeForce RTX 3050 4GB Laptop GPU",
+    "vram_gb": 4.0,
+    "compute_capability": [
+      8,
+      6
+    ],
+    "bf16": true,
+    "fp16": false,
+    "ready_for_training": false
+  },
+  "manifests": {
+    "susagi_cybersec_v1": {
+      "version": "susagi_cybersec_v1.0",
+      "verified": true
+    },
+    "sgi_agentic_v1": {
+      "version": "sgi_agentic_v1.0",
+      "verified": true
+    }
+  },
+  "stage_data_stats": {
+    "stage1_count": 1152,
+    "stage2_count": 814,
+    "sgi_agentic_v2_train_count": 315,
+    "sgi_preference_v2_chosen_train_count": 289,
+    "stage3_safety_count": 5,
+    "stage4_dpo_pairs_path": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\datasets\\sgi_preference_v1\\pairs.jsonl",
+    "stage4_dpo_pairs_sha256": "cb9e0b4553813f8e905e085a6801a75dfb74d4dd6f5967a4370cf1bc448faf68",
+    "dataset_revision": "sgi_agentic_v2.0+sgi_preference_v2"
+  },
+  "checkpoint_dir": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\cloud_runs\\tier_b_qwen25_15b",
+  "resume_enabled": true,
+  "dry_run": true,
+  "execution_status": "DRY_RUN_VERIFIED"
+}

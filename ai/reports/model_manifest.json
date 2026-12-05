@@ -1,0 +1,96 @@
+{
+  "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+  "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "adapter_revision": "d08cd43eb38c6eee6ee372d7c08102247411ff04f65596cb5d0de9d43e513bdd",
+  "dataset_version": "susagi_cybersec_v1.0+sgi_agentic_v1.0",
+  "dataset_sha256": {
+    "susagi_cybersec_v1_manifest": "88ac14e34650304146ce21606776b251298b38c4ce4ed9d7f40ec70b1fb802fb",
+    "sgi_agentic_v1_manifest": "7d2358b8b2b3679abb6a0521b342d74a09ced91aef32b8a0249fe960ddba2470"
+  },
+  "training_config_id": "qlora-nf4-r8-a16-seq1024-steps30-seed42",
+  "runtime": "PyTorch Dynamic INT8 (local Windows verification) / ExecuTorch XNNPACK (Linux target export)",
+  "runtime_version": "torch==2.6.0+cu126 (Android executorch-android:1.5.1 pending Linux .pte export)",
+  "quantization": "dynamic_int8_qint8 (from 4-bit NF4 QLoRA -> merged FP16 -> INT8 weights)",
+  "target_abi": "arm64-v8a",
+  "context_limit": 1024,
+  "chat_template": {
+    "file": "artifacts/exported/qwen2.5-0.5b-sgi-bundle/tokenizer_bundle/chat_template.jinja",
+    "sha256": "8aa40ce145adb73cb3a75194dc0224702a95850ec5275cabb728496bbd749fc6",
+    "roles_supported": [
+      "system",
+      "user",
+      "assistant"
+    ]
+  },
+  "tool_call_format": {
+    "decisions": [
+      "CALL_TOOL",
+      "FINAL_ASSESSMENT",
+      "REQUEST_CLARIFICATION",
+      "ABSTAIN"
+    ],
+    "tools": [
+      "inspect_url",
+      "inspect_upi",
+      "inspect_qr",
+      "analyze_message",
+      "retrieve_guidance",
+      "retrieve_incidents",
+      "get_transcript_evidence",
+      "propose_contact_alert"
+    ],
+    "sample_tool_call": {
+      "decision": "CALL_TOOL",
+      "tool_name": "inspect_url",
+      "arguments": {
+        "url": "https://controlled-example.invalid"
+      }
+    },
+    "sample_final_assessment": {
+      "decision": "FINAL_ASSESSMENT",
+      "risk_band": "HIGH",
+      "threat_categories": [
+        "bank_impersonation"
+      ],
+      "requested_actions": [
+        "submit_kyc_external_url"
+      ],
+      "evidence_ids": [
+        "ev-inspect_url-0"
+      ],
+      "uncertainties": [
+        "Offline inspection cannot independently verify remote caller identity."
+      ],
+      "recommended_actions": [
+        "propose_navigation_block"
+      ],
+      "user_explanation": "Unverified KYC link impersonating bank domain."
+    }
+  },
+  "artifact_size_bytes": {
+    "merged_fp16_safetensors": 988097536,
+    "quantized_dynamic_int8_pt": 1039037614,
+    "size_reduction_pct": -5.16
+  },
+  "artifact_sha256": {
+    "merged_fp16_safetensors": "5328f77e1572d912209e5757df537aa2113842f55d04ad994f3ccd2c47739d9a",
+    "quantized_dynamic_int8_pt": "69e626eaf51b6e384250dc2a8bbc3516fb6c5a6d88a6aee86d4bdd4fc0ab2704",
+    "pte_arm64_xnnpack": null
+  },
+  "tokenizer_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+  "license": "apache-2.0",
+  "evaluation_report": {
+    "local_training_report": "ai/reports/local_gpu_training_report.json",
+    "comparative_eval_report": "ai/reports/eval_comparison_report.json",
+    "export_verification_report": "ai/reports/export_verification_report.json"
+  },
+  "artifact_location": {
+    "local_gitignored_bundle": "artifacts/exported/qwen2.5-0.5b-sgi-bundle",
+    "pte_export_status": {
+      "executorch_installed": false,
+      "host_platform": "Windows-11-10.0.26200-SP0",
+      "pte_generated": false,
+      "notes": "ExecuTorch 0.6.0 publishes wheels for manylinux_2_28_x86_64 and macosx_11_0_arm64 (no win_amd64 wheel on PyPI). Merged FP16 + Dynamic INT8 artifacts and SHA-256 manifest are generated and verified locally; run ai/export/export_executorch_linux.py on Linux Colab/CI to compile XNNPACK ARM64 .pte binary."
+    }
+  }
+}
