@@ -688,15 +688,28 @@ class RemoteReferenceAgentModelClient(
 
         private fun applyPinnedCertificate(builder: OkHttpClient.Builder, pem: String) {
             val cf = java.security.cert.CertificateFactory.getInstance("X.509")
-            val cert = pem.byteInputStream(Charsets.UTF_8).use { cf.generateCertificate(it) }
-            val keyStore = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()).apply {
-                load(null, null)
-                setCertificateEntry("pinned_reference_ca", cert)
+            val pinnedCert = pem.byteInputStream(Charsets.UTF_8).use {
+                cf.generateCertificate(it) as java.security.cert.X509Certificate
             }
-            val tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply {
-                init(keyStore)
+            val trustManager = object : javax.net.ssl.X509TrustManager {
+                override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+                    throw java.security.cert.CertificateException("Client certificate authentication unsupported")
+                }
+
+                override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+                    if (chain.isEmpty()) {
+                        throw java.security.cert.CertificateException("Empty server certificate chain")
+                    }
+                    val leaf = chain[0]
+                    leaf.checkValidity()
+                    leaf.verify(pinnedCert.publicKey)
+                    if (!leaf.encoded.contentEquals(pinnedCert.encoded)) {
+                        throw java.security.cert.CertificateException("Server leaf certificate mismatch against pinned X.509 certificate")
+                    }
+                }
+
+                override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf(pinnedCert)
             }
-            val trustManager = tmf.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
             val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply {
                 init(null, arrayOf(trustManager), java.security.SecureRandom())
             }
@@ -859,13 +872,13 @@ class RemoteReferenceAgentModelClient(
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // Never log full exception messages that might leak URL query params/auth hints
+        } catch (e: Exception) {
+            // Never log full exception messages that might leak URL query params/auth hints; record safe class only
             AgentModelResponse(
                 status = InferenceStatus.DEGRADED,
                 decision = null,
                 capability = capability,
-                error = "REMOTE_CALL_FAILED",
+                error = "REMOTE_CALL_FAILED:${e.javaClass.simpleName}",
                 promptTokenEstimate = built.estimatedTokens,
                 latencyMs = System.currentTimeMillis() - startMs
             )

@@ -308,7 +308,7 @@ jobs:
           ctx = ssl.create_default_context(cafile="/tmp/susagi_ref_cert.crt")
           # 1. Verify unauthenticated request fails closed with HTTP 401
           try:
-              urllib.request.urlopen("https://localhost:8443/v1/health", context=ctx, timeout=10)
+              urllib.request.urlopen("https://127.0.0.1:8443/v1/health", context=ctx, timeout=10)
               print("::error::UNAUTHENTICATED_ENDPOINT_ALLOWED")
               sys.exit(1)
           except urllib.error.HTTPError as e:
@@ -317,13 +317,13 @@ jobs:
                   sys.exit(1)
           # 2. Verify authenticated request succeeds with HTTP 200 & write ephemeral Android bridge config
           tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
-          req = urllib.request.Request("https://localhost:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
+          req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
           with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
               health = json.loads(resp.read().decode("utf-8"))
           print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get('model_id')} rev={health.get('model_revision')} dtype={health.get('dtype')}")
           cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
           bridge = {
-              "endpointUrl": "https://localhost:8443/v1/chat/completions",
+              "endpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
               "bearerToken": tok,
               "modelName": health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
               "modelRevision": health.get("model_revision", "hf-pretrained"),
@@ -334,18 +334,24 @@ jobs:
           PY
 
           timeout 15 adb reverse tcp:8443 tcp:8443
-          timeout 15 adb shell mkdir -p /sdcard/Android/data/com.susagi.guardian2/files
-          timeout 15 adb push /tmp/ephemeral_ref_bridge.json /sdcard/Android/data/com.susagi.guardian2/files/ephemeral_ref_bridge.json >/dev/null
+          timeout 15 adb shell run-as com.susagi.guardian2 sh -c 'mkdir -p files && cat > files/ephemeral_ref_bridge.json' < /tmp/ephemeral_ref_bridge.json
           rm -f /tmp/ephemeral_ref_bridge.json
 
           GENUINE_EXIT=0
           timeout -k 15 1200 adb shell am instrument -w -r \
             -e class com.susagi.agent.GenuineReferenceInferenceDeviceTest \
             com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument_genuine_llm.log 2>&1 || GENUINE_EXIT=$?
-          timeout 10 adb shell rm -f /sdcard/Android/data/com.susagi.guardian2/files/ephemeral_ref_bridge.json 2>/dev/null || true
+          timeout 10 adb shell run-as com.susagi.guardian2 rm -f files/ephemeral_ref_bridge.json 2>/dev/null || true
           cat build_evidence/instrument_genuine_llm.log
 
-          timeout 30 adb pull /sdcard/Android/data/com.susagi.guardian2/files/genuine_reference_traces_A_to_E.json build_evidence/genuine_reference_traces_A_to_E.json 2>/dev/null || true
+          timeout 30 adb shell run-as com.susagi.guardian2 cat files/genuine_reference_traces_A_to_E.json > build_evidence/genuine_reference_traces_A_to_E.json 2>/dev/null || rm -f build_evidence/genuine_reference_traces_A_to_E.json
+          if [ -f build_evidence/genuine_reference_traces_A_to_E.json ] && [ ! -s build_evidence/genuine_reference_traces_A_to_E.json ]; then
+            rm -f build_evidence/genuine_reference_traces_A_to_E.json
+          fi
+          timeout 20 adb shell run-as com.susagi.guardian2 cat files/test_screenshots/05_genuine_llm_assistant_investigation.png > build_evidence/screenshots/05_genuine_llm_assistant_investigation.png 2>/dev/null || rm -f build_evidence/screenshots/05_genuine_llm_assistant_investigation.png
+          if [ -f build_evidence/screenshots/05_genuine_llm_assistant_investigation.png ] && [ ! -s build_evidence/screenshots/05_genuine_llm_assistant_investigation.png ]; then
+            rm -f build_evidence/screenshots/05_genuine_llm_assistant_investigation.png
+          fi
           timeout 60 adb pull /sdcard/Android/data/com.susagi.guardian2/files/test_screenshots build_evidence/screenshots 2>/dev/null || true
           timeout 30 adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
           timeout 30 adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
@@ -448,8 +454,9 @@ jobs:
               gen_log = open("build_evidence/instrument_genuine_llm.log", encoding="utf-8", errors="replace").read()
           gen_ok = any(line.startswith("OK (") for line in gen_log.splitlines())
           if genuine_exit != 0 or not gen_ok or not os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
-              tail = " | ".join(gen_log.splitlines()[-25:])
-              print(f"::error::GENUINE_LLM_DEVICE_TEST_FAILED exit={genuine_exit} ok={gen_ok} tail={tail[:500]}")
+              stack_lines = [l for l in gen_log.splitlines() if "stack=" in l or "Assertion" in l or "Failure" in l or "Exception" in l or "GenuineReferenceInferenceDeviceTest" in l]
+              head = " | ".join(stack_lines[:10] if stack_lines else gen_log.splitlines()[:20])
+              print(f"::error::GENUINE_LLM_DEVICE_TEST_FAILED exit={genuine_exit} ok={gen_ok} detail={head[:700]}")
               sys.exit(1)
 
           traces = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
@@ -459,18 +466,27 @@ jobs:
               telem = json.loads(open("build_evidence/reference_server_telemetry.json", encoding="utf-8").read())
           print(
               f"::notice::GENUINE_LLM_VERIFIED model={traces.get('modelName')} rev={traces.get('modelRevision')} "
-              f"calls={telem.get('requests_served')} cf_changed={cf.get('subsequentDecisionChanged')}"
+              f"calls={telem.get('requests_served')} cf_changed={cf.get('subsequentDecisionChanged')} "
+              f"tier={traces.get('capabilityTierLabel')}"
+          )
+          print(
+              f"::notice::COUNTERFACTUAL_RAW dang={str(cf.get('dangerousEvidenceFinalRawOutput','')).replace(chr(10),' ')[:320]} "
+              f"|| ben={str(cf.get('benignEvidenceFinalRawOutput','')).replace(chr(10),' ')[:320]}"
           )
           for k, v in traces.get("scenarios", {}).items():
               init_d = v.get("initialDecision") or {}
               subs = v.get("subsequentDecisions") or []
               fin_a = v.get("finalAssessment") or {}
+              tools_ex = [f"{t.get('toolId')}->{t.get('status')}" for t in (v.get("toolsExecuted") or [])]
+              init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:180]
+              last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:180]
               print(
                   f"::notice::SCENARIO_{k} status={v.get('completionStatus')} "
                   f"init={init_d.get('decisionType')}:{init_d.get('toolId')} "
-                  f"subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) for s in subs]} "
+                  f"tools={tools_ex} subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) for s in subs]} "
                   f"risk={fin_a.get('riskBand')} prop={v.get('proposedProtectiveAction')} "
-                  f"auth={v.get('independentAuthorization')} out={v.get('executionOutcome')}"
+                  f"auth={v.get('independentAuthorization')} out={v.get('executionOutcome')} "
+                  f"mem={len(v.get('memoryHintsUsed') or [])} raw0={init_raw} rawN={last_raw}"
               )
           PY
 

@@ -32,7 +32,7 @@ def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.x509.oid import NameOID
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name(
@@ -60,6 +60,21 @@ def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
             critical=False,
         )
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=True,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(key, hashes.SHA256())
     )
 
@@ -161,7 +176,18 @@ def main() -> None:
     model.eval()
     load_sec = round(time.time() - load_t0, 2)
 
-    model_revision = getattr(model.config, "_commit_hash", None) or "hf-resolved"
+    model_revision = getattr(model.config, "_commit_hash", None) or ""
+    if not model_revision:
+        try:
+            from huggingface_hub import try_to_load_from_cache
+
+            cached_cfg = try_to_load_from_cache(args.model_id, "config.json")
+            if isinstance(cached_cfg, str) and len(Path(cached_cfg).parent.name) == 40:
+                model_revision = Path(cached_cfg).parent.name
+        except Exception:
+            pass
+    if not model_revision:
+        model_revision = "hf-resolved"
     cert_path, key_path = generate_ephemeral_tls_files(Path(args.cert_out))
     telemetry_path = Path(args.telemetry_out)
     telemetry_path.parent.mkdir(parents=True, exist_ok=True)

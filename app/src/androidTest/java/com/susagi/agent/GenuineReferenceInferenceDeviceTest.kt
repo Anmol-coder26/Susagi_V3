@@ -47,10 +47,14 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
 
     private fun captureScreenshot(context: Context, name: String) {
         try {
-            val outDir = File(context.getExternalFilesDir(null), "test_screenshots").apply { mkdirs() }
             val bitmap: Bitmap? = instrumentation.uiAutomation.takeScreenshot()
             if (bitmap != null) {
-                FileOutputStream(File(outDir, name)).use { fos ->
+                val extDir = File(context.getExternalFilesDir(null), "test_screenshots").apply { mkdirs() }
+                FileOutputStream(File(extDir, name)).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                }
+                val intDir = File(context.filesDir, "test_screenshots").apply { mkdirs() }
+                FileOutputStream(File(intDir, name)).use { fos ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
                 }
                 bitmap.recycle()
@@ -63,15 +67,21 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
 
     fun testGenuineReferenceModelInvestigationsAToEAndCounterfactuals() = runBlocking {
         val ctx = instrumentation.targetContext
-        val bridgeFile = File(ctx.getExternalFilesDir(null), "ephemeral_ref_bridge.json")
-        if (!bridgeFile.exists()) {
-            fail("BLOCKED_REFERENCE_RUNTIME_NOT_PROVISIONED: missing ephemeral_ref_bridge.json on device.")
-            return@runBlocking
+        val internalBridge = File(ctx.filesDir, "ephemeral_ref_bridge.json")
+        val externalBridge = File(ctx.getExternalFilesDir(null), "ephemeral_ref_bridge.json")
+        val bridgeFile = when {
+            internalBridge.exists() -> internalBridge
+            externalBridge.exists() -> externalBridge
+            else -> {
+                fail("BLOCKED_REFERENCE_RUNTIME_NOT_PROVISIONED: missing ephemeral_ref_bridge.json in filesDir and externalFilesDir.")
+                return@runBlocking
+            }
         }
 
         val cfg = JSONObject(bridgeFile.readText(Charsets.UTF_8))
-        // Immediately scrub the ephemeral token file from disk once read into memory
-        runCatching { bridgeFile.delete() }
+        // Immediately scrub the ephemeral token files from disk once read into memory
+        runCatching { internalBridge.delete() }
+        runCatching { externalBridge.delete() }
 
         val endpointUrl = cfg.getString("endpointUrl")
         val bearerToken = cfg.getString("bearerToken")
@@ -139,7 +149,7 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             assertNotNull(taskA)
             val traceA = SgiGuardianRuntime.scheduler.awaitObservation(taskA!!.observationId, timeoutMs = 240_000L)
             assertNotNull("Scenario A timed out waiting for genuine model", traceA)
-            assertEquals(InferenceStatus.READY, traceA!!.inferenceStatus)
+            assertEquals("Scenario A infer=${traceA!!.inferenceStatus} comp=${traceA.completionStatus} model=${traceA.aiModelUsed}", InferenceStatus.READY, traceA.inferenceStatus)
             assertTrue("Scenario A must execute in research mode", traceA.researchModeExperimental)
             assertTrue("Scenario A must record real model decisions", traceA.iterationDecisions.isNotEmpty())
             assertEquals(Risk.HIGH, traceA.canonicalAssessment.riskBand)
@@ -162,7 +172,7 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             assertNotNull(taskB)
             val traceB = SgiGuardianRuntime.scheduler.awaitObservation(taskB!!.observationId, timeoutMs = 240_000L)
             assertNotNull("Scenario B timed out waiting for genuine model", traceB)
-            assertEquals(InferenceStatus.READY, traceB!!.inferenceStatus)
+            assertEquals("Scenario B infer=${traceB!!.inferenceStatus} comp=${traceB.completionStatus}", InferenceStatus.READY, traceB.inferenceStatus)
             assertTrue("Scenario B must record real model decisions", traceB.iterationDecisions.isNotEmpty())
             assertTrue("Scenario B benign official link must not be HIGH risk", traceB.canonicalAssessment.riskBand != Risk.HIGH)
             assertEquals(DestinationActionState.ALLOWED, traceB.destinationRecords.first().state)
@@ -361,19 +371,7 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             assertEquals(Risk.HIGH, traceE.canonicalAssessment.riskBand)
             assertEquals(DestinationActionState.PROTECTION_RECOMMENDED, traceE.destinationRecords.first().state)
 
-            // =========================================================================
-            // Launch real SuSagiAssistantScreen UI & capture authentic screenshots
-            // =========================================================================
-            SgiGuardianRuntime.setAssistantAutoOpenForUi(true)
-            val intent = Intent(ctx, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            launchedActivity = instrumentation.startActivitySync(intent) as? MainActivity
-            instrumentation.waitForIdleSync()
-            delay(2_500L)
-            captureScreenshot(ctx, "05_genuine_llm_assistant_investigation.png")
-
-            // Export full structured JSON report for all scenarios
+            // Export full structured JSON report to internal filesDir BEFORE UI screenshot launch
             val reportJson = JSONObject().apply {
                 put("milestone", "Directive_024_Genuine_Reference_Model_Investigations")
                 put("modelName", modelName)
@@ -397,12 +395,27 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                     put("subsequentDecisionChanged", cfDangFinal.rawModelOutput != cfBenFinal.rawModelOutput)
                 })
             }
-            val outFile = File(ctx.getExternalFilesDir(null), "genuine_reference_traces_A_to_E.json")
-            outFile.writeText(reportJson.toString(2), Charsets.UTF_8)
-            Log.i("SusagiLevelB", "Wrote genuine LLM trace bundle (${outFile.length()} bytes)")
+            val reportStr = reportJson.toString(2)
+            File(ctx.filesDir, "genuine_reference_traces_A_to_E.json").writeText(reportStr, Charsets.UTF_8)
+            runCatching { File(ctx.getExternalFilesDir(null), "genuine_reference_traces_A_to_E.json").writeText(reportStr, Charsets.UTF_8) }
+            Log.i("SusagiLevelB", "Wrote genuine LLM trace bundle (${reportStr.length} chars)")
+
+            // =========================================================================
+            // Launch real SuSagiAssistantScreen UI & capture authentic screenshots
+            // =========================================================================
+            SgiGuardianRuntime.setAssistantAutoOpenForUi(true)
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            launchedActivity = instrumentation.startActivitySync(intent) as? MainActivity
+            Thread.sleep(2_200L)
+            captureScreenshot(ctx, "05_genuine_llm_assistant_investigation.png")
         } finally {
-            runCatching { bridgeFile.delete() }
-            runCatching { launchedActivity?.finish() }
+            runCatching { internalBridge.delete() }
+            runCatching { externalBridge.delete() }
+            launchedActivity?.let { act ->
+                runCatching { instrumentation.runOnMainSync { if (!act.isFinishing) act.finish() } }
+            }
             SgiGuardianRuntime.setAssistantAutoOpenForUi(false)
             SgiGuardianRuntime.releaseResources()
         }
