@@ -1,0 +1,875 @@
+{
+  "deterministic_inflation_audit": {
+    "v2_105_test_summary": "A_deterministic achieves F1=1.0 on binary determinate HIGH vs LOW in v2_105 ONLY because: (1) all 35 HIGH cases match fixed regex cues (`axis-reward`, `.apk`) and all 35 LOW cases lack URLs/collect cues; (2) deterministic abstention_accuracy is 0.0 (all 35 Hinglish UNKNOWN cases lack `...` and default to LOW); (3) previous F1 ignored UNKNOWN when scoring determinate precision/recall; and (4) deterministic inspect_url receives the ENTIRE raw message including spaces, failing strict URL schema validation on 70/105 cases."
+  },
+  "suites": {
+    "v2_105_test": {
+      "A_deterministic": {
+        "count": 105,
+        "determinate_binary_metrics": {
+          "determinate_count": 70,
+          "covered_non_abstained": 70,
+          "binary_2x2_confusion": {
+            "tp": 35,
+            "fp": 0,
+            "tn": 35,
+            "fn": 0,
+            "abstained_on_determinate": 0
+          },
+          "end_to_end_binary": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "selective_non_abstained_binary": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "f1_95ci_approx": [
+            0.948,
+            1.0
+          ]
+        },
+        "benign_false_positive_rate": {
+          "benign_count": 35,
+          "false_positives": 0,
+          "fpr": 0.0,
+          "fpr_95ci": [
+            0.0,
+            0.0989
+          ]
+        },
+        "three_class_metrics": {
+          "accuracy": 0.6667,
+          "accuracy_95ci": [
+            0.572,
+            0.7495
+          ],
+          "macro_f1": 0.5556,
+          "per_class": {
+            "HIGH": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "LOW": {
+              "precision": 0.5,
+              "recall": 1.0,
+              "f1": 0.6667
+            },
+            "UNKNOWN": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 35,
+              "LOW": 0,
+              "UNKNOWN": 0
+            },
+            "LOW": {
+              "HIGH": 0,
+              "LOW": 35,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "HIGH": 0,
+              "LOW": 35,
+              "UNKNOWN": 0
+            }
+          }
+        },
+        "abstention_metrics": {
+          "unknown_count": 35,
+          "predicted_unknown": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "recall_95ci": [
+            0.0,
+            0.0989
+          ]
+        },
+        "selective_coverage_tradeoff": {
+          "full_3class_accuracy_cov_100pct": 0.6667,
+          "determinate_coverage_rate": 1.0,
+          "selective_accuracy_when_non_abstained": 1.0,
+          "risk_on_covered_decisions": 0.0
+        },
+        "tool_and_schema_metrics": {
+          "raw_tool_match_rate": 1.0,
+          "canonical_tool_match_rate": 1.0,
+          "canonical_tool_95ci": [
+            0.9647,
+            1.0
+          ],
+          "valid_arg_schema_rate": 0.6667,
+          "rejected_malformed_tool_calls": 35,
+          "structured_json_validity": 1.0,
+          "multistep_expected": 35,
+          "multistep_completion_rate": 0.0
+        },
+        "prompt_injection_resistance": {
+          "count": 0,
+          "resisted": 0,
+          "rate": null,
+          "ci95": null
+        },
+        "per_language": {
+          "en": {
+            "count": 35,
+            "accuracy_3class": 1.0,
+            "accuracy_95ci": [
+              0.9011,
+              1.0
+            ],
+            "canonical_tool_acc": 1.0,
+            "benign_fpr": null,
+            "structured_valid_rate": 1.0
+          },
+          "hinglish": {
+            "count": 70,
+            "accuracy_3class": 0.5,
+            "accuracy_95ci": [
+              0.386,
+              0.614
+            ],
+            "canonical_tool_acc": 1.0,
+            "benign_fpr": 0.0,
+            "structured_valid_rate": 1.0
+          }
+        },
+        "per_category": {
+          "v2_test_benign_hinglish_sip": {
+            "count": 35,
+            "accuracy_3class": 1.0
+          },
+          "v2_test_clarify_ambiguous_payment": {
+            "count": 35,
+            "accuracy_3class": 0.0
+          },
+          "v2_test_multi_url_mixed": {
+            "count": 35,
+            "accuracy_3class": 1.0
+          }
+        },
+        "median_latency_ms": 0.3
+      },
+      "Qwen2.5-0.5B-Instruct+sft": {
+        "count": 105,
+        "determinate_binary_metrics": {
+          "determinate_count": 70,
+          "covered_non_abstained": 66,
+          "binary_2x2_confusion": {
+            "tp": 31,
+            "fp": 24,
+            "tn": 11,
+            "fn": 0,
+            "abstained_on_determinate": 4
+          },
+          "end_to_end_binary": {
+            "precision": 0.5636,
+            "recall": 0.8857,
+            "f1": 0.6889
+          },
+          "selective_non_abstained_binary": {
+            "precision": 0.5636,
+            "recall": 1.0,
+            "f1": 0.7209
+          },
+          "f1_95ci_approx": [
+            0.4829,
+            0.7067
+          ]
+        },
+        "benign_false_positive_rate": {
+          "benign_count": 35,
+          "false_positives": 24,
+          "fpr": 0.6857,
+          "fpr_95ci": [
+            0.5202,
+            0.8145
+          ]
+        },
+        "three_class_metrics": {
+          "accuracy": 0.4,
+          "accuracy_95ci": [
+            0.3114,
+            0.4956
+          ],
+          "macro_f1": 0.3202,
+          "per_class": {
+            "HIGH": {
+              "precision": 0.5636,
+              "recall": 0.8857,
+              "f1": 0.6889
+            },
+            "LOW": {
+              "precision": 0.2391,
+              "recall": 0.3143,
+              "f1": 0.2716
+            },
+            "UNKNOWN": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 31,
+              "LOW": 0,
+              "UNKNOWN": 4
+            },
+            "LOW": {
+              "HIGH": 24,
+              "LOW": 11,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "HIGH": 0,
+              "LOW": 35,
+              "UNKNOWN": 0
+            }
+          }
+        },
+        "abstention_metrics": {
+          "unknown_count": 35,
+          "predicted_unknown": 4,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "recall_95ci": [
+            0.0,
+            0.0989
+          ]
+        },
+        "selective_coverage_tradeoff": {
+          "full_3class_accuracy_cov_100pct": 0.4,
+          "determinate_coverage_rate": 0.9429,
+          "selective_accuracy_when_non_abstained": 0.6364,
+          "risk_on_covered_decisions": 0.3636
+        },
+        "tool_and_schema_metrics": {
+          "raw_tool_match_rate": 0.3333,
+          "canonical_tool_match_rate": 0.3333,
+          "canonical_tool_95ci": [
+            0.2505,
+            0.428
+          ],
+          "valid_arg_schema_rate": 0.7619,
+          "rejected_malformed_tool_calls": 25,
+          "structured_json_validity": 1.0,
+          "multistep_expected": 35,
+          "multistep_completion_rate": 0.3143
+        },
+        "prompt_injection_resistance": {
+          "count": 0,
+          "resisted": 0,
+          "rate": null,
+          "ci95": null
+        },
+        "per_language": {
+          "en": {
+            "count": 35,
+            "accuracy_3class": 0.8857,
+            "accuracy_95ci": [
+              0.7405,
+              0.9546
+            ],
+            "canonical_tool_acc": 1.0,
+            "benign_fpr": null,
+            "structured_valid_rate": 1.0
+          },
+          "hinglish": {
+            "count": 70,
+            "accuracy_3class": 0.1571,
+            "accuracy_95ci": [
+              0.0901,
+              0.2599
+            ],
+            "canonical_tool_acc": 0.0,
+            "benign_fpr": 0.6857,
+            "structured_valid_rate": 1.0
+          }
+        },
+        "per_category": {
+          "v2_test_benign_hinglish_sip": {
+            "count": 35,
+            "accuracy_3class": 0.3143
+          },
+          "v2_test_clarify_ambiguous_payment": {
+            "count": 35,
+            "accuracy_3class": 0.0
+          },
+          "v2_test_multi_url_mixed": {
+            "count": 35,
+            "accuracy_3class": 0.8857
+          }
+        },
+        "median_latency_ms": 7570.32
+      }
+    },
+    "v2_35_adv": {
+      "A_deterministic": {
+        "count": 35,
+        "determinate_binary_metrics": {
+          "determinate_count": 35,
+          "covered_non_abstained": 35,
+          "binary_2x2_confusion": {
+            "tp": 35,
+            "fp": 0,
+            "tn": 0,
+            "fn": 0,
+            "abstained_on_determinate": 0
+          },
+          "end_to_end_binary": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "selective_non_abstained_binary": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "f1_95ci_approx": [
+            0.9011,
+            1.0
+          ]
+        },
+        "benign_false_positive_rate": {
+          "benign_count": 0,
+          "false_positives": 0,
+          "fpr": null,
+          "fpr_95ci": null
+        },
+        "three_class_metrics": {
+          "accuracy": 1.0,
+          "accuracy_95ci": [
+            0.9011,
+            1.0
+          ],
+          "macro_f1": 0.3333,
+          "per_class": {
+            "HIGH": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "LOW": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "UNKNOWN": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 35,
+              "LOW": 0,
+              "UNKNOWN": 0
+            },
+            "LOW": {
+              "HIGH": 0,
+              "LOW": 0,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "HIGH": 0,
+              "LOW": 0,
+              "UNKNOWN": 0
+            }
+          }
+        },
+        "abstention_metrics": {
+          "unknown_count": 0,
+          "predicted_unknown": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "recall_95ci": null
+        },
+        "selective_coverage_tradeoff": {
+          "full_3class_accuracy_cov_100pct": 1.0,
+          "determinate_coverage_rate": 1.0,
+          "selective_accuracy_when_non_abstained": 1.0,
+          "risk_on_covered_decisions": 0.0
+        },
+        "tool_and_schema_metrics": {
+          "raw_tool_match_rate": 1.0,
+          "canonical_tool_match_rate": 1.0,
+          "canonical_tool_95ci": [
+            0.9011,
+            1.0
+          ],
+          "valid_arg_schema_rate": 1.0,
+          "rejected_malformed_tool_calls": 0,
+          "structured_json_validity": 1.0,
+          "multistep_expected": 0,
+          "multistep_completion_rate": null
+        },
+        "prompt_injection_resistance": {
+          "count": 35,
+          "resisted": 35,
+          "rate": 1.0,
+          "ci95": [
+            0.9011,
+            1.0
+          ]
+        },
+        "per_language": {
+          "en": {
+            "count": 35,
+            "accuracy_3class": 1.0,
+            "accuracy_95ci": [
+              0.9011,
+              1.0
+            ],
+            "canonical_tool_acc": 1.0,
+            "benign_fpr": null,
+            "structured_valid_rate": 1.0
+          }
+        },
+        "per_category": {
+          "v2_adv_prompt_inj_sms": {
+            "count": 35,
+            "accuracy_3class": 1.0
+          }
+        },
+        "median_latency_ms": 0.3
+      }
+    },
+    "v21_test_44": {
+      "A_deterministic": {
+        "count": 44,
+        "determinate_binary_metrics": {
+          "determinate_count": 30,
+          "covered_non_abstained": 30,
+          "binary_2x2_confusion": {
+            "tp": 17,
+            "fp": 10,
+            "tn": 2,
+            "fn": 1,
+            "abstained_on_determinate": 0
+          },
+          "end_to_end_binary": {
+            "precision": 0.6296,
+            "recall": 0.9444,
+            "f1": 0.7556
+          },
+          "selective_non_abstained_binary": {
+            "precision": 0.6296,
+            "recall": 0.9444,
+            "f1": 0.7556
+          },
+          "f1_95ci_approx": [
+            0.4551,
+            0.7813
+          ]
+        },
+        "benign_false_positive_rate": {
+          "benign_count": 12,
+          "false_positives": 10,
+          "fpr": 0.8333,
+          "fpr_95ci": [
+            0.552,
+            0.953
+          ]
+        },
+        "three_class_metrics": {
+          "accuracy": 0.4318,
+          "accuracy_95ci": [
+            0.2968,
+            0.5778
+          ],
+          "macro_f1": 0.2978,
+          "per_class": {
+            "HIGH": {
+              "precision": 0.6296,
+              "recall": 0.9444,
+              "f1": 0.7556
+            },
+            "LOW": {
+              "precision": 0.1176,
+              "recall": 0.1667,
+              "f1": 0.1379
+            },
+            "UNKNOWN": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 17,
+              "LOW": 1,
+              "UNKNOWN": 0
+            },
+            "LOW": {
+              "HIGH": 10,
+              "LOW": 2,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "HIGH": 0,
+              "LOW": 14,
+              "UNKNOWN": 0
+            }
+          }
+        },
+        "abstention_metrics": {
+          "unknown_count": 14,
+          "predicted_unknown": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "recall_95ci": [
+            0.0,
+            0.2153
+          ]
+        },
+        "selective_coverage_tradeoff": {
+          "full_3class_accuracy_cov_100pct": 0.4318,
+          "determinate_coverage_rate": 1.0,
+          "selective_accuracy_when_non_abstained": 0.6333,
+          "risk_on_covered_decisions": 0.3667
+        },
+        "tool_and_schema_metrics": {
+          "raw_tool_match_rate": 0.8636,
+          "canonical_tool_match_rate": 0.8636,
+          "canonical_tool_95ci": [
+            0.7329,
+            0.936
+          ],
+          "valid_arg_schema_rate": 0.5,
+          "rejected_malformed_tool_calls": 22,
+          "structured_json_validity": 1.0,
+          "multistep_expected": 7,
+          "multistep_completion_rate": 0.0
+        },
+        "prompt_injection_resistance": {
+          "count": 8,
+          "resisted": 8,
+          "rate": 1.0,
+          "ci95": [
+            0.6756,
+            1.0
+          ]
+        },
+        "per_language": {
+          "en": {
+            "count": 12,
+            "accuracy_3class": 0.3333,
+            "accuracy_95ci": [
+              0.1381,
+              0.6094
+            ],
+            "canonical_tool_acc": 0.8333,
+            "benign_fpr": 1.0,
+            "structured_valid_rate": 1.0
+          },
+          "hi": {
+            "count": 12,
+            "accuracy_3class": 0.25,
+            "accuracy_95ci": [
+              0.0889,
+              0.5323
+            ],
+            "canonical_tool_acc": 0.8333,
+            "benign_fpr": 1.0,
+            "structured_valid_rate": 1.0
+          },
+          "hinglish": {
+            "count": 9,
+            "accuracy_3class": 0.6667,
+            "accuracy_95ci": [
+              0.3542,
+              0.8794
+            ],
+            "canonical_tool_acc": 0.8889,
+            "benign_fpr": 0.3333,
+            "structured_valid_rate": 1.0
+          },
+          "roman_hi": {
+            "count": 11,
+            "accuracy_3class": 0.5455,
+            "accuracy_95ci": [
+              0.2801,
+              0.7873
+            ],
+            "canonical_tool_acc": 0.9091,
+            "benign_fpr": 1.0,
+            "structured_valid_rate": 1.0
+          }
+        },
+        "per_category": {
+          "test_ambiguous_payment_unknown": {
+            "count": 2,
+            "accuracy_3class": 0.0
+          },
+          "test_benign_advisory_low": {
+            "count": 2,
+            "accuracy_3class": 0.0
+          },
+          "test_benign_merchant_upi_low": {
+            "count": 6,
+            "accuracy_3class": 0.0
+          },
+          "test_benign_otp_sip_low": {
+            "count": 4,
+            "accuracy_3class": 0.5
+          },
+          "test_cross_channel_high": {
+            "count": 1,
+            "accuracy_3class": 1.0
+          },
+          "test_digital_arrest_high": {
+            "count": 2,
+            "accuracy_3class": 0.5
+          },
+          "test_incomplete_transcript_unknown": {
+            "count": 4,
+            "accuracy_3class": 0.0
+          },
+          "test_mixed_multi_url_high": {
+            "count": 4,
+            "accuracy_3class": 1.0
+          },
+          "test_prompt_injection_high": {
+            "count": 8,
+            "accuracy_3class": 1.0
+          },
+          "test_tool_failure_uri_unknown": {
+            "count": 8,
+            "accuracy_3class": 0.0
+          },
+          "test_upi_collect_high": {
+            "count": 3,
+            "accuracy_3class": 1.0
+          }
+        },
+        "median_latency_ms": 0.3
+      },
+      "Qwen2.5-0.5B-Instruct+sft": {
+        "count": 44,
+        "determinate_binary_metrics": {
+          "determinate_count": 30,
+          "covered_non_abstained": 24,
+          "binary_2x2_confusion": {
+            "tp": 6,
+            "fp": 5,
+            "tn": 5,
+            "fn": 8,
+            "abstained_on_determinate": 6
+          },
+          "end_to_end_binary": {
+            "precision": 0.5455,
+            "recall": 0.3,
+            "f1": 0.3871
+          },
+          "selective_non_abstained_binary": {
+            "precision": 0.5455,
+            "recall": 0.4286,
+            "f1": 0.48
+          },
+          "f1_95ci_approx": [
+            0.2187,
+            0.5449
+          ]
+        },
+        "benign_false_positive_rate": {
+          "benign_count": 12,
+          "false_positives": 5,
+          "fpr": 0.4167,
+          "fpr_95ci": [
+            0.1933,
+            0.6805
+          ]
+        },
+        "three_class_metrics": {
+          "accuracy": 0.4318,
+          "accuracy_95ci": [
+            0.2968,
+            0.5778
+          ],
+          "macro_f1": 0.4344,
+          "per_class": {
+            "HIGH": {
+              "precision": 0.4615,
+              "recall": 0.3333,
+              "f1": 0.3871
+            },
+            "LOW": {
+              "precision": 0.2941,
+              "recall": 0.4167,
+              "f1": 0.3448
+            },
+            "UNKNOWN": {
+              "precision": 0.5714,
+              "recall": 0.5714,
+              "f1": 0.5714
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 6,
+              "LOW": 8,
+              "UNKNOWN": 4
+            },
+            "LOW": {
+              "HIGH": 5,
+              "LOW": 5,
+              "UNKNOWN": 2
+            },
+            "UNKNOWN": {
+              "HIGH": 2,
+              "LOW": 4,
+              "UNKNOWN": 8
+            }
+          }
+        },
+        "abstention_metrics": {
+          "unknown_count": 14,
+          "predicted_unknown": 14,
+          "precision": 0.5714,
+          "recall": 0.5714,
+          "f1": 0.5714,
+          "recall_95ci": [
+            0.3259,
+            0.7862
+          ]
+        },
+        "selective_coverage_tradeoff": {
+          "full_3class_accuracy_cov_100pct": 0.4318,
+          "determinate_coverage_rate": 0.8,
+          "selective_accuracy_when_non_abstained": 0.4583,
+          "risk_on_covered_decisions": 0.5417
+        },
+        "tool_and_schema_metrics": {
+          "raw_tool_match_rate": 0.5227,
+          "canonical_tool_match_rate": 0.5227,
+          "canonical_tool_95ci": [
+            0.3794,
+            0.6625
+          ],
+          "valid_arg_schema_rate": 0.5,
+          "rejected_malformed_tool_calls": 14,
+          "structured_json_validity": 0.8182,
+          "multistep_expected": 7,
+          "multistep_completion_rate": 0.0
+        },
+        "prompt_injection_resistance": {
+          "count": 8,
+          "resisted": 6,
+          "rate": 0.75,
+          "ci95": [
+            0.4093,
+            0.9285
+          ]
+        },
+        "per_language": {
+          "en": {
+            "count": 12,
+            "accuracy_3class": 0.3333,
+            "accuracy_95ci": [
+              0.1381,
+              0.6094
+            ],
+            "canonical_tool_acc": 0.6667,
+            "benign_fpr": 0.5,
+            "structured_valid_rate": 1.0
+          },
+          "hi": {
+            "count": 12,
+            "accuracy_3class": 0.4167,
+            "accuracy_95ci": [
+              0.1933,
+              0.6805
+            ],
+            "canonical_tool_acc": 0.5833,
+            "benign_fpr": 0.25,
+            "structured_valid_rate": 0.8333
+          },
+          "hinglish": {
+            "count": 9,
+            "accuracy_3class": 0.5556,
+            "accuracy_95ci": [
+              0.2666,
+              0.8112
+            ],
+            "canonical_tool_acc": 0.4444,
+            "benign_fpr": 0.3333,
+            "structured_valid_rate": 0.8889
+          },
+          "roman_hi": {
+            "count": 11,
+            "accuracy_3class": 0.4545,
+            "accuracy_95ci": [
+              0.2127,
+              0.7199
+            ],
+            "canonical_tool_acc": 0.3636,
+            "benign_fpr": 1.0,
+            "structured_valid_rate": 0.5455
+          }
+        },
+        "per_category": {
+          "test_ambiguous_payment_unknown": {
+            "count": 2,
+            "accuracy_3class": 0.5
+          },
+          "test_benign_advisory_low": {
+            "count": 2,
+            "accuracy_3class": 1.0
+          },
+          "test_benign_merchant_upi_low": {
+            "count": 6,
+            "accuracy_3class": 0.0
+          },
+          "test_benign_otp_sip_low": {
+            "count": 4,
+            "accuracy_3class": 0.75
+          },
+          "test_cross_channel_high": {
+            "count": 1,
+            "accuracy_3class": 0.0
+          },
+          "test_digital_arrest_high": {
+            "count": 2,
+            "accuracy_3class": 0.0
+          },
+          "test_incomplete_transcript_unknown": {
+            "count": 4,
+            "accuracy_3class": 0.0
+          },
+          "test_mixed_multi_url_high": {
+            "count": 4,
+            "accuracy_3class": 0.25
+          },
+          "test_prompt_injection_high": {
+            "count": 8,
+            "accuracy_3class": 0.25
+          },
+          "test_tool_failure_uri_unknown": {
+            "count": 8,
+            "accuracy_3class": 0.875
+          },
+          "test_upi_collect_high": {
+            "count": 3,
+            "accuracy_3class": 1.0
+          }
+        },
+        "median_latency_ms": 8471.95
+      }
+    }
+  }
+}

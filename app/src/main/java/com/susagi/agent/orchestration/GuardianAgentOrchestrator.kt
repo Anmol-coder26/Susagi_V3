@@ -116,7 +116,9 @@ data class IterationDecisionRecord(
     val arguments: Map<String, String> = emptyMap(),
     val toolStatus: String? = null,
     val proposedAction: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val rawModelOutput: String? = null,
+    val latencyMs: Long = 0L
 )
 
 data class AgentExecutionTrace(
@@ -170,7 +172,11 @@ data class AgentExecutionTrace(
                 put("iteration", it.iteration)
                 put("decisionType", it.decisionType.name)
                 if (it.toolId != null) put("toolId", it.toolId)
+                if (it.arguments.isNotEmpty()) put("arguments", org.json.JSONObject(it.arguments))
                 if (it.proposedAction != null) put("proposedAction", it.proposedAction)
+                if (it.note != null) put("note", it.note)
+                if (it.rawModelOutput != null) put("rawModelOutput", it.rawModelOutput)
+                put("latencyMs", it.latencyMs)
             }
         } ?: org.json.JSONObject.NULL)
 
@@ -180,8 +186,11 @@ data class AgentExecutionTrace(
                 put("iteration", dec.iteration)
                 put("decisionType", dec.decisionType.name)
                 if (dec.toolId != null) put("toolId", dec.toolId)
+                if (dec.arguments.isNotEmpty()) put("arguments", org.json.JSONObject(dec.arguments))
                 if (dec.proposedAction != null) put("proposedAction", dec.proposedAction)
                 if (dec.note != null) put("note", dec.note)
+                if (dec.rawModelOutput != null) put("rawModelOutput", dec.rawModelOutput)
+                put("latencyMs", dec.latencyMs)
             })
         }
         root.put("subsequentDecisions", subArr)
@@ -517,7 +526,9 @@ class GuardianAgentOrchestrator(
                                 decisionType = dec.decisionType,
                                 toolId = tc.toolId,
                                 arguments = tc.arguments,
-                                toolStatus = execOut.status.name
+                                toolStatus = execOut.status.name,
+                                rawModelOutput = modelResp.rawOutput.take(1024),
+                                latencyMs = modelResp.latencyMs
                             )
                         )
                     }
@@ -525,7 +536,13 @@ class GuardianAgentOrchestrator(
                     AgentDecisionType.REQUEST_CLARIFICATION -> {
                         finalModelDecision = dec
                         iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.clarificationQuestion)
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                note = dec.clarificationQuestion,
+                                rawModelOutput = modelResp.rawOutput.take(1024),
+                                latencyMs = modelResp.latencyMs
+                            )
                         )
                         completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
                         break
@@ -534,7 +551,13 @@ class GuardianAgentOrchestrator(
                     AgentDecisionType.ABSTAIN -> {
                         finalModelDecision = dec
                         iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.abstainReason)
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                note = dec.abstainReason,
+                                rawModelOutput = modelResp.rawOutput.take(1024),
+                                latencyMs = modelResp.latencyMs
+                            )
                         )
                         completionStatus = LoopCompletionStatus.ABSTAINED
                         break
@@ -543,13 +566,29 @@ class GuardianAgentOrchestrator(
                     AgentDecisionType.STOP_INVESTIGATION -> {
                         finalModelDecision = dec
                         iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType)
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                rawModelOutput = modelResp.rawOutput.take(1024),
+                                latencyMs = modelResp.latencyMs
+                            )
                         )
                         completionStatus = LoopCompletionStatus.STOPPED_BY_PLANNER
                         break
                     }
 
                     AgentDecisionType.FINAL_ASSESSMENT -> {
+                        val uninspectedHttpUrls = discoveredUrlsInitial.filter { it.startsWith("http", ignoreCase = true) }
+                        if (modelClient.capability.originClassification == com.susagi.agent.contracts.ModelOriginClassification.REMOTE_REFERENCE &&
+                            uninspectedHttpUrls.isNotEmpty() &&
+                            callsExecuted.none { it.toolId in setOf("inspect_url", "analyze_domain") } &&
+                            reflectionRetries < config.maxReflectionCorrections &&
+                            iteration < config.maxIterations
+                        ) {
+                            reflectionRetries++
+                            retryFeedback = "Embedded URL (${uninspectedHttpUrls.first()}) has not been inspected yet. Call inspect_url before issuing FINAL_ASSESSMENT."
+                            continue
+                        }
                         val claimedRisk = when {
                             dec.threatCategories.isEmpty() && dec.proposedProtectiveAction.isNullOrBlank() -> Risk.LOW
                             else -> Risk.HIGH
@@ -603,7 +642,9 @@ class GuardianAgentOrchestrator(
                             IterationDecisionRecord(
                                 iteration = iteration,
                                 decisionType = dec.decisionType,
-                                proposedAction = dec.proposedProtectiveAction
+                                proposedAction = dec.proposedProtectiveAction,
+                                rawModelOutput = modelResp.rawOutput.take(1024),
+                                latencyMs = modelResp.latencyMs
                             )
                         )
                         completionStatus = LoopCompletionStatus.COMPLETED

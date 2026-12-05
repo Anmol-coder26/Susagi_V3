@@ -209,6 +209,76 @@ fun SuSagiAssistantScreen(
         )
     }
 
+    val recentRuntimeTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
+    val renderedIncidentIds = remember { mutableSetOf<String>() }
+
+    LaunchedEffect(recentRuntimeTraces) {
+        for (trace in recentRuntimeTraces.asReversed()) {
+            if (renderedIncidentIds.add(trace.incidentId)) {
+                val runtimeSnapshot = com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.value
+                val destRec = trace.destinationRecords.firstOrNull()
+                val authStatus = destRec?.authorization?.takeIf { !it.authorized }?.reason
+                    ?: trace.communicationAuthorization?.reason
+                    ?: destRec?.authorization?.reason
+                    ?: "NO_ACTION_PROPOSED"
+                val execOutcome = trace.communicationExecutionOutcome?.let {
+                    "${it.actionType.name}: rtc=${it.rtcMediaStatus.name} sms=${it.smsDeliveryState.name}"
+                } ?: destRec?.let { "${it.state.name} (${it.details})" }
+                    ?: "NO_EXTERNAL_ACTION_EXECUTED"
+                val proposedAct = trace.proposedProtectiveAction
+                    ?: destRec?.authorization?.boundActionType?.name
+                    ?: trace.canonicalAssessment.recommendedProtectiveAction.name
+                val decisionChain = if (trace.iterationDecisions.isNotEmpty()) {
+                    trace.iterationDecisions.joinToString(" -> ") { d ->
+                        "${d.iteration}:${d.toolId ?: d.decisionType.name}"
+                    }
+                } else {
+                    "DETERMINISTIC_FAST_SCREEN"
+                }
+                val tierBadge = buildString {
+                    append(runtimeSnapshot.capabilityTierLabel.name)
+                    if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
+                    append(" | ").append(runtimeSnapshot.commsServicesStatus)
+                }
+                messages.add(
+                    AssistantMessage(
+                        isUser = true,
+                        text = "🛡️ [SGI Investigation (${trace.observation.inputChannel.name})]\n${trace.observation.rawContent.take(160)}"
+                    )
+                )
+                messages.add(
+                    AssistantMessage(
+                        isUser = false,
+                        isToolResult = true,
+                        toolName = "SGI Agent (${trace.completionStatus.name})",
+                        text = trace.finalExplanation,
+                        threatCategory = trace.canonicalAssessment.threatCategory,
+                        riskBand = trace.canonicalAssessment.riskBand.name,
+                        evidence = trace.canonicalAssessment.detectedEvidence,
+                        agentTrace = AgentObservabilitySnapshot(
+                            observationPreview = trace.observation.rawContent.take(120),
+                            investigationStatus = trace.completionStatus.name,
+                            capabilityTierSummary = tierBadge,
+                            decisionChainSummary = decisionChain,
+                            toolsExecuted = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
+                                "${c.toolId}(${c.arguments.entries.joinToString { "${it.key}=${it.value.take(32)}" }}) -> ${r.status.name}"
+                            },
+                            evidenceItems = trace.registeredEvidence.take(4).map { "${it.evidenceId}: ${it.description}" },
+                            uncertaintySummary = trace.canonicalAssessment.inspectionLimitations.firstOrNull() ?: "Research mode verification.",
+                            proposedAction = proposedAct,
+                            authorizationStatus = authStatus,
+                            executionOutcome = execOutcome,
+                            modelIdentityAndAvailability = "${trace.aiModelUsed} | ${trace.inferenceStatus.name}"
+                        )
+                    )
+                )
+                if (messages.isNotEmpty()) {
+                    runCatching { listState.scrollToItem(messages.lastIndex) }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             capabilityController.refreshCapabilityState()
@@ -344,7 +414,8 @@ fun SuSagiAssistantScreen(
                 "${c.toolId}($argsPreview) -> ${r.status.name}"
             }
             val destRec = trace.destinationRecords.firstOrNull()
-            val authStatus = trace.communicationAuthorization?.reason
+            val authStatus = destRec?.authorization?.takeIf { !it.authorized }?.reason
+                ?: trace.communicationAuthorization?.reason
                 ?: destRec?.authorization?.reason
                 ?: "NO_ACTION_PROPOSED"
             val execOutcome = trace.communicationExecutionOutcome?.let {

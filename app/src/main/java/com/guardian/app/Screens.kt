@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -290,13 +291,17 @@ fun HomeScreen(
     var showApkRiskScreen by remember { mutableStateOf(false) }
     var showVoiceClipScreen by remember { mutableStateOf(false) }
     var showOfflineDemoScreen by remember { mutableStateOf(false) }
+    val autoOpenAssistant by com.susagi.agent.orchestration.SgiGuardianRuntime.assistantAutoOpenRequested.collectAsState()
     var showAssistantScreen by remember { mutableStateOf(false) }
     var showModelManagerScreen by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
 
-    if (showAssistantScreen) {
+    if (showAssistantScreen || autoOpenAssistant) {
         com.susagi.ui.assistant.SuSagiAssistantScreen(
-            onBack = { showAssistantScreen = false },
+            onBack = {
+                showAssistantScreen = false
+                com.susagi.agent.orchestration.SgiGuardianRuntime.setAssistantAutoOpenForUi(false)
+            },
             onOpenModelManager = { showModelManagerScreen = true }
         )
         return

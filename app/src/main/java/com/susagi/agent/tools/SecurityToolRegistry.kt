@@ -34,7 +34,8 @@ class SecurityToolRegistry(
     private val knowledgeRetriever: CybersecKnowledgeRetriever = CybersecKnowledgeRetriever(),
     private val historyStore: IncidentHistoryStore? = null,
     private val memorySystem: SgiMemorySystem? = null,
-    private val toolFailureHook: ((toolId: String) -> String?)? = null
+    private val toolFailureHook: ((toolId: String) -> String?)? = null,
+    private val customToolResultOverride: ((call: ToolCall, evidenceCounterStart: Int) -> ToolResult?)? = null
 ) {
     private val ssrfHosts = setOf("localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1")
     private val shellDanger = Regex("""(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\||\.\.[/\\])""")
@@ -146,6 +147,11 @@ class SecurityToolRegistry(
                 observedRiskBand = Risk.UNKNOWN,
                 limitations = listOf("Tool execution blocked by schema/security validator."),
                 error = check.error
+            )
+        }
+        customToolResultOverride?.invoke(call, evidenceCounterStart)?.let { overridden ->
+            return overridden.copy(
+                facts = overridden.facts + ("fixtureMode" to (overridden.facts["fixtureMode"] ?: "CONTROLLED_COUNTERFACTUAL_FIXTURE"))
             )
         }
         val injectedError = toolFailureHook?.invoke(call.toolId)

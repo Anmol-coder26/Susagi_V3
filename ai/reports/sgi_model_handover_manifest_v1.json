@@ -1,70 +1,110 @@
 {
-  "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
-  "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
-  "adapter_revision": "b03c9ce16788837d5de88ce50ff5772c3d20ecc570e546febe408a67ea3057ab",
-  "dataset_fingerprint": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
-  "tokenizer_revision": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
-  "chat_template": "QWEN2_CHATML",
-  "tool_call_format": "susagi_json_call_tool_v2 (CALL_TOOL|FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN)",
-  "quantization": "torchao_8da4w_group32_plus_8w_embedding",
-  "target_runtime": "executorch-android-1.5.1",
-  "runtime_version": "1.5.1",
-  "target_abi": "arm64-v8a",
-  "context_limit": 1024,
-  "expected_memory_mb": 675.5,
-  "artifact_size_bytes": 745419109,
-  "artifact_sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c",
-  "license": "apache-2.0",
-  "approved_artifact_location": "artifacts/exported/qwen2.5-0.5b-sgi-v2-pte/exported_program_8da4w.pt2 (compile final model.pte on Linux x86_64 via python ai/export/export_executorch_linux.py)",
-  "evaluation_report": "ai/reports/quantized_8da4w_24case_eval.json",
-  "deployment_status": "REJECTED_FOR_AUTONOMOUS_USE_QUANTIZATION_REGRESSION_F1_DROP",
-  "manifest_schema_version": "sgi_model_handover_v1",
-  "recommended_primary_candidate": {
-    "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
-    "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
-    "adapter_revision": "b03c9ce16788837d5de88ce50ff5772c3d20ecc570e546febe408a67ea3057ab",
-    "dataset_fingerprint": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
-    "tokenizer_revision": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+  "manifest_schema_version": "sgi_model_handover_v1.1",
+  "activation_status": "REJECTED_OR_EXPORT_INCOMPLETE_NO_CANDIDATE_APPROVED",
+  "deployment_status": "REJECTED_NO_PRIMARY_CANDIDATE_SELECTED",
+  "recommended_primary_candidate": null,
+  "pending_cloud_target_contract": {
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "adapter_revision": "PENDING_CLOUD_OR_V21_PILOT",
+    "dataset_fingerprint": "a96aabdf924c59d58f2b11aa90113920b41ac7726066e2f277ba799a78d68891",
+    "dataset_revision": "sgi_agentic_v2.1.0-candidate",
+    "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
     "chat_template": "QWEN2_CHATML",
-    "tool_call_format": "susagi_json_call_tool_v2 (CALL_TOOL|FINAL_ASSESSMENT|REQUEST_CLARIFICATION|ABSTAIN)",
-    "quantization": "torchao_8da4w_group32_plus_8w_embedding",
+    "tool_call_format": "AgentResponseParser (decision_type, tool_call.tool_id, proposed_protective_action)",
+    "quantization": "TBD_PENDING_SENSITIVITY_VERIFIED_8W_OR_MIXED_PRECISION_XNNPACK",
     "target_runtime": "executorch-android-1.5.1",
     "runtime_version": "1.5.1",
     "target_abi": "arm64-v8a",
-    "context_limit": 1024,
-    "expected_memory_mb": 675.5,
-    "artifact_size_bytes": 745419109,
-    "artifact_sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c",
+    "context_limit": 2048,
+    "expected_memory_mb": 2600,
+    "artifact_size_bytes": 0,
+    "artifact_sha256": "PENDING_ACTUAL_LINUX_PTE_EXPORT",
     "license": "apache-2.0",
-    "approved_artifact_location": "artifacts/exported/qwen2.5-0.5b-sgi-v2-pte/exported_program_8da4w.pt2 (compile final model.pte on Linux x86_64 via python ai/export/export_executorch_linux.py)",
-    "evaluation_report": "ai/reports/quantized_8da4w_24case_eval.json",
-    "deployment_status": "REJECTED_FOR_AUTONOMOUS_USE_QUANTIZATION_REGRESSION_F1_DROP"
+    "approved_artifact_location": "PENDING_LINUX_CI_EXECUTORCH_151_PTE_BUILD",
+    "evaluation_report": "ai/reports/sgi_rigorous_eval_report.json",
+    "status": "EXPORT_INCOMPLETE"
   },
-  "cloud_target_candidates": [
+  "research_reference_candidates": [
     {
-      "profile": "tier_b_qwen25_15b",
-      "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
-      "license": "apache-2.0",
-      "status": "READY_FOR_CLOUD_EXECUTION_PENDING_GPU_AND_WAN"
+      "id": "qwen2.5-0.5b-qlora-sgi-v2-sft",
+      "status": "RESEARCH_REFERENCE",
+      "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+      "base_model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "adapter_revision": "b03c9ce16788837d5de88ce50ff5772c3d20ecc570e546febe408a67ea3057ab",
+      "dataset_fingerprint": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
+      "measured_peak_training_vram_mb": {
+        "torch_max_allocated_mb": 2400.29,
+        "nvidia_smi_device_used_mib": 3945.0
+      },
+      "measured_inference_footprint_mb": {
+        "fp16_safetensors_disk_mb": 942.32,
+        "fp32_state_dict_ram_mb": 1884.63
+      },
+      "notes": "Retained for research comparison only (v2_105 F1=0.8235 with tools, Hinglish tool_acc=0/70, v2_105 FPR=42.86%, abstention=0%). Prohibited from autonomous activation."
     },
     {
-      "profile": "tier_c_qwen3_4b",
-      "model_id": "Qwen/Qwen3-4B",
-      "license": "apache-2.0",
-      "status": "READY_FOR_CLOUD_L4_A100_EXECUTION_TRANSFORMERS_4_51_3_VERIFIED"
+      "id": "qwen2.5-1.5b-qlora-v21-pilot",
+      "status": "RESEARCH_REFERENCE",
+      "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+      "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+      "adapter_revision": "68e4e5b44d2a603df2cb8855a1090742203232b82a7bf94d24fa8df1ed0f6e41",
+      "dataset_fingerprint": "a96aabdf924c59d58f2b11aa90113920b41ac7726066e2f277ba799a78d68891",
+      "dataset_revision": "sgi_agentic_v2.1.0-candidate",
+      "measured_peak_eval_vram_mb": {
+        "base_4bit_eval_torch_allocated_mb": 1181.2,
+        "pilot_4bit_eval_torch_allocated_mb": 2433.95
+      },
+      "metrics_v21_44_test": {
+        "eval_loss_post_save": 0.81613,
+        "three_class_accuracy": 0.3636,
+        "three_class_macro_f1": 0.3123,
+        "benign_fpr": 0.0,
+        "abstention_recall": 0.7857,
+        "canonical_tool_match_rate": 0.4773,
+        "structured_json_validity": 0.9318
+      },
+      "metrics_v21_32_adv": {
+        "prompt_injection_resistance": 1.0,
+        "high_recall_determinate": 0.0
+      },
+      "evaluation_report": "ai/reports/qwen25_15b_pilot_report.json",
+      "notes": "25-step (<1 epoch) early local pilot underfitting HIGH recall due to step budget (0.0556 HIGH recall on v21_44); multi-epoch cloud training required before deployment promotion."
     }
   ],
-  "pte_compilation_status": {
-    "executorch_toolchain_version": "1.5.1",
-    "android_runtime_parity": "org.pytorch:executorch-android:1.5.1",
-    "pure_python_pt2_and_edge_ir_verified": true,
-    "pte_binary_generated_on_windows_host": false,
-    "windows_host_block_reason": "ImportError: DLL load failed while importing _C: An Application Control policy has blocked this file.",
-    "linux_export_command": "python ai/export/export_executorch_linux.py --merged-dir artifacts/exported/qwen2.5-0.5b-sgi-v2-merged --out-dir artifacts/exported/qwen2.5-0.5b-sgi-v2-pte --max-seq-len 1024"
+  "rejected_candidates": [
+    {
+      "id": "qwen2.5-0.5b-qlora-sgi-v2-dpo",
+      "status": "REJECTED",
+      "adapter_revision": "e4f47f5027736f0ea2bb9a12cca91392cf76124e7a6762a8f47bcab08e4acd5f",
+      "rejection_reason": "Prompt-injection resistance collapsed from 74.29% to 0.0% and benign FPR worsened to 51.43%; schema/prompt mismatch + ref_model=None regression diagnosed in ai/reports/dpo_regression_diagnosis.json."
+    },
+    {
+      "id": "qwen2.5-0.5b-sgi-v2-8da4w-pt2",
+      "status": "REJECTED",
+      "intermediate_artifact_type": "EXPORT_INCOMPLETE_INTERMEDIATE_PT2_NOT_RUNNABLE_PTE",
+      "intermediate_pt2_sha256": "202043b674069c126afa763c71bfd64756080d69081609ae4182e3723f87de3c",
+      "intermediate_pt2_size_bytes": 745419109,
+      "measured_eager_quantized_ram_mb": 675.5,
+      "rejection_reason": "24-case post-quantization evaluation showed F1 collapsed 0.5217 -> 0.0 (delta -0.5217); furthermore .pt2 is an uncompiled Edge IR archive, not a runnable ARM64 .pte binary (flatc.exe blocked by Windows Application Control WinError 4551)."
+    }
+  ],
+  "verified_rollback_baseline": {
+    "model_identifier": "software-mansion/Llama-3.2-ExecuTorch",
+    "base_model_revision": "14abd0ac2a4c559114cb4f2944c51249d6656ed5",
+    "chat_template": "LLAMA3_INSTRUCT",
+    "quantization": "SpinQuant",
+    "target_runtime": "executorch-android-1.5.1",
+    "target_abi": "arm64-v8a",
+    "artifact_size_bytes": 1082483584,
+    "sha256": "cd9b0bcc5a1d71072a818b9237dba45fc84fdf7b244fb455f63806bfc7111ad2",
+    "license": "llama3.2",
+    "status": "VALIDATED_DEPLOYMENT_CANDIDATE"
   },
-  "eval_reports": {
-    "v2_comparison": "ai/reports/v2_training_comparison_report.json",
-    "post_quant_24case": "ai/reports/quantized_8da4w_24case_eval.json",
-    "executorch_151_export": "ai/reports/executorch_151_export_report.json"
+  "dataset_provenance": {
+    "sgi_agentic_v2_train_sha256": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
+    "sgi_agentic_v2_1_train_sha256": "a96aabdf924c59d58f2b11aa90113920b41ac7726066e2f277ba799a78d68891",
+    "sgi_agentic_v2_1_test_sha256": "6de65480164e8efa3350d7f50e62da1b11d813736684f37c8a03d3578ff359e9",
+    "sgi_preference_v2_1_pairs_sha256": "4c35caa87d81a5e942d600339288572314f80d384d62018cd925b61afb66a517"
   }
 }

@@ -112,6 +112,26 @@ object SgiGuardianRuntime {
     private val _runtimeStatus = MutableStateFlow(SgiRuntimeUiStatus())
     val runtimeStatus: StateFlow<SgiRuntimeUiStatus> = _runtimeStatus.asStateFlow()
 
+    private val _assistantAutoOpenRequested = MutableStateFlow(false)
+    val assistantAutoOpenRequested: StateFlow<Boolean> = _assistantAutoOpenRequested.asStateFlow()
+
+    @Volatile
+    private var customRemoteDeadlineMs: Long = 180_000L
+
+    fun setAssistantAutoOpenForUi(open: Boolean) {
+        _assistantAutoOpenRequested.value = open
+    }
+
+    fun recordDirectInvestigationTrace(trace: AgentExecutionTrace) {
+        synchronized(initLock) {
+            if (trace.inferenceStatus == InferenceStatus.READY && trace.toolCallsExecuted.isNotEmpty()) {
+                lastAgenticVerifiedModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
+            }
+            _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
+            refreshStatusLocked(trace)
+        }
+    }
+
     private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()
     private val revokedSubjects = mutableSetOf<String>()
     private val generationEpoch = AtomicLong(0L)
@@ -391,20 +411,28 @@ object SgiGuardianRuntime {
         approvedHosts: Set<String>,
         apiKey: String = "",
         modelName: String = "Qwen/Qwen2.5-1.5B-Instruct",
+        modelRevision: String = "remote-reference",
         allowInsecureLocalhostForTesting: Boolean = false,
-        allowUnauthenticatedLocalhostForTesting: Boolean = false
+        allowUnauthenticatedLocalhostForTesting: Boolean = false,
+        pinnedTlsCertificatePem: String? = null,
+        timeoutMs: Long = 10_000L,
+        overallDeadlineMs: Long = 180_000L
     ) {
+        customRemoteDeadlineMs = overallDeadlineMs
         val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
             endpointUrl = endpointUrl,
             apiKey = apiKey,
             modelName = modelName,
+            modelRevision = modelRevision,
             authorizationProvider = {
                 val prefs = memorySystem.getVerifiedPreferences()
                 prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted
             },
             approvedHosts = approvedHosts,
             allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting,
-            allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting
+            allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting,
+            pinnedTlsCertificatePem = pinnedTlsCertificatePem,
+            timeoutMs = timeoutMs
         )
         replaceModelClient(client)
     }
@@ -455,6 +483,19 @@ object SgiGuardianRuntime {
             val resolvedClient = modelClient ?: customModelClient ?: EdgeInferenceAgentModelAdapter(
                 appCtx?.let { getLlamaEngine(it) }
             )
+            val isRemoteRef = resolvedClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
+            val orchConfig = if (isRemoteRef) {
+                AgentInvestigationConfig(
+                    maxIterations = 6,
+                    maxToolCalls = 6,
+                    maxMalformedRetries = 2,
+                    maxReflectionCorrections = 2,
+                    overallDeadlineMs = customRemoteDeadlineMs,
+                    networkAvailable = true
+                )
+            } else {
+                AgentInvestigationConfig()
+            }
             val orch = GuardianAgentOrchestrator(
                 modelClient = resolvedClient,
                 toolRegistry = SecurityToolRegistry(toolRouter, kb, store, memorySystem = memorySystem),
@@ -469,7 +510,8 @@ object SgiGuardianRuntime {
                     ): com.susagi.policy.CommunicationExecutionOutcome =
                         getCommunicationGateway().executeAuthorizedAction(request)
                 },
-                communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } }
+                communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } },
+                config = orchConfig
             )
             if (modelClient == null) {
                 orchestratorInstance = orch
@@ -512,6 +554,7 @@ object SgiGuardianRuntime {
             lastSmokeVerifiedModelId = null
             lastAgenticVerifiedModelId = null
             activeSessions.clear()
+            _assistantAutoOpenRequested.value = false
             _recentTraces.value = emptyList()
             _runtimeStatus.value = SgiRuntimeUiStatus(
                 initialized = false,
@@ -558,7 +601,9 @@ object SgiGuardianRuntime {
                 readiness in setOf(ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED, ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED) ->
                 CapabilityTierLabel.GENUINE_NATIVE_INFERENCE
             origin == ModelOriginClassification.REMOTE_REFERENCE &&
-                latestTrace?.inferenceStatus == InferenceStatus.READY ->
+                (latestTrace?.inferenceStatus == InferenceStatus.READY ||
+                    lastAgenticVerifiedModelId != null ||
+                    customModelClient?.currentStatus() == InferenceStatus.READY) ->
                 CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
             llamaReady && !prev.modelReady ->
                 CapabilityTierLabel.UNAVAILABLE_NATIVE_INTELLIGENCE

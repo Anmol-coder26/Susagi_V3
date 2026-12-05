@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""
+Authenticated HTTPS Reference Inference Runtime (Directive 024 §2 / Harsh Directive 007 bridge).
+
+Security & Epistemic Guarantees:
+- Loads genuine HuggingFace causal LM weights (default: Qwen/Qwen2.5-1.5B-Instruct) on CPU/GPU.
+- Binds strictly to loopback (127.0.0.1) by default; refuses unauthenticated startup.
+- Enforces constant-time Bearer token check (`hmac.compare_digest`) on ALL endpoints (401 on mismatch).
+- Generates ephemeral 2048-bit RSA X.509 TLS certificate (`SAN: IP:127.0.0.1, DNS:localhost`) at startup
+  so Android `RemoteReferenceAgentModelClient` connects over real TLS HTTPS with certificate pinning.
+- Zero scripted responses: every token is produced by `model.generate(...)` over the model's weights.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hmac
+import ipaddress
+import json
+import os
+import ssl
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+
+def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "SuSagi Research Ephemeral CA"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1"),
+        ]
+    )
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(hours=12))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                    x509.DNSName("localhost"),
+                ]
+            ),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+
+    cert_out_path.parent.mkdir(parents=True, exist_ok=True)
+    cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
+    cert_out_path.write_bytes(cert_bytes)
+
+    fd, key_tmp = tempfile.mkstemp(prefix="susagi_ephemeral_tls_", suffix=".key")
+    os.close(fd)
+    key_path = Path(key_tmp)
+    try:
+        os.chmod(key_path, 0o600)
+    except OSError:
+        pass
+    key_bytes = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    key_path.write_bytes(key_bytes)
+    return cert_out_path, key_path
+
+
+def is_balanced_json_complete(text: str) -> bool:
+    start = text.find("{")
+    if start == -1:
+        return False
+    depth = 0
+    in_str = False
+    esc = False
+    for ch in text[start:]:
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if not in_str:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return True
+    return False
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="SuSagi Authenticated HTTPS Reference Inference Server")
+    parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
+    parser.add_argument("--cert-out", required=True, help="Output path for ephemeral public X.509 cert")
+    parser.add_argument("--telemetry-out", required=True, help="Output path for sanitized inference telemetry JSON")
+    parser.add_argument("--ready-file", default="", help="Optional marker file written once HTTPS socket is listening")
+    parser.add_argument("--max-new-tokens", type=int, default=180)
+    parser.add_argument("--threads", type=int, default=4)
+    args = parser.parse_args()
+
+    if args.host not in ("127.0.0.1", "localhost"):
+        raise SystemExit(f"Refusing non-loopback bind host '{args.host}' for research reference server.")
+
+    expected_token = os.environ.get(args.bearer_token_env, "").strip()
+    if len(expected_token) < 16:
+        raise SystemExit(
+            f"Refusing unauthenticated startup: env var {args.bearer_token_env} missing or shorter than 16 chars."
+        )
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer, StoppingCriteria, StoppingCriteriaList
+
+    torch.set_num_threads(max(1, args.threads))
+    load_t0 = time.time()
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id)
+    has_avx512_bf16 = False
+    try:
+        if Path("/proc/cpuinfo").is_file():
+            has_avx512_bf16 = "avx512_bf16" in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        has_avx512_bf16 = False
+    if torch.cuda.is_available():
+        dtype = torch.float16
+        device = "cuda"
+    elif has_avx512_bf16:
+        dtype = torch.bfloat16
+        device = "cpu"
+    else:
+        dtype = torch.float32
+        device = "cpu"
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model_id,
+        torch_dtype=dtype,
+        low_cpu_mem_usage=True,
+    ).to(device)
+    model.eval()
+    load_sec = round(time.time() - load_t0, 2)
+
+    model_revision = getattr(model.config, "_commit_hash", None) or "hf-resolved"
+    cert_path, key_path = generate_ephemeral_tls_files(Path(args.cert_out))
+    telemetry_path = Path(args.telemetry_out)
+    telemetry_path.parent.mkdir(parents=True, exist_ok=True)
+
+    infer_lock = threading.Lock()
+    telemetry_records: list[dict[str, Any]] = []
+
+    class BalancedJsonStopper(StoppingCriteria):
+        def __init__(self, prompt_len: int) -> None:
+            super().__init__()
+            self.prompt_len = prompt_len
+
+        def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kwargs: Any) -> bool:
+            gen_ids = input_ids[0, self.prompt_len :]
+            if gen_ids.numel() < 12:
+                return False
+            decoded = tokenizer.decode(gen_ids, skip_special_tokens=True)
+            return is_balanced_json_complete(decoded)
+
+    def write_telemetry() -> None:
+        payload = {
+            "model_id": args.model_id,
+            "model_revision": model_revision,
+            "device": device,
+            "dtype": str(dtype),
+            "model_load_seconds": load_sec,
+            "requests_served": len(telemetry_records),
+            "calls": telemetry_records,
+        }
+        telemetry_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    write_telemetry()
+
+    class ReferenceHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *log_args: Any) -> None:
+            # Suppress raw HTTP access logging to avoid leaking headers/paths
+            return
+
+        def _check_auth(self) -> bool:
+            auth_hdr = self.headers.get("Authorization", "")
+            if not auth_hdr.startswith("Bearer "):
+                return False
+            supplied = auth_hdr[len("Bearer ") :].strip()
+            return hmac.compare_digest(supplied, expected_token)
+
+        def _send_json(self, status_code: int, obj: dict[str, Any]) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status_code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if not self._check_auth():
+                self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
+                return
+            if self.path == "/v1/health":
+                self._send_json(
+                    200,
+                    {
+                        "status": "ready",
+                        "model_id": args.model_id,
+                        "model_revision": model_revision,
+                        "device": device,
+                        "dtype": str(dtype),
+                        "requests_served": len(telemetry_records),
+                    },
+                )
+            else:
+                self._send_json(404, {"error": "NOT_FOUND"})
+
+        def do_POST(self) -> None:
+            if not self._check_auth():
+                self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
+                return
+            if self.path != "/v1/chat/completions":
+                self._send_json(404, {"error": "NOT_FOUND"})
+                return
+
+            try:
+                content_len = int(self.headers.get("Content-Length", "0"))
+                if content_len <= 0 or content_len > 65536:
+                    self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                    return
+                body = self.rfile.read(content_len).decode("utf-8")
+                req_json = json.loads(body)
+                messages = req_json.get("messages", [])
+                if not isinstance(messages, list) or not messages:
+                    self._send_json(400, {"error": "MESSAGES_REQUIRED"})
+                    return
+
+                with infer_lock:
+                    t0 = time.time()
+                    prompt_text = tokenizer.apply_chat_template(
+                        messages,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                    )
+                    inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
+                    prompt_len = int(inputs["input_ids"].shape[1])
+                    stopper = StoppingCriteriaList([BalancedJsonStopper(prompt_len)])
+                    with torch.no_grad():
+                        out_ids = model.generate(
+                            **inputs,
+                            max_new_tokens=args.max_new_tokens,
+                            do_sample=False,
+                            use_cache=True,
+                            pad_token_id=tokenizer.eos_token_id,
+                            stopping_criteria=stopper,
+                        )
+                    gen_ids = out_ids[0, prompt_len:]
+                    completion_tokens = int(gen_ids.shape[0])
+                    reply_text = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+                    elapsed_ms = round((time.time() - t0) * 1000.0, 1)
+
+                    telemetry_records.append(
+                        {
+                            "call_index": len(telemetry_records) + 1,
+                            "prompt_tokens": prompt_len,
+                            "completion_tokens": completion_tokens,
+                            "latency_ms": elapsed_ms,
+                            "generated_output": reply_text,
+                        }
+                    )
+                    write_telemetry()
+
+                self._send_json(
+                    200,
+                    {
+                        "id": f"sgi-ref-{len(telemetry_records)}",
+                        "object": "chat.completion",
+                        "model": args.model_id,
+                        "model_revision": model_revision,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": reply_text},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {
+                            "prompt_tokens": prompt_len,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": prompt_len + completion_tokens,
+                        },
+                    },
+                )
+            except Exception as exc:
+                self._send_json(500, {"error": f"INFERENCE_ERROR:{type(exc).__name__}"})
+
+    httpd = ThreadingHTTPServer((args.host, args.port), ReferenceHandler)
+    ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ssl_ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    httpd.socket = ssl_ctx.wrap_socket(httpd.socket, server_side=True)
+
+    if args.ready_file:
+        Path(args.ready_file).write_text(
+            json.dumps(
+                {
+                    "endpoint": f"https://{args.host}:{args.port}/v1/chat/completions",
+                    "health": f"https://{args.host}:{args.port}/v1/health",
+                    "model_id": args.model_id,
+                    "model_revision": model_revision,
+                    "load_seconds": load_sec,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    try:
+        httpd.serve_forever()
+    finally:
+        try:
+            key_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    main()
