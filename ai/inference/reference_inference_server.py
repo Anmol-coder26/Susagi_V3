@@ -99,29 +99,48 @@ def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
 
 
 def is_balanced_json_complete(text: str) -> bool:
-    start = text.find("{")
-    if start == -1:
-        return False
-    depth = 0
-    in_str = False
-    esc = False
-    for ch in text[start:]:
-        if esc:
-            esc = False
-            continue
-        if ch == "\\" and in_str:
-            esc = True
-            continue
-        if ch == '"':
-            in_str = not in_str
-            continue
-        if not in_str:
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return True
+    idx = text.find("{")
+    while idx != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for pos in range(idx, len(text)):
+            ch = text[pos]
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if not in_str:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        candidate = text[idx : pos + 1]
+                        try:
+                            parsed = json.loads(candidate)
+                            if isinstance(parsed, dict) and any(
+                                k in parsed
+                                for k in (
+                                    "decision_type",
+                                    "decision",
+                                    "tool_id",
+                                    "tool_name",
+                                    "name",
+                                    "tool_call",
+                                    "function",
+                                )
+                            ):
+                                return True
+                        except Exception:
+                            pass
+                        break
+        idx = text.find("{", idx + 1)
     return False
 
 
