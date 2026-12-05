@@ -151,13 +151,17 @@ data class ModelHandoverManifest(
     val approvedProvisioningUrl: String,
     val fallbackBaselineModelId: String = ModelManifest.LLAMA_3_2_1B_SPINQUANT.profileId,
     val runtimeVersion: String = "1.5.1",
-    val evaluationReport: String = ""
+    val evaluationReport: String = "",
+    val deploymentStatus: String = "UNSPECIFIED"
 ) {
     fun supportsRuntime(runtime: String, abi: String): Boolean {
         return targetRuntime.equals(runtime, ignoreCase = true) &&
             targetAbi.equals(abi, ignoreCase = true) &&
             sha256.length == 64 &&
-            artifactSizeBytes > 0L
+            artifactSizeBytes > 0L &&
+            !deploymentStatus.contains("REJECTED", ignoreCase = true) &&
+            !deploymentStatus.contains("EXPORT_INCOMPLETE", ignoreCase = true) &&
+            !deploymentStatus.contains("RESEARCH_REFERENCE", ignoreCase = true)
     }
 }
 
@@ -416,10 +420,14 @@ object AgentResponseParser {
 
             if (decisionType == AgentDecisionType.CALL_TOOL) {
                 val toolObj = obj.optJSONObject("tool_call") ?: obj
-                val toolId = toolObj.optString("tool_id", toolObj.optString("name", "")).trim()
-                if (toolId.isBlank()) return Result.failure(IllegalArgumentException("MISSING_TOOL_ID"))
+                val rawToolId = toolObj.optString(
+                    "tool_id",
+                    toolObj.optString("tool_name", toolObj.optString("name", ""))
+                ).trim()
+                if (rawToolId.isBlank()) return Result.failure(IllegalArgumentException("MISSING_TOOL_ID"))
+                val toolId = com.susagi.agent.tools.SecurityToolRegistry.normalizeAlias(rawToolId)
                 if (allowedTools != null && toolId !in allowedTools) {
-                    return Result.failure(IllegalArgumentException("UNKNOWN_TOOL:$toolId"))
+                    return Result.failure(IllegalArgumentException("UNKNOWN_TOOL:$rawToolId"))
                 }
                 val argsObj = toolObj.optJSONObject("arguments") ?: JSONObject()
                 val argsMap = mutableMapOf<String, String>()

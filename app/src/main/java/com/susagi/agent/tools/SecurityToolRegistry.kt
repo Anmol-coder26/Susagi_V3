@@ -115,12 +115,22 @@ class SecurityToolRegistry(
             }
         }
 
-        // Security restrictions: reject internal SSRF targets and shell/path-traversal payloads
+        // Security restrictions: reject internal SSRF targets, non-URL prose, and shell/path-traversal payloads
         if (call.toolId in setOf("inspect_url", "analyze_domain")) {
             val rawUrl = (call.arguments["url"] ?: call.arguments["url_or_host"]).orEmpty().trim()
-            val host = runCatching { URI(if ("://" in rawUrl) rawUrl else "https://$rawUrl").host?.lowercase(Locale.ROOT) }.getOrNull()
-            if (host != null && (host in ssrfHosts || host.startsWith("192.168.") || host.startsWith("10."))) {
+            if (rawUrl.any { it.isWhitespace() }) {
+                return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:CONTAINS_WHITESPACE")
+            }
+            val candidateUri = if ("://" in rawUrl) rawUrl else "https://$rawUrl"
+            val parsedUri = runCatching { URI(candidateUri) }.getOrNull()
+                ?: return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MALFORMED_SYNTAX")
+            val host = parsedUri.host?.lowercase(Locale.ROOT)
+                ?: return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MISSING_HOST")
+            if (host in ssrfHosts || host.startsWith("192.168.") || host.startsWith("10.")) {
                 return ToolValidationOutcome(false, "RESTRICTED_INTERNAL_HOST:$host")
+            }
+            if ("." !in host) {
+                return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MISSING_DOMAIN_DOT:$host")
             }
         }
         for ((k, v) in call.arguments) {
@@ -398,6 +408,20 @@ class SecurityToolRegistry(
                 status = ToolResultStatus.FAILED_OPERATION,
                 error = "UNHANDLED_TOOL:${call.toolId}"
             )
+        }
+    }
+
+    companion object {
+        private val LEGACY_TOOL_ALIASES = mapOf(
+            "retrieve_guidance" to "retrieve_security_guidance",
+            "retrieve_incidents" to "retrieve_related_incidents",
+            "get_transcript_evidence" to "retrieve_transcript_evidence",
+            "inspect_conversation" to "inspect_conversation_context"
+        )
+
+        fun normalizeAlias(rawToolId: String): String {
+            val key = rawToolId.trim()
+            return LEGACY_TOOL_ALIASES[key] ?: key
         }
     }
 

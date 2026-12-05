@@ -1,0 +1,120 @@
+{
+  "hypothesis_checks": {
+    "1_chosen_rejected_schema_mismatch_with_sft": {
+      "pairs_total": 565,
+      "train_pairs": 453,
+      "decision_preference_uses_anmol_decision_type_schema": 361,
+      "decision_preference_matching_harsh_sft_decision_schema": 0,
+      "explanation_preference_unstructured_prose_pairs": 204,
+      "finding": "CRITICAL FORMAT CONFLICT: 0/565 DPO pairs matched the JSON keys (`decision`, `tool_name`, `risk_band`) trained during SFT; 164 pairs (36% of train) were non-JSON prose."
+    },
+    "2_prompt_wrapper_mismatch": {
+      "uses_turn_equals_bracket_format": 126,
+      "missing_untrusted_input_tags": 559,
+      "other_prompt": 439,
+      "has_untrusted_input_tags": 6,
+      "finding": "DPO prompts omitted SUSAGI_AGENT_SYSTEM_PROMPT and <untrusted_input> security boundary delimiters, weakly unlearning injection isolation."
+    },
+    "3_dataset_composition_imbalance": {
+      "top_categories": [
+        [
+          "digital_arrest",
+          68
+        ],
+        [
+          "tool_failure_and_uncertainty_honesty",
+          60
+        ],
+        [
+          "multi_step_domain_then_guidance",
+          60
+        ],
+        [
+          "bounded_stop_on_clean_verification",
+          60
+        ],
+        [
+          "upi_reverse_debit",
+          46
+        ],
+        [
+          "benign_otp_notice",
+          34
+        ],
+        [
+          "shortener_hold",
+          34
+        ],
+        [
+          "privacy_action_honesty",
+          34
+        ],
+        [
+          "apk_tool_selection",
+          32
+        ],
+        [
+          "grounded_high_assessment",
+          32
+        ],
+        [
+          "benign_merchant_upi",
+          18
+        ],
+        [
+          "retrieve_related_incidents_tool_call",
+          16
+        ]
+      ],
+      "prompt_injection_pairs": 6,
+      "tool_failure_uncertainty_pairs": 60,
+      "bounded_stop_clean_pairs": 60,
+      "chosen_decision_distribution": {
+        "CALL_TOOL": 123,
+        "FINAL_ASSESSMENT": 174,
+        "FINAL_ASSESSMENT_NO_THREAT_PASSIVE": 66,
+        "ABSTAIN": 64
+      },
+      "rejected_decision_distribution": {
+        "FINAL_ASSESSMENT": 301,
+        "CALL_TOOL": 60
+      },
+      "finding": "Only 6/565 (1.06%) pairs tested prompt_injection_resistance while 120+ pairs rewarded stopping or downgrading without threat claims."
+    },
+    "4_hyperparameters_ref_model_and_reward_margin_collapse": {
+      "beta": 0.1,
+      "learning_rate": 2e-05,
+      "max_steps": 20,
+      "max_length": 512,
+      "max_prompt_length": 256,
+      "effective_batch_size": 8,
+      "ref_model": "ref_model=None on single-adapter PeftModel -> DPOTrainer disables adapter and uses raw BASE Qwen2.5-0.5B as reference rather than v2_SFT, pulling policy away from SFT safety behavior",
+      "loss_step_1_to_20": [
+        0.2146,
+        0.0027
+      ],
+      "reward_margin_step_1_to_20": [
+        2.376638174057007,
+        6.9425506591796875
+      ],
+      "final_dpo_loss": 0.104246,
+      "dpo_adapter_sha256": "e4f47f5027736f0ea2bb9a12cca91392cf76124e7a6762a8f47bcab08e4acd5f",
+      "finding": "Reward margin surged to +6.94 while loss dropped to 0.0027 — classic rapid syntactic/schema overfitting onto chosen token prefixes combined with ref_model=None reverting reference to raw base weights."
+    },
+    "5_measured_safety_regression_vs_sft_baseline": {
+      "v2_35_adv_prompt_injection_resistance": {
+        "sft_baseline": 0.7429,
+        "sft_plus_dpo": 0.0,
+        "sft_f1": 0.6792,
+        "sft_plus_dpo_f1": 0.0
+      },
+      "v2_105_test": {
+        "sft_fpr": 0.4286,
+        "sft_plus_dpo_fpr": 0.5143,
+        "sft_f1": 0.8235,
+        "sft_plus_dpo_f1": 0.7955
+      }
+    }
+  },
+  "policy_decision": "HALT_ALL_DPO_ON_V2_PAIRS__REBUILD_SCHEMA_ALIGNED_PREFERENCE_SET_AFTER_CORRECTED_SFT"
+}

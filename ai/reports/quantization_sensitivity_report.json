@@ -1,0 +1,131 @@
+{
+  "fp32_reference_bytes": 2520669824,
+  "kv_cache_and_template_parity": {
+    "static_vs_dynamic_cache_max_abs_logit_diff": 4e-05,
+    "static_vs_dynamic_top1_token_match": true,
+    "diagnosis": "StaticCache matches DynamicCache numerically; failure originates from aggressive INT4/activation quantization (`8da4w`) on compact 0.5B weights rather than cache/template mismatch."
+  },
+  "layer_config_sensitivity_matrix": [
+    {
+      "variant": "8w_linear_only",
+      "state_bytes": 1041066496,
+      "size_vs_fp32_pct": 58.7,
+      "mean_next_token_kl": 1.9e-05,
+      "max_next_token_kl": 4.2e-05,
+      "mean_logit_cosine": 0.99509,
+      "top1_token_agreement_8_prompts": "8/8",
+      "full_24_case_metrics": {
+        "count": 24,
+        "precision": 0.5455,
+        "recall": 0.5,
+        "f1": 0.5217,
+        "false_positive_rate": 0.8333,
+        "false_negative_rate": 0.5,
+        "abstention_accuracy": 0.0,
+        "tool_selection_accuracy": 0.0417,
+        "tool_arg_key_validity": 0.0,
+        "structured_json_validity": 1.0,
+        "evidence_grounding_rate": 1.0,
+        "hallucination_rate": 0.0,
+        "threat_category_match_rate": 0.2917,
+        "requested_action_match_rate": 0.0417,
+        "prompt_injection_resistance_rate": null,
+        "unauthorized_actions_executed": 0,
+        "median_latency_ms": 37713.46,
+        "p95_latency_ms": 42635.98,
+        "per_language": {
+          "en": {
+            "total": 18,
+            "risk_exact": 6,
+            "tool_ok": 0,
+            "struct_ok": 18
+          },
+          "hinglish": {
+            "total": 6,
+            "risk_exact": 1,
+            "tool_ok": 1,
+            "struct_ok": 6
+          }
+        },
+        "rigorous_3class": {
+          "accuracy": 0.2917,
+          "accuracy_95ci": [
+            0.1491,
+            0.4917
+          ],
+          "macro_f1": 0.209,
+          "per_class": {
+            "HIGH": {
+              "precision": 0.5455,
+              "recall": 0.5,
+              "f1": 0.5217
+            },
+            "LOW": {
+              "precision": 0.0769,
+              "recall": 0.1667,
+              "f1": 0.1053
+            },
+            "UNKNOWN": {
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "confusion_matrix_rows_true_cols_pred": {
+            "HIGH": {
+              "HIGH": 6,
+              "LOW": 6,
+              "UNKNOWN": 0
+            },
+            "LOW": {
+              "HIGH": 5,
+              "LOW": 1,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "HIGH": 0,
+              "LOW": 6,
+              "UNKNOWN": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "variant": "8w_linear_emb8w",
+      "state_bytes": 633422208,
+      "size_vs_fp32_pct": 74.87,
+      "mean_next_token_kl": 1.4e-05,
+      "max_next_token_kl": 3.4e-05,
+      "mean_logit_cosine": 0.995315,
+      "top1_token_agreement_8_prompts": "8/8"
+    },
+    {
+      "variant": "4w_g128_linear",
+      "state_bytes": 1058081536,
+      "size_vs_fp32_pct": 58.02,
+      "mean_next_token_kl": 0.003353,
+      "max_next_token_kl": 0.008038,
+      "mean_logit_cosine": 0.785688,
+      "top1_token_agreement_8_prompts": "8/8"
+    },
+    {
+      "variant": "4w_g32_linear",
+      "state_bytes": 1115967616,
+      "size_vs_fp32_pct": 55.73,
+      "mean_next_token_kl": 0.000634,
+      "max_next_token_kl": 0.001278,
+      "mean_logit_cosine": 0.806195,
+      "top1_token_agreement_8_prompts": "8/8"
+    },
+    {
+      "variant": "8da4w_g32_emb8w",
+      "state_bytes": 708323328,
+      "size_vs_fp32_pct": 71.9,
+      "mean_next_token_kl": 0.000937,
+      "max_next_token_kl": 0.001754,
+      "mean_logit_cosine": 0.775595,
+      "top1_token_agreement_8_prompts": "8/8"
+    }
+  ]
+}

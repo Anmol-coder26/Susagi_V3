@@ -31,11 +31,17 @@ import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.RtcInterventionAckStatus
 import com.susagi.intelligence.RtcInterventionBridge
 import com.susagi.intelligence.RtcInterventionConfirmation
+import com.susagi.policy.AlertDeliveryLifecycleState
+import com.susagi.policy.AlertPolicyConfig
 import com.susagi.policy.CommunicationActionType
 import com.susagi.policy.CommunicationExecutionRequest
+import com.susagi.policy.ConsentedTrustedRecipient
+import com.susagi.policy.HarshRtcInterventionBridgeAdapter
+import com.susagi.policy.HarshSmsTransportBridgeAdapter
 import com.susagi.policy.OutboundCallExecutionStatus
 import com.susagi.policy.RtcAndAlertGatewayAdapter
 import com.susagi.policy.RtcMediaExecutionStatus
+import com.susagi.policy.TrustedContactAlertCoordinator
 import com.susagi.safety.Risk
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -235,6 +241,23 @@ class SgiDirective20IntegrationTest {
             val badSha = ModelHandoverVerifier.verifyCandidate(readyManifest.copy(sha256 = "0".repeat(64)), tempModel, listOf("arm64-v8a"))
             assertEquals(ManifestActivationStatus.BLOCKED_CHECKSUM_MISMATCH, badSha.status)
 
+            // Rejected / export-incomplete candidates MUST fail activation even when SHA-256 and byte length match
+            val rejectedManifest = readyManifest.copy(deploymentStatus = "REJECTED_QUANTIZATION_REGRESSION")
+            val rejectedRes = ModelHandoverVerifier.verifyCandidate(rejectedManifest, tempModel, listOf("arm64-v8a"))
+            assertEquals(ManifestActivationStatus.BLOCKED_REJECTED_BY_EVAL, rejectedRes.status)
+
+            val incompletePt2 = readyManifest.copy(
+                approvedProvisioningUrl = "artifacts/exported/exported_program_8da4w.pt2",
+                deploymentStatus = "EXPORT_INCOMPLETE"
+            )
+            val incompleteRes = ModelHandoverVerifier.verifyCandidate(incompletePt2, tempModel, listOf("arm64-v8a"))
+            assertEquals(ManifestActivationStatus.BLOCKED_EXPORT_INCOMPLETE, incompleteRes.status)
+
+            // Report handover manifest with null recommended_primary_candidate MUST NOT activate
+            val reportManifest = locateRepoFile("ai/reports/sgi_model_handover_manifest_v1.json").readText()
+            val reportParsed = ModelHandoverVerifier.parseManifestJson(reportManifest).getOrThrow()
+            assertEquals(ManifestActivationStatus.BLOCKED_REJECTED_BY_EVAL, ModelHandoverVerifier.verifyCandidate(reportParsed, tempModel, listOf("arm64-v8a")).status)
+
             // Valid binary + checksum + ABI approved cleanly
             val valid = ModelHandoverVerifier.verifyCandidate(readyManifest, tempModel, listOf("arm64-v8a"))
             assertEquals(ManifestActivationStatus.VERIFIED_FOR_ACTIVATION, valid.status)
@@ -336,5 +359,90 @@ class SgiDirective20IntegrationTest {
         SgiGuardianRuntime.releaseResources()
         assertFalse(SgiGuardianRuntime.runtimeStatus.value.initialized)
         assertTrue(SgiGuardianRuntime.recentTraces.value.isEmpty())
+    }
+
+    @Test
+    fun jointBridgeConnectsAnmolGatewayAdapterToHarshRtcAndSmsAndOutboundCallExecutors() = runBlocking {
+        var manualMute = true
+        var remoteMuted = false
+        val fakeBackend = object : com.susagi.rtc.RtcSdkMediaBackend {
+            override fun currentLocalMuted(): Boolean = manualMute
+            override fun currentRemoteSubscribed(): Boolean = !remoteMuted
+            override fun currentSpeakerphone(): Boolean = false
+            override fun muteLocalAudio(muted: Boolean): Int { manualMute = muted; return 0 }
+            override fun muteAllRemoteAudio(muted: Boolean): Int { remoteMuted = muted; return 0 }
+            override fun setSpeakerphone(enabled: Boolean): Int = 0
+            override fun leaveChannel(): Int = 0
+        }
+        val rtcExecutor = com.susagi.rtc.RtcProtectiveActionExecutor(fakeBackend)
+        rtcExecutor.startSession("sess-joint-1")
+        val smsBridge = HarshSmsTransportBridgeAdapter(
+            smsTransport = object : com.guardian.app.protect.advanced.TrustedContactSmsTransport {
+                override suspend fun dispatch(
+                    request: com.guardian.app.protect.advanced.SmsDispatchRequest,
+                    bearerToken: String?
+                ) = com.guardian.app.protect.advanced.SmsDispatchResult(
+                    status = com.guardian.app.protect.advanced.DeliveryStatus.PROVIDER_ACCEPTED,
+                    idempotencyKey = request.idempotencyKey,
+                    provider = "twilio",
+                    providerMessageId = "SM-JOINT-1"
+                )
+            }
+        )
+        val alertCoord = TrustedContactAlertCoordinator(
+            config = AlertPolicyConfig(ownerOptInEnabled = true),
+            transport = smsBridge
+        )
+        val gateway = RtcAndAlertGatewayAdapter(
+            rtcBridge = HarshRtcInterventionBridgeAdapter(rtcExecutor),
+            alertCoordinator = alertCoord,
+            recipientLookup = { ConsentedTrustedRecipient("+919876543210", "Priya", verifiedConsent = true) },
+            evidenceVerifier = { _, _, ids -> "ev-1" in ids }
+        )
+        val now = System.currentTimeMillis()
+        val pauseReq = CommunicationExecutionRequest(
+            incidentId = "inc-j1",
+            sessionId = "sess-joint-1",
+            actionType = CommunicationActionType.PAUSE_CALL,
+            authorizationBinding = CentralActionAuthorization(
+                authorized = true,
+                boundRequestId = "auth-j1",
+                boundIncidentId = "inc-j1",
+                boundActionType = CentralActionType.PAUSE_CALL,
+                boundDestinationOrRecipient = "sess-joint-1",
+                reason = "GRANTED",
+                expiresAtMs = now + 60_000L
+            ),
+            evidenceReferences = listOf("ev-1"),
+            expiryMs = now + 60_000L,
+            idempotencyKey = "idemp-j-pause",
+            redactedSummary = "Digital arrest scam detected",
+            recipientOrRoomRef = "sess-joint-1"
+        )
+        val paused = gateway.executeAuthorizedAction(pauseReq)
+        assertEquals(RtcMediaExecutionStatus.CONFIRMED_PAUSED, paused.rtcMediaStatus)
+        assertTrue(remoteMuted)
+
+        val resumeReq = pauseReq.copy(
+            actionType = CommunicationActionType.RESUME_CALL,
+            idempotencyKey = "idemp-j-resume",
+            authorizationBinding = pauseReq.authorizationBinding.copy(boundActionType = CentralActionType.RESUME_CALL)
+        )
+        val resumed = gateway.executeAuthorizedAction(resumeReq)
+        assertEquals(RtcMediaExecutionStatus.CONFIRMED_RESUMED, resumed.rtcMediaStatus)
+        assertTrue("Manual pre-pause mic mute must remain muted on resume", manualMute)
+
+        val smsReq = pauseReq.copy(
+            actionType = CommunicationActionType.SEND_TRUSTED_ALERT,
+            idempotencyKey = "idemp-j-sms",
+            recipientOrRoomRef = "+919876543210",
+            authorizationBinding = pauseReq.authorizationBinding.copy(
+                boundActionType = CentralActionType.SEND_TRUSTED_ALERT,
+                boundDestinationOrRecipient = "+919876543210"
+            )
+        )
+        val smsRes = gateway.executeAuthorizedAction(smsReq)
+        assertEquals(AlertDeliveryLifecycleState.PROVIDER_ACCEPTED, smsRes.smsDeliveryState)
+        assertEquals("SM-JOINT-1", smsRes.providerReferenceId)
     }
 }

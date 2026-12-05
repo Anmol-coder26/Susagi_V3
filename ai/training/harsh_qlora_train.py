@@ -114,11 +114,11 @@ def resolve_dataset_root(explicit_root: str | None) -> Path:
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_lf_canonical(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def verify_manifests(dataset_root: Path) -> dict[str, Any]:
@@ -126,22 +126,24 @@ def verify_manifests(dataset_root: Path) -> dict[str, Any]:
     cyber_manifest = json.loads((dataset_root / "susagi_cybersec_v1" / "manifest.json").read_text(encoding="utf-8"))
     for split_name, meta in cyber_manifest["files"].items():
         fp = dataset_root / "susagi_cybersec_v1" / f"{split_name}.jsonl"
-        actual = sha256_file(fp)
-        if actual != meta["sha256"]:
-            raise ValueError(f"SHA-256 mismatch for {fp}: {actual} != {meta['sha256']}")
+        actual_raw = sha256_file(fp)
+        actual_lf = sha256_lf_canonical(fp)
+        if meta["sha256"] not in (actual_raw, actual_lf):
+            raise ValueError(f"SHA-256 mismatch for {fp}: {actual_raw} (lf={actual_lf}) != {meta['sha256']}")
     report["susagi_cybersec_v1"] = {
         "dataset_version": cyber_manifest["dataset_version"],
         "split_counts": cyber_manifest["split_counts"],
-        "manifest_sha256": sha256_file(dataset_root / "susagi_cybersec_v1" / "manifest.json"),
+        "manifest_sha256": sha256_lf_canonical(dataset_root / "susagi_cybersec_v1" / "manifest.json"),
         "verified": True,
     }
 
     ag_manifest = json.loads((dataset_root / "sgi_agentic_v1" / "manifest.json").read_text(encoding="utf-8"))
     for split_name, meta in ag_manifest["splits"].items():
         fp = dataset_root / "sgi_agentic_v1" / meta["file"]
-        actual = sha256_file(fp)
-        if actual != meta["sha256"]:
-            raise ValueError(f"SHA-256 mismatch for {fp}: {actual} != {meta['sha256']}")
+        actual_raw = sha256_file(fp)
+        actual_lf = sha256_lf_canonical(fp)
+        if meta["sha256"] not in (actual_raw, actual_lf):
+            raise ValueError(f"SHA-256 mismatch for {fp}: {actual_raw} (lf={actual_lf}) != {meta['sha256']}")
     report["sgi_agentic_v1"] = {
         "dataset_version": ag_manifest["dataset_version"],
         "splits": ag_manifest["splits"],

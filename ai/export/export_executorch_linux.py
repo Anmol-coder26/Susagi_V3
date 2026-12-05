@@ -22,6 +22,7 @@ def main() -> None:
     parser.add_argument("--merged-dir", required=True, help="Path to merged FP16 HF directory")
     parser.add_argument("--out-dir", required=True, help="Destination directory for model.pte and assets")
     parser.add_argument("--max-seq-len", type=int, default=1024)
+    parser.add_argument("--qlinear", default="8w", choices=["8w", "8da4w", "4w"], help="Quantization recipe (8w verified lossless; verify 8da4w per-model)")
     args = parser.parse_args()
 
     try:
@@ -54,9 +55,9 @@ def main() -> None:
         "--use_custom_sdpa",
         "--use_custom_kv_cache",
         "--qlinear",
-        "8da4w",
+        args.qlinear,
         "--qlinear_group_size",
-        "32",
+        "0" if args.qlinear == "8w" else "32",
         "--qembedding",
         "8w",
         "--max_seq_len",

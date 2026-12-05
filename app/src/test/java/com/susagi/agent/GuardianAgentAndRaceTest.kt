@@ -75,6 +75,21 @@ class GuardianAgentAndRaceTest {
         assertFalse(ssrf.succeeded)
         assertTrue(ssrf.error.orEmpty().contains("RESTRICTED_INTERNAL_HOST"))
 
+        // Malformed / natural-language URL prose rejected cleanly with FAILED_OPERATION and null risk (NEVER HIGH)
+        val nonUrl = registry.execute(ToolCall("c2", "inspect_url", mapOf("url" to "Mutual fund SIP document padh liya")), 0)
+        assertFalse(nonUrl.succeeded)
+        assertEquals(ToolResultStatus.FAILED_OPERATION, nonUrl.status)
+        assertEquals(null, nonUrl.observedRiskBand)
+        assertTrue(nonUrl.error.orEmpty().contains("INVALID_URL_ARGUMENT"))
+
+        // Legacy tool alias normalized at trusted parser boundary
+        val aliasParsed = AgentResponseParser.parseDecision(
+            """{"decision": "CALL_TOOL", "tool_name": "retrieve_guidance", "arguments": {"query": "digital arrest"}}""",
+            allowedTools = expectedIds
+        )
+        assertTrue(aliasParsed.isSuccess)
+        assertEquals("retrieve_security_guidance", aliasParsed.getOrThrow().toolCall?.toolId)
+
         // Precision RAG: generic word "bank branch lunch hour" must NOT return irrelevant passages
         val irrelev = CybersecKnowledgeRetriever().retrieve("What is bank branch lunch hour timing?", "en")
         assertTrue(irrelev.knowledgeOutdatedOrMissing)

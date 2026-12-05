@@ -12,7 +12,10 @@ enum class ManifestActivationStatus {
     BLOCKED_CHECKSUM_MISMATCH,
     BLOCKED_SIZE_MISMATCH,
     BLOCKED_ABI_OR_RUNTIME_INCOMPATIBLE,
-    BLOCKED_PENDING_TRAINING_EXPORT
+    BLOCKED_PENDING_TRAINING_EXPORT,
+    BLOCKED_REJECTED_BY_EVAL,
+    BLOCKED_EXPORT_INCOMPLETE,
+    RESEARCH_REFERENCE_NOT_FOR_ACTIVATION
 }
 
 data class ModelVerificationReport(
@@ -31,11 +34,41 @@ object ModelHandoverVerifier {
     const val SUPPORTED_RUNTIME = "executorch-android-1.5.1"
     const val SUPPORTED_RUNTIME_VERSION = "1.5.1"
 
-    fun parseManifestJson(rawJson: String): Result<ModelHandoverManifest> = try {
+    fun parseManifestJson(rawJson: String): Result<ModelHandoverManifest> {
+        return try {
         val root = JSONObject(rawJson)
+        if (root.has("recommended_primary_candidate") && root.isNull("recommended_primary_candidate")) {
+            return Result.success(
+                ModelHandoverManifest(
+                    modelIdentifier = "NONE_APPROVED",
+                    baseModelRevision = "",
+                    adapterRevision = "",
+                    datasetFingerprint = "",
+                    tokenizer = "",
+                    chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                    toolCallFormat = "",
+                    quantization = "",
+                    targetRuntime = SUPPORTED_RUNTIME,
+                    targetAbi = "arm64-v8a",
+                    contextLimit = 1024,
+                    expectedMemoryMb = 0,
+                    artifactSizeBytes = 0L,
+                    sha256 = "",
+                    license = "",
+                    approvedProvisioningUrl = "",
+                    runtimeVersion = SUPPORTED_RUNTIME_VERSION,
+                    evaluationReport = "",
+                    deploymentStatus = root.optString("deployment_status", "REJECTED")
+                )
+            )
+        }
         val obj = root.optJSONObject("recommended_primary_candidate") ?: root
         val chatRaw = obj.optString("chat_template", "QWEN2_CHATML").uppercase()
         val template = ModelChatTemplate.values().firstOrNull { it.name == chatRaw } ?: ModelChatTemplate.QWEN2_CHATML
+        val rawDeployStatus = obj.optString(
+            "deployment_status",
+            root.optString("deployment_status", obj.optString("status", "UNSPECIFIED"))
+        )
         Result.success(
             ModelHandoverManifest(
                 modelIdentifier = obj.optString("model_id", obj.optString("model_identifier", "")),
@@ -58,11 +91,13 @@ object ModelHandoverVerifier {
                     obj.optString("approved_provisioning_url", "")
                 ),
                 runtimeVersion = obj.optString("runtime_version", SUPPORTED_RUNTIME_VERSION),
-                evaluationReport = obj.optString("evaluation_report", "")
+                evaluationReport = obj.optString("evaluation_report", ""),
+                deploymentStatus = rawDeployStatus
             )
         )
-    } catch (e: Exception) {
-        Result.failure(IllegalArgumentException("INVALID_HANDOVER_MANIFEST:${e.message}"))
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("INVALID_HANDOVER_MANIFEST:${e.message}"))
+        }
     }
 
     fun verifyCandidate(
@@ -71,6 +106,34 @@ object ModelHandoverVerifier {
         supportedDeviceAbis: List<String> = listOf("arm64-v8a")
     ): ModelVerificationReport {
         val reasons = mutableListOf<String>()
+        val statusUpper = manifest.deploymentStatus.uppercase()
+        if (statusUpper.contains("REJECTED")) {
+            reasons.add("Candidate explicitly marked REJECTED (${manifest.deploymentStatus}); activation prohibited even if checksum matches.")
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_REJECTED_BY_EVAL,
+                manifest = manifest,
+                reasons = reasons
+            )
+        }
+        if (statusUpper.contains("RESEARCH_REFERENCE")) {
+            reasons.add("Candidate marked RESEARCH_REFERENCE only (${manifest.deploymentStatus}).")
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.RESEARCH_REFERENCE_NOT_FOR_ACTIVATION,
+                manifest = manifest,
+                reasons = reasons
+            )
+        }
+        if (statusUpper.contains("EXPORT_INCOMPLETE") ||
+            (manifest.approvedProvisioningUrl.endsWith(".pt2", ignoreCase = true) ||
+                manifest.approvedProvisioningUrl.contains(".pt2 ", ignoreCase = true))
+        ) {
+            reasons.add("Artifact is incomplete or intermediate (.pt2 rather than runnable .pte): ${manifest.deploymentStatus}.")
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_EXPORT_INCOMPLETE,
+                manifest = manifest,
+                reasons = reasons
+            )
+        }
         if (manifest.sha256.startsWith("PENDING", ignoreCase = true) ||
             manifest.adapterRevision.startsWith("PENDING", ignoreCase = true) ||
             manifest.sha256.length != 64 ||

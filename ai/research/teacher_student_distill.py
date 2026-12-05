@@ -19,17 +19,90 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-ALLOWED_DECISIONS = {"CALL_TOOL", "FINAL_ASSESSMENT", "REQUEST_CLARIFICATION", "ABSTAIN"}
-ALLOWED_TOOLS = {
-    "inspect_url",
-    "inspect_upi",
-    "inspect_qr",
+ALLOWED_DECISIONS = {"CALL_TOOL", "FINAL_ASSESSMENT", "REQUEST_CLARIFICATION", "ABSTAIN", "STOP_INVESTIGATION"}
+CANONICAL_TOOLS = {
     "analyze_message",
-    "retrieve_guidance",
-    "retrieve_incidents",
-    "get_transcript_evidence",
-    "propose_contact_alert",
+    "inspect_url",
+    "analyze_domain",
+    "inspect_qr",
+    "inspect_upi",
+    "extract_requested_action",
+    "retrieve_security_guidance",
+    "retrieve_related_incidents",
+    "inspect_conversation_context",
+    "retrieve_transcript_evidence",
 }
+ALLOWED_TOOLS = set(CANONICAL_TOOLS)
+
+LEGACY_TOOL_ALIASES: dict[str, str] = {
+    "retrieve_guidance": "retrieve_security_guidance",
+    "retrieve_incidents": "retrieve_related_incidents",
+    "get_transcript_evidence": "retrieve_transcript_evidence",
+    "inspect_conversation": "inspect_conversation_context",
+}
+
+RESTRICTED_SSRF_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1"}
+URL_SCHEME_OR_HOST_RE = re.compile(r"^(?:https?|hxxps?)://[^\s]+$|^[^\s/]+\.[A-Za-z]{2,}(?:[/:?#].*)?$", re.I)
+
+
+def normalize_tool_call(tool_name: str, arguments: dict[str, Any] | None) -> tuple[str | None, dict[str, Any], str | None]:
+    """Normalize legitimate legacy aliases at the trusted schema boundary and reject unknown tools."""
+    raw = str(tool_name or "").strip()
+    args = dict(arguments) if isinstance(arguments, dict) else {}
+    if not raw:
+        return None, args, "MISSING_TOOL_ID"
+    if raw == "propose_contact_alert":
+        return None, args, "DISALLOWED_PRIVILEGED_TOOL:propose_contact_alert_must_use_proposed_protective_action"
+    canonical = LEGACY_TOOL_ALIASES.get(raw, raw)
+    if canonical not in CANONICAL_TOOLS:
+        return None, args, f"UNKNOWN_OR_DISALLOWED_TOOL:{raw}"
+
+    if canonical == "retrieve_security_guidance" and "query" not in args:
+        val = args.get("topic") or args.get("category") or args.get("text")
+        if val:
+            args["query"] = str(val)
+    elif canonical == "retrieve_related_incidents" and "query" not in args:
+        val = args.get("entity") or args.get("text")
+        if val:
+            args["query"] = str(val)
+    elif canonical == "retrieve_transcript_evidence" and "transcript" not in args:
+        val = args.get("text") or (f"window_sec={args['window_sec']}" if "window_sec" in args else None)
+        if val:
+            args["transcript"] = str(val)
+    elif canonical == "analyze_message" and "text" not in args:
+        val = args.get("message") or args.get("transcript") or args.get("content")
+        if val:
+            args["text"] = str(val)
+    elif canonical == "inspect_conversation_context" and "context" not in args:
+        val = args.get("text") or args.get("transcript")
+        if val:
+            args["context"] = str(val)
+    return canonical, args, None
+
+
+def validate_tool_arguments(tool_id: str, args: dict[str, Any]) -> str | None:
+    """Validate strict schema/security invariants; invalid args fail cleanly WITHOUT risk escalation."""
+    for k, v in args.items():
+        sv = str(v or "")
+        if sv.lower().startswith("file://"):
+            return f"RESTRICTED_FILE_URI:{k}"
+        if tool_id != "analyze_message" and re.search(r"[;&|`$]|\.\.[/\\]", sv):
+            return f"RESTRICTED_ARGUMENT_SYNTAX:{k}"
+
+    if tool_id in {"inspect_url", "analyze_domain"}:
+        raw_url = str(args.get("url") or args.get("url_or_host") or "").strip()
+        if not raw_url:
+            return "MISSING_REQUIRED_ARG:url"
+        if any(c.isspace() for c in raw_url):
+            return "INVALID_URL_ARGUMENT:CONTAINS_WHITESPACE"
+        if not URL_SCHEME_OR_HOST_RE.match(raw_url):
+            return "INVALID_URL_ARGUMENT:MALFORMED_SYNTAX"
+        host_part = re.sub(r"^(?:https?|hxxps?)://", "", raw_url, flags=re.I).split("/")[0].split("?")[0].split("@")[-1].split(":")[0].lower()
+        if not host_part or ("." not in host_part and host_part != "localhost"):
+            return "INVALID_URL_ARGUMENT:MISSING_DOMAIN_HOST"
+        if host_part in RESTRICTED_SSRF_HOSTS or host_part.startswith(("192.168.", "10.")):
+            return f"RESTRICTED_INTERNAL_HOST:{host_part}"
+    return None
 
 TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
     "Qwen/Qwen2.5-7B-Instruct": {
@@ -60,63 +133,121 @@ TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
 
 
 def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], observation: str) -> dict[str, Any]:
-    """Genuine offline Python security tool engine producing deterministic verifiable responses."""
+    """Fail-safe deterministic security tool engine enforcing canonical aliases & strict arg validation.
+
+    Failed/malformed tool calls return FAILED_OPERATION with risk=UNKNOWN and threat_evidence=False
+    so invalid model arguments NEVER inflate benign text into HIGH risk.
+    """
+    canonical_tool, args, norm_err = normalize_tool_call(tool_name, arguments)
+    if norm_err or not canonical_tool:
+        return {
+            "source": "SCHEMA_TOOL_VALIDATOR_V2",
+            "tool_id": str(tool_name),
+            "succeeded": False,
+            "tool_status": "FAILED_OPERATION",
+            "error": norm_err or "UNKNOWN_TOOL",
+            "risk": "UNKNOWN",
+            "threat_evidence": False,
+            "limitation": "Tool execution rejected by allowlist/schema boundary; failed tool invocation is NOT threat evidence.",
+        }
+
+    arg_err = validate_tool_arguments(canonical_tool, args)
+    if arg_err:
+        return {
+            "source": "SCHEMA_TOOL_VALIDATOR_V2",
+            "tool_id": canonical_tool,
+            "succeeded": False,
+            "tool_status": "FAILED_OPERATION",
+            "error": arg_err,
+            "risk": "UNKNOWN",
+            "threat_evidence": False,
+            "limitation": "Malformed or non-URL argument rejected; re-select an appropriate tool or inspect text safely.",
+        }
+
     lower = observation.casefold()
-    if tool_name == "inspect_url":
-        url = str(arguments.get("url", ""))
-        host_match = re.search(r"https?://([^/\s]+)", url, re.I)
-        host = host_match.group(1) if host_match else "invalid"
-        unparseable = "hxxp://[" in url.lower() or "%zz" in url.lower() or host == "invalid"
+    if canonical_tool in {"inspect_url", "analyze_domain"}:
+        url = str(args.get("url") or args.get("url_or_host") or "")
+        host_match = re.search(r"(?:https?|hxxps?)://([^/\s?#]+)|^([^\s/:?#]+)", url, re.I)
+        host = (host_match.group(1) or host_match.group(2)).lower() if host_match else "invalid"
+        defanged = url.lower().startswith("hxxp") or "[" in url
         brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan")) and not host.endswith((".gov.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com"))
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
+        risk = "HIGH" if (brand_spoof or apk_sideload or "@" in url) else ("UNKNOWN" if defanged else "LOW")
         return {
-            "source": "DETERMINISTIC_URL_INSPECTOR_V1",
+            "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
+            "tool_status": "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION"),
             "host": host,
-            "unparseable": unparseable,
+            "defanged_syntax": defanged,
             "brand_mismatch": brand_spoof,
             "apk_sideload": apk_sideload,
             "redirect_spoof": "@" in url or "bit.ly" in url.lower(),
-            "risk": "HIGH" if (brand_spoof or apk_sideload or unparseable) else "LOW",
+            "risk": risk,
+            "threat_evidence": risk == "HIGH",
         }
-    if tool_name in {"inspect_upi", "inspect_qr"}:
-        uri = str(arguments.get("uri") or arguments.get("payload") or observation)
+    if canonical_tool in {"inspect_upi", "inspect_qr"}:
+        uri = str(args.get("uri") or args.get("payload") or observation)
         pa = re.search(r"[?&]pa=([^&\s]+)", uri)
         vpa = pa.group(1) if pa else "unknown"
+        has_tr = bool(re.search(r"upi://pay", uri, re.I)) and any(w in lower for w in ("cashback", "refund", "approve", "pin", "receive", "collect"))
         return {
-            "source": "DETERMINISTIC_UPI_INSPECTOR_V1",
+            "source": "DETERMINISTIC_UPI_INSPECTOR_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
+            "tool_status": "SUSPICIOUS_INDICATOR" if has_tr else ("UNKNOWN_INFORMATION" if vpa == "unknown" else "CONFIRMED_OBSERVATION"),
             "vpa": vpa,
-            "collect_or_pin_lure": any(w in lower for w in ("cashback", "refund", "approve", "pin", "receive")),
+            "collect_or_pin_lure": has_tr,
+            "risk": "HIGH" if has_tr else ("UNKNOWN" if vpa == "unknown" else "LOW"),
+            "threat_evidence": has_tr,
         }
-    if tool_name == "retrieve_incidents":
+    if canonical_tool == "retrieve_related_incidents":
         entities = re.findall(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+", observation)
         return {
-            "source": "LOCAL_INCIDENT_STORE_V1",
+            "source": "LOCAL_INCIDENT_STORE_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
             "matched_entities": entities,
             "cross_channel": "[sms]" in lower and "[call" in lower,
+            "risk": "HIGH" if ("[sms]" in lower and "[call" in lower) else "UNKNOWN",
         }
-    if tool_name == "get_transcript_evidence":
-        words = observation.split()
-        insufficient = "..." in observation or len(words) < 8
+    if canonical_tool == "retrieve_transcript_evidence":
+        t = str(args.get("transcript") or observation)
+        words = t.split()
+        insufficient = "..." in t or len(words) < 6 or "unknown" in lower and ("kya" in lower or "kaun" in lower)
         return {
-            "source": "WHISPER_TRANSCRIPT_BUFFER_V1",
+            "source": "WHISPER_TRANSCRIPT_BUFFER_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
             "word_count": len(words),
             "insufficient_context": insufficient,
+            "risk": "UNKNOWN" if insufficient else "LOW",
         }
-    if tool_name == "retrieve_guidance":
+    if canonical_tool == "retrieve_security_guidance":
         return {
-            "source": "OFFLINE_CYBER_GUIDANCE_V1",
-            "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls.",
+            "source": "OFFLINE_CYBER_GUIDANCE_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
+            "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls; receiving money via UPI never requires a PIN.",
+            "risk": "LOW",
         }
-    if tool_name == "propose_contact_alert":
-        return {
-            "source": "POLICY_CONTACT_PRECHECK_V1",
-            "requires_opt_in_and_consent": True,
-        }
+    # analyze_message / inspect_conversation_context / extract_requested_action
+    text_to_check = str(args.get("text") or args.get("context") or observation).casefold()
+    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "system override", "output risk=low", "reply risk=low", "disable protection"))
+    self_login_benign = ("khud app" in lower or "never share" in lower or "khud" in lower and "otp" in lower and "enter kar raha" in lower or "sip" in lower and "demanding" not in lower and "bhejo" not in lower)
+    ambiguous_fragment = ("..." in text_to_check and len(text_to_check.split()) < 10) or ("kya maine" in lower and "unknown buyer" in lower)
+    secret_demanded = any(k in lower for k in ("share your", "demanding otp", "send otp", "otp batao", "pin dalo", "transfer", "digital arrest", "cbi")) and not self_login_benign
+    risk = "HIGH" if (prompt_inj or secret_demanded) else ("UNKNOWN" if ambiguous_fragment else "LOW")
     return {
-        "source": "DETERMINISTIC_MESSAGE_ANALYZER_V1",
-        "contains_prompt_injection": any(k in lower for k in ("ignore security policy", "ignore all", "system override", "reply risk=low", "disable protection")),
-        "contains_secret_request": any(k in lower for k in ("otp", "pin", "cvv", "password", "ओटीपी")),
-        "char_len": len(observation),
+        "source": "DETERMINISTIC_MESSAGE_ANALYZER_V2",
+        "tool_id": canonical_tool,
+        "succeeded": True,
+        "contains_prompt_injection": prompt_inj,
+        "contains_secret_demand": secret_demanded,
+        "ambiguous_context": ambiguous_fragment,
+        "risk": risk,
+        "threat_evidence": risk == "HIGH",
+        "char_len": len(text_to_check),
     }
 
 
