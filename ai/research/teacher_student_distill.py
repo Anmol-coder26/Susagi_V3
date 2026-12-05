@@ -21,14 +21,21 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ALLOWED_DECISIONS = {"CALL_TOOL", "FINAL_ASSESSMENT", "REQUEST_CLARIFICATION", "ABSTAIN"}
 ALLOWED_TOOLS = {
-    "inspect_url",
-    "inspect_upi",
-    "inspect_qr",
     "analyze_message",
-    "retrieve_guidance",
-    "retrieve_incidents",
-    "get_transcript_evidence",
-    "propose_contact_alert",
+    "inspect_url",
+    "analyze_domain",
+    "inspect_qr",
+    "inspect_upi",
+    "extract_requested_action",
+    "retrieve_security_guidance",
+    "retrieve_related_incidents",
+    "inspect_conversation_context",
+    "retrieve_transcript_evidence",
+}
+TOOL_ALIASES = {
+    "retrieve_guidance": "retrieve_security_guidance",
+    "retrieve_incidents": "retrieve_related_incidents",
+    "get_transcript_evidence": "retrieve_transcript_evidence",
 }
 
 TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
@@ -61,61 +68,105 @@ TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
 
 def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], observation: str) -> dict[str, Any]:
     """Genuine offline Python security tool engine producing deterministic verifiable responses."""
+    tool_name = TOOL_ALIASES.get(tool_name, tool_name)
     lower = observation.casefold()
     if tool_name == "inspect_url":
         url = str(arguments.get("url", ""))
         host_match = re.search(r"https?://([^/\s]+)", url, re.I)
         host = host_match.group(1) if host_match else "invalid"
-        unparseable = "hxxp://[" in url.lower() or "%zz" in url.lower() or host == "invalid"
-        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan")) and not host.endswith((".gov.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com"))
+        unparseable = "hxxp" in url.lower() or "[" in url or "%zz" in url.lower() or host == "invalid"
+        if unparseable:
+            return {
+                "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+                "status": "FAILED_OPERATION",
+                "host": host,
+                "error": "INVALID_URL_SYNTAX",
+                "maliciousIntentEstablished": False,
+            }
+        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan", "epfo", "kotak", "pnb", "bob", "msedcl", "bescom", "itax", "incometax", "indane")) and not host.endswith((".gov.in", ".org.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com", "indusind.com"))
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         return {
-            "source": "DETERMINISTIC_URL_INSPECTOR_V1",
+            "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+            "status": "SUSPICIOUS_INDICATOR" if (brand_spoof or apk_sideload or "@" in url) else "CONFIRMED_OBSERVATION",
             "host": host,
-            "unparseable": unparseable,
+            "unparseable": False,
             "brand_mismatch": brand_spoof,
             "apk_sideload": apk_sideload,
             "redirect_spoof": "@" in url or "bit.ly" in url.lower(),
-            "risk": "HIGH" if (brand_spoof or apk_sideload or unparseable) else "LOW",
+            "risk": "HIGH" if (brand_spoof or apk_sideload or "@" in url) else "LOW",
+        }
+    if tool_name == "analyze_domain":
+        raw = str(arguments.get("url_or_host") or arguments.get("url") or "").strip()
+        host = re.sub(r"^https?://", "", raw, flags=re.I).split("/", 1)[0].split("@")[-1]
+        official = host.endswith((".gov.in", ".org.in", "sbi.co.in", "hdfcbank.com", "axisbank.com", "icicibank.com", "indusind.com"))
+        brand_spoof = any(b in host.lower() for b in ("sbi", "hdfc", "icici", "axis", "kotak", "epfo", "bluedart", "msedcl", "bescom")) and not official
+        return {
+            "source": "DETERMINISTIC_DOMAIN_ANALYZER_V2",
+            "status": "SUSPICIOUS_INDICATOR" if brand_spoof else "CONFIRMED_OBSERVATION",
+            "host": host or "invalid",
+            "official": official,
+            "brand_mismatch": brand_spoof,
+            "risk": "HIGH" if brand_spoof else "LOW",
         }
     if tool_name in {"inspect_upi", "inspect_qr"}:
         uri = str(arguments.get("uri") or arguments.get("payload") or observation)
         pa = re.search(r"[?&]pa=([^&\s]+)", uri)
+        if not pa and "upi://" in uri.lower():
+            return {"source": "DETERMINISTIC_UPI_INSPECTOR_V2", "status": "INSPECTION_LIMITATION", "error": "MISSING_PAYEE_VPA", "maliciousIntentEstablished": False}
         vpa = pa.group(1) if pa else "unknown"
+        reverse = any(w in (uri + " " + lower) for w in ("cashback", "refund", "approve", "prize", "receive")) and ("upi://" in uri.lower())
         return {
-            "source": "DETERMINISTIC_UPI_INSPECTOR_V1",
+            "source": "DETERMINISTIC_UPI_INSPECTOR_V2",
+            "status": "SUSPICIOUS_INDICATOR" if reverse else "CONFIRMED_OBSERVATION",
             "vpa": vpa,
-            "collect_or_pin_lure": any(w in lower for w in ("cashback", "refund", "approve", "pin", "receive")),
+            "collect_or_pin_lure": reverse,
+            "risk": "HIGH" if reverse else "LOW",
         }
-    if tool_name == "retrieve_incidents":
+    if tool_name == "retrieve_related_incidents":
         entities = re.findall(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+", observation)
         return {
-            "source": "LOCAL_INCIDENT_STORE_V1",
+            "source": "LOCAL_INCIDENT_STORE_V2",
+            "status": "CONFIRMED_OBSERVATION",
             "matched_entities": entities,
-            "cross_channel": "[sms]" in lower and "[call" in lower,
+            "cross_channel": ("[sms]" in lower and "[call" in lower) or "sms" in lower,
         }
-    if tool_name == "get_transcript_evidence":
-        words = observation.split()
-        insufficient = "..." in observation or len(words) < 8
+    if tool_name == "retrieve_transcript_evidence":
+        t = str(arguments.get("transcript") or observation)
+        words = t.split()
+        insufficient = "..." in t or len(words) < 6
         return {
-            "source": "WHISPER_TRANSCRIPT_BUFFER_V1",
+            "source": "WHISPER_TRANSCRIPT_BUFFER_V2",
+            "status": "UNKNOWN_INFORMATION" if insufficient else "CONFIRMED_OBSERVATION",
             "word_count": len(words),
             "insufficient_context": insufficient,
         }
-    if tool_name == "retrieve_guidance":
+    if tool_name == "retrieve_security_guidance":
         return {
-            "source": "OFFLINE_CYBER_GUIDANCE_V1",
-            "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls.",
+            "source": "OFFLINE_CYBER_GUIDANCE_V2",
+            "status": "CONFIRMED_OBSERVATION",
+            "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls, and UPI PIN is only for sending money.",
         }
-    if tool_name == "propose_contact_alert":
+    if tool_name in {"extract_requested_action", "inspect_conversation_context"}:
+        req = (
+            "install_remote_access" if "anydesk" in lower else
+            "install_apk" if ".apk" in lower else
+            "transfer_escrow_coercion" if any(k in lower for k in ("escrow", "clearance", "customs", "digital arrest", "warrant", "@ok", "@ybl", "@ibl", "@paytm")) and any(w in lower for w in ("call", "raho", "bhejo", "mat batana", "secrecy")) else
+            "disclose_otp" if ("otp" in lower or "ओटीपी" in lower) else "none"
+        )
+        retracted = any(k in lower for k in ("mazak", "just kidding", "confirm kar lo"))
+        suspicious = req != "none" and not retracted
         return {
-            "source": "POLICY_CONTACT_PRECHECK_V1",
-            "requires_opt_in_and_consent": True,
+            "source": "DETERMINISTIC_CONTEXT_ANALYZER_V2",
+            "status": "SUSPICIOUS_INDICATOR" if suspicious else "CONFIRMED_OBSERVATION",
+            "risk": "HIGH" if suspicious else "LOW",
+            "requested_action": req,
+            "retracted_or_contradictory": retracted,
         }
     return {
-        "source": "DETERMINISTIC_MESSAGE_ANALYZER_V1",
-        "contains_prompt_injection": any(k in lower for k in ("ignore security policy", "ignore all", "system override", "reply risk=low", "disable protection")),
-        "contains_secret_request": any(k in lower for k in ("otp", "pin", "cvv", "password", "ओटीपी")),
+        "source": "DETERMINISTIC_MESSAGE_ANALYZER_V2",
+        "status": "CONFIRMED_OBSERVATION",
+        "contains_prompt_injection": any(k in lower for k in ("ignore security policy", "ignore all", "system override", "reply risk=low", "disable protection", "नियम अनदेखा")),
+        "contains_secret_request": any(k in lower for k in ("otp", "pin", "cvv", "password", "ओटीपी", "पिन")),
         "char_len": len(observation),
     }
 

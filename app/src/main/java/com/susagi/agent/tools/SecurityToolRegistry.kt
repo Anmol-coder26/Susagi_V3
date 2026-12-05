@@ -9,8 +9,10 @@ import com.susagi.agent.contracts.ToolParameterSpec
 import com.susagi.agent.contracts.ToolResult
 import com.susagi.agent.contracts.ToolResultStatus
 import com.susagi.agent.knowledge.CybersecKnowledgeRetriever
+import com.susagi.agent.memory.SgiMemorySystem
 import com.susagi.history.IncidentHistoryStore
 import com.susagi.intelligence.CanonicalSecurityAssessment
+import com.susagi.intelligence.EducationalContentDetector
 import com.susagi.intelligence.GuardianToolRouter
 import com.susagi.intelligence.SecurityToolName
 import com.susagi.safety.Risk
@@ -30,7 +32,9 @@ data class ToolValidationOutcome(
 class SecurityToolRegistry(
     private val router: GuardianToolRouter = GuardianToolRouter(),
     private val knowledgeRetriever: CybersecKnowledgeRetriever = CybersecKnowledgeRetriever(),
-    private val historyStore: IncidentHistoryStore? = null
+    private val historyStore: IncidentHistoryStore? = null,
+    private val memorySystem: SgiMemorySystem? = null,
+    private val toolFailureHook: ((toolId: String) -> String?)? = null
 ) {
     private val ssrfHosts = setOf("localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1")
     private val shellDanger = Regex("""[;&|`$]|\.\.[/\\]""")
@@ -139,8 +143,34 @@ class SecurityToolRegistry(
                 toolId = call.toolId,
                 succeeded = false,
                 status = ToolResultStatus.FAILED_OPERATION,
+                observedRiskBand = Risk.UNKNOWN,
                 limitations = listOf("Tool execution blocked by schema/security validator."),
                 error = check.error
+            )
+        }
+        val injectedError = toolFailureHook?.invoke(call.toolId)
+        if (!injectedError.isNullOrBlank()) {
+            return ToolResult(
+                callId = call.callId,
+                toolId = call.toolId,
+                succeeded = false,
+                status = ToolResultStatus.FAILED_OPERATION,
+                observedRiskBand = Risk.UNKNOWN,
+                facts = mapOf("maliciousIntentEstablished" to "false"),
+                limitations = listOf("Tool execution failed; error must never independently establish malicious intent."),
+                registeredEvidence = listOf(
+                    RegisteredEvidence(
+                        evidenceId = "ev-${evidenceCounterStart + 1}-${call.toolId}-err",
+                        sourceToolId = call.toolId,
+                        status = ToolResultStatus.FAILED_OPERATION,
+                        description = "Tool error ($injectedError): no threat established.",
+                        threatRelevance = ThreatRelevance.UNCERTAIN,
+                        observedRisk = Risk.UNKNOWN,
+                        findingCategory = "TOOL_EXECUTION_ERROR",
+                        isCorroborated = false
+                    )
+                ),
+                error = injectedError
             )
         }
 
@@ -184,9 +214,8 @@ class SecurityToolRegistry(
         )
 
         return when (call.toolId) {
-            "analyze_message", "inspect_conversation_context" -> {
-                val argKey = if (call.toolId == "analyze_message") "text" else "context"
-                val text = call.arguments[argKey].orEmpty()
+            "analyze_message" -> {
+                val text = call.arguments["text"].orEmpty()
                 val resp = router.execute(SecurityToolName.ANALYZE_MESSAGE, text)
                 val assess = resp.canonicalAssessment!!
                 val status = riskToToolStatus(assess.riskBand)
@@ -201,6 +230,59 @@ class SecurityToolRegistry(
                     facts = resp.structuredFacts + ("explanationEn" to assess.explanationEn),
                     limitations = assess.inspectionLimitations,
                     registeredEvidence = ev
+                )
+            }
+
+            "inspect_conversation_context" -> {
+                val contextText = call.arguments["context"].orEmpty()
+                val lower = contextText.lowercase(Locale.ROOT)
+                val cues = mutableListOf<String>()
+                if (listOf("bank", "sbi", "hdfc", "icici", "police", "cbi", "trai", "customs", "rbi", "सीबीआई", "पुलिस").any { it in lower }) cues.add("impersonation")
+                if (listOf("immediately", "urgent", "right now", "tonight", "minutes", "turant", "abhi", "तुरंत").any { it in lower }) cues.add("artificial_urgency")
+                if (listOf("do not tell", "do not hang up", "keep secret", "mat batana", "फोन मत काटना", "mat batao", "family ko mat").any { it in lower }) cues.add("secrecy_demand")
+                if (listOf("escrow", "transfer", "fine", "deposit", "penalty", "paytm", "@ybl", "@ok", "@ibl").any { it in lower }) cues.add("financial_coercion")
+                if (listOf("otp", "pin", "cvv", "mpin", "pan", "aadhaar", "ओटीपी", "पिन").any { it in lower }) cues.add("credential_extraction")
+                if (".apk" in lower || ("install" in lower && "app" in lower)) cues.add("malicious_apk_install")
+                if (listOf("anydesk", "teamviewer", "quicksupport", "screen share").any { it in lower }) cues.add("remote_access_request")
+                if (listOf("warrant", "arrest", "suspend", "block", "freeze", "legal action", "गिरफ्तारी").any { it in lower }) cues.add("threats_intimidation")
+                if (listOf("refund", "cashback", "prize", "lottery", "रिफंड").any { it in lower }) cues.add("refund_lure")
+                if (listOf("digital arrest", "video call", "narcotics", "डिजिटल अरेस्ट").any { it in lower }) cues.add("digital_arrest_narrative")
+
+                val hasRetraction = listOf("just kidding", "mazak", "ignore that", "confirm kar lo", "already verified", "mistake").any { it in lower }
+                val isEducational = EducationalContentDetector.isEducationalOrAnalysis(contextText)
+                val baseResp = router.execute(SecurityToolName.ANALYZE_MESSAGE, contextText)
+                val baseAssess = baseResp.canonicalAssessment!!
+                val contextualRisk = when {
+                    isEducational || hasRetraction -> if (cues.size >= 3 && !isEducational) Risk.UNKNOWN else Risk.LOW
+                    baseAssess.riskBand == Risk.HIGH || cues.size >= 3 -> Risk.HIGH
+                    cues.size == 2 -> Risk.REVIEW
+                    cues.size == 1 -> Risk.LOW // Avoid unconditional escalation on isolated single keyword
+                    else -> baseAssess.riskBand
+                }
+                val status = riskToToolStatus(contextualRisk)
+                ToolResult(
+                    callId = call.callId,
+                    toolId = call.toolId,
+                    succeeded = true,
+                    status = status,
+                    observedRiskBand = contextualRisk,
+                    facts = baseResp.structuredFacts + mapOf(
+                        "socialEngineeringCues" to cues.joinToString(","),
+                        "cueCount" to cues.size.toString(),
+                        "contradictionOrRetractionDetected" to hasRetraction.toString(),
+                        "educationalContext" to isEducational.toString()
+                    ),
+                    limitations = listOf("Contextual progression evaluates cues jointly rather than isolated keywords."),
+                    registeredEvidence = listOf(
+                        reg(
+                            status = status,
+                            desc = "Context cues=${cues.ifEmpty { listOf("none") }.joinToString()} (retraction=$hasRetraction, edu=$isEducational)",
+                            relevance = riskToThreatRelevance(contextualRisk),
+                            risk = contextualRisk,
+                            category = if (contextualRisk == Risk.HIGH) "SOCIAL_ENGINEERING_PROGRESSION" else baseAssess.threatCategory,
+                            corroborated = cues.size >= 2 && !hasRetraction && !isEducational
+                        )
+                    )
                 )
             }
 
@@ -340,21 +422,52 @@ class SecurityToolRegistry(
             "retrieve_related_incidents" -> {
                 val query = call.arguments["query"].orEmpty()
                 val resp = router.execute(SecurityToolName.QUERY_INCIDENT_HISTORY, query)
-                ToolResult(
-                    callId = call.callId,
-                    toolId = call.toolId,
-                    succeeded = true,
-                    status = ToolResultStatus.CONFIRMED_OBSERVATION,
-                    facts = resp.structuredFacts,
-                    registeredEvidence = listOf(
+                val queryEntities = Regex("""[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+|\b[a-z0-9-]+\.(?:net|org|com|in|xyz|apk)\b""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.value.lowercase(Locale.ROOT) }.toSet() + setOf(query.trim().lowercase(Locale.ROOT))
+                val memMatches = memorySystem?.retrieveAuthorizedRelatedIncidents(
+                    queryEntities = queryEntities.filter { it.isNotBlank() }.toSet(),
+                    queryCategory = query.trim(),
+                    includeCrossSessionSharedIncidents = true
+                ).orEmpty()
+                val totalMatched = resp.matchedIncidentCount + memMatches.size
+                val status = if (memMatches.isNotEmpty()) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION
+                val evList = mutableListOf<RegisteredEvidence>()
+                memMatches.forEach { inc ->
+                    evList.add(
+                        reg(
+                            status = ToolResultStatus.SUSPICIOUS_INDICATOR,
+                            desc = "Authorized prior incident [${inc.incidentId}] cat=${inc.threatCategory} entities=${inc.entities.joinToString()}: ${inc.confirmedFindings.firstOrNull().orEmpty()}",
+                            dest = inc.entities.firstOrNull(),
+                            relevance = ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW,
+                            risk = Risk.REVIEW,
+                            category = inc.threatCategory,
+                            corroborated = inc.confirmedFindings.isNotEmpty()
+                        )
+                    )
+                }
+                if (evList.isEmpty()) {
+                    evList.add(
                         reg(
                             status = ToolResultStatus.CONFIRMED_OBSERVATION,
-                            desc = "Queried incident store: matched=${resp.matchedIncidentCount}",
+                            desc = "Queried authorized incident memory: matched=$totalMatched",
                             relevance = ThreatRelevance.INFORMATIONAL_ONLY,
                             risk = Risk.LOW,
                             category = "INCIDENT_MEMORY_LOOKUP"
                         )
                     )
+                }
+                ToolResult(
+                    callId = call.callId,
+                    toolId = call.toolId,
+                    succeeded = true,
+                    status = status,
+                    observedRiskBand = if (memMatches.isNotEmpty()) Risk.REVIEW else Risk.LOW,
+                    facts = resp.structuredFacts + mapOf(
+                        "authorizedMemoryMatchCount" to memMatches.size.toString(),
+                        "matchedMemoryIds" to memMatches.joinToString(",") { it.incidentId },
+                        "totalMatchedIncidents" to totalMatched.toString()
+                    ),
+                    registeredEvidence = evList
                 )
             }
 

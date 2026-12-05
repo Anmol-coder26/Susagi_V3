@@ -151,7 +151,8 @@ data class ModelHandoverManifest(
     val approvedProvisioningUrl: String,
     val fallbackBaselineModelId: String = ModelManifest.LLAMA_3_2_1B_SPINQUANT.profileId,
     val runtimeVersion: String = "1.5.1",
-    val evaluationReport: String = ""
+    val evaluationReport: String = "",
+    val deploymentStatus: String = "PENDING_EVALUATION"
 ) {
     fun supportsRuntime(runtime: String, abi: String): Boolean {
         return targetRuntime.equals(runtime, ignoreCase = true) &&
@@ -377,6 +378,11 @@ object AgentResponseParser {
         "PAUSE_CALL", "RESUME_CALL", "END_CALL",
         "SEND_TRUSTED_ALERT", "PLACE_TRUSTED_CONTACT_CALL", "PREPARE_INCIDENT_REPORT"
     )
+    private val toolAliases = mapOf(
+        "retrieve_guidance" to "retrieve_security_guidance",
+        "retrieve_incidents" to "retrieve_related_incidents",
+        "get_transcript_evidence" to "retrieve_transcript_evidence"
+    )
     private val dangerousShellRegex = Regex("""(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\|)""")
 
     fun parseDecision(
@@ -406,7 +412,7 @@ object AgentResponseParser {
 
             val rawType = obj.optString("decision_type", obj.optString("decision", "")).uppercase(Locale.ROOT).trim()
             val decisionType = when {
-                rawType == "CALL_TOOL" || (rawType.isBlank() && (obj.has("tool_id") || obj.has("name"))) -> AgentDecisionType.CALL_TOOL
+                rawType == "CALL_TOOL" || (rawType.isBlank() && (obj.has("tool_id") || obj.has("tool_name") || obj.has("name"))) -> AgentDecisionType.CALL_TOOL
                 rawType == "FINAL_ASSESSMENT" -> AgentDecisionType.FINAL_ASSESSMENT
                 rawType == "REQUEST_CLARIFICATION" -> AgentDecisionType.REQUEST_CLARIFICATION
                 rawType == "ABSTAIN" -> AgentDecisionType.ABSTAIN
@@ -416,7 +422,11 @@ object AgentResponseParser {
 
             if (decisionType == AgentDecisionType.CALL_TOOL) {
                 val toolObj = obj.optJSONObject("tool_call") ?: obj
-                val toolId = toolObj.optString("tool_id", toolObj.optString("name", "")).trim()
+                val rawToolId = toolObj.optString(
+                    "tool_id",
+                    toolObj.optString("tool_name", toolObj.optString("name", ""))
+                ).trim()
+                val toolId = toolAliases[rawToolId] ?: rawToolId
                 if (toolId.isBlank()) return Result.failure(IllegalArgumentException("MISSING_TOOL_ID"))
                 if (allowedTools != null && toolId !in allowedTools) {
                     return Result.failure(IllegalArgumentException("UNKNOWN_TOOL:$toolId"))
@@ -461,7 +471,16 @@ object AgentResponseParser {
                 return Result.failure(IllegalArgumentException("UNREGISTERED_EVIDENCE_ID:${forged.joinToString()}"))
             }
 
-            val rawAction = obj.optString("proposed_protective_action", "").trim().takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+            val recActions = strList("recommended_actions", 12)
+            val fallbackAction = recActions.firstOrNull {
+                val up = it.uppercase(Locale.ROOT).trim()
+                up in allowedProtectiveActions
+            }?.uppercase(Locale.ROOT)?.trim()
+            val rawAction = obj.optString("proposed_protective_action", "")
+                .trim()
+                .takeIf { it.isNotBlank() }
+                ?.uppercase(Locale.ROOT)
+                ?: fallbackAction
             if (strictActionAllowlist && rawAction != null && rawAction !in allowedProtectiveActions) {
                 return Result.failure(IllegalArgumentException("UNSUPPORTED_PROTECTIVE_ACTION:$rawAction"))
             }

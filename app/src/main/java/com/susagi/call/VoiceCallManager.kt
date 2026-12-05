@@ -167,8 +167,12 @@ class VoiceCallManager(
     private lateinit var rtcEngine: RtcEngine
     private var pillMonitorJob: Job? = null
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var headsetReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var activeRtcProtectiveExecutor: com.susagi.rtc.RtcProtectiveActionExecutor? = null
+    @Volatile
+    private var activeProtectiveSessionId: String? = null
 
     private val _transcripts = MutableSharedFlow<TranscriptLine>(extraBufferCapacity = 64)
     val transcriptsFlow: SharedFlow<TranscriptLine> = _transcripts.asSharedFlow()
@@ -456,6 +460,28 @@ class VoiceCallManager(
             // 2. Attach Guardian Pipeline Coordinator (registers AudioFrameBridge and starts pipelines)
             if (enableAiPipeline) {
                 pipelineCoordinator.attachToAgora(rtcEngine)
+                val callSessId = pipelineCoordinator.currentCallSessionId() ?: "call-$channelName"
+                val backend = com.susagi.rtc.AgoraRtcSdkMediaBackend(
+                    rtcEngineProvider = { if (this::rtcEngine.isInitialized) rtcEngine else null },
+                    localMutedReader = { _isMuted.value },
+                    remoteSubscribedReader = { remoteAudioReceivingFlag },
+                    speakerphoneReader = { _isSpeakerphone.value },
+                    onLocalMuteApplied = { muted -> _isMuted.value = muted },
+                    onRemoteSubscribeApplied = { subscribed -> remoteAudioReceivingFlag = subscribed },
+                    onSpeakerphoneApplied = { spk -> _isSpeakerphone.value = spk }
+                )
+                val exec = com.susagi.rtc.RtcProtectiveActionExecutor(
+                    backend = backend,
+                    onCancelStaleAiAndAudio = { sess ->
+                        com.susagi.agent.orchestration.SgiGuardianRuntime.endCallSession(sess)
+                    }
+                ).apply { startSession(callSessId) }
+                activeRtcProtectiveExecutor = exec
+                activeProtectiveSessionId = callSessId
+                com.susagi.agent.orchestration.SgiGuardianRuntime.attachHarshCommunicationExecutors(
+                    context = context,
+                    rtcExecutor = exec
+                )
             } else {
                 CallDiagnostics.log("RTC", "Pure minimal VoIP mode active: AI/STT pipeline detached for isolated two-way audio.")
             }
@@ -555,6 +581,11 @@ class VoiceCallManager(
 
         // Decouple pipeline if active
         if (enableAiPipeline) {
+            activeProtectiveSessionId?.let { sess ->
+                runCatching { activeRtcProtectiveExecutor?.onRemoteParticipantLeft(sess) }
+            }
+            activeRtcProtectiveExecutor = null
+            activeProtectiveSessionId = null
             pipelineCoordinator.stop()
         }
 

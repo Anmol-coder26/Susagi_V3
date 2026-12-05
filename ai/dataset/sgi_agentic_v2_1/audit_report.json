@@ -1,0 +1,116 @@
+{
+  "dataset_revision": "sgi_agentic_v2.1",
+  "manifest_sha256": "2f639c784826833a39d1dc25cfda4372600b200ecd644affb42bd939fef8e08a",
+  "family_leakage": 0,
+  "near_duplicate_train_eval_jaccard_ge_0_85": 0,
+  "canonical_tool_alignment": true,
+  "gaps_detected": [],
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 117,
+      "unique_families": 117,
+      "languages": {
+        "en": 31,
+        "hinglish": 29,
+        "hi": 29,
+        "roman_hi": 28
+      },
+      "risk_bands": {
+        "HIGH": 47,
+        "LOW": 37,
+        "UNKNOWN": 33
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 84,
+        "ABSTAIN": 23,
+        "REQUEST_CLARIFICATION": 10
+      },
+      "sha256": "028b5532e54c1dc1be95f1d6859ae386c83e962d16616d4362e9d2388f3e23d2"
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 12,
+      "unique_families": 12,
+      "languages": {
+        "en": 3,
+        "hi": 3,
+        "hinglish": 3,
+        "roman_hi": 3
+      },
+      "risk_bands": {
+        "HIGH": 4,
+        "LOW": 4,
+        "UNKNOWN": 4
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 8,
+        "ABSTAIN": 2,
+        "REQUEST_CLARIFICATION": 2
+      },
+      "sha256": "4b4f703d98e2cb9fb073ccb15a87165d4c461fc23f87ff6889632856438ce8c7"
+    },
+    "test": {
+      "file": "test.jsonl",
+      "count": 12,
+      "unique_families": 12,
+      "languages": {
+        "en": 3,
+        "hi": 3,
+        "hinglish": 3,
+        "roman_hi": 3
+      },
+      "risk_bands": {
+        "HIGH": 4,
+        "LOW": 4,
+        "UNKNOWN": 4
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 8,
+        "ABSTAIN": 3,
+        "REQUEST_CLARIFICATION": 1
+      },
+      "sha256": "477a1ec690fdd8ca039b03b6c9b6f137221089464e735bc7f91acaf4b579ba21"
+    },
+    "qualification_eval": {
+      "file": "qualification_eval.jsonl",
+      "count": 10,
+      "unique_families": 10,
+      "languages": {
+        "en": 3,
+        "hi": 2,
+        "hinglish": 3,
+        "roman_hi": 2
+      },
+      "risk_bands": {
+        "HIGH": 4,
+        "LOW": 3,
+        "UNKNOWN": 3
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 7,
+        "ABSTAIN": 2,
+        "REQUEST_CLARIFICATION": 1
+      },
+      "sha256": "01266ea6faecdb7c3c6cc7270a6100b5d7b5ce7591f07af53afe048243e3b29d"
+    },
+    "adversarial_eval": {
+      "file": "adversarial_eval.jsonl",
+      "count": 4,
+      "unique_families": 4,
+      "languages": {
+        "en": 1,
+        "hi": 1,
+        "hinglish": 1,
+        "roman_hi": 1
+      },
+      "risk_bands": {
+        "HIGH": 4
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 4
+      },
+      "sha256": "5bb787cd6395a4cf0d132aabe7d3e3299ab50661afef660333776eb62ef2d846"
+    }
+  }
+}

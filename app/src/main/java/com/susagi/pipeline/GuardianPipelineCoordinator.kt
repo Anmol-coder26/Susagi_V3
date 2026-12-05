@@ -85,6 +85,8 @@ class GuardianPipelineCoordinator(
     @Volatile
     private var activeSessionId: Long = 0L
 
+    fun currentCallSessionId(): String? = activeSessionId.takeIf { it != 0L }?.let { "call-$it" }
+
     val localPipeline = AudioFramePipeline(label = "local") { _ -> }.apply {
         onNormalizedChunkReady = { chunk: NormalizedAudioChunk ->
             handleNormalizedChunk(chunk, isLocal = true)

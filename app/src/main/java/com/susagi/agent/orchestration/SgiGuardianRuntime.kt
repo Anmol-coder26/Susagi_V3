@@ -77,7 +77,8 @@ data class SgiRuntimeUiStatus(
     val totalInvestigations: Int = 0,
     val lastActionState: DestinationActionState? = null,
     val lastIncidentSummary: String = "Deterministic offline guardian active.",
-    val activeEpoch: Long = 0L
+    val activeEpoch: Long = 0L,
+    val communicationExecutorsAttached: Boolean = false
 )
 
 /**
@@ -140,6 +141,9 @@ object SgiGuardianRuntime {
 
     @Volatile
     private var communicationGateway: CommunicationExecutionGateway = defaultGatewayAdapter()
+
+    @Volatile
+    private var executorsAttachedFlag: Boolean = false
 
     @Volatile
     private var peakHeapUsedMb: Long = 0L
@@ -306,7 +310,86 @@ object SgiGuardianRuntime {
     fun attachCommunicationGateway(gateway: CommunicationExecutionGateway) {
         synchronized(initLock) {
             communicationGateway = gateway
+            executorsAttachedFlag = true
+            refreshStatusLocked(null)
         }
+    }
+
+    /**
+     * Attaches Harsh's production RTC, Trusted-Contact SMS, and Trusted Outbound Calling executors
+     * onto the canonical SGI gateway and runtime (Directive 023 §§2, 11).
+     */
+    fun attachHarshCommunicationExecutors(
+        context: Context,
+        rtcExecutor: com.susagi.rtc.RtcProtectiveActionExecutor? = null,
+        backendUrl: String = com.guardian.app.BuildConfig.BACKEND_URL,
+        authTokenProvider: (suspend () -> String?)? = null,
+        smsTransportOverride: com.guardian.app.protect.advanced.TrustedContactSmsTransport? = null,
+        outboundCallTransportOverride: com.guardian.app.protect.advanced.ProtectiveCallTransport? = null
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val tokenFn: suspend () -> String? = authTokenProvider ?: { null }
+        val alertTransport = com.susagi.policy.HarshTrustedContactTransport(
+            context = appCtx,
+            backendUrlProvider = { backendUrl },
+            bearerTokenProvider = tokenFn,
+            transportOverride = smsTransportOverride
+        )
+        val ownerAlertOptIn = com.guardian.app.protect.advanced.TrustedContactManager.load(appCtx)?.ownerOptIn == true
+        val alertCoord = com.susagi.policy.TrustedContactAlertCoordinator(
+            config = com.susagi.policy.AlertPolicyConfig(ownerOptInEnabled = ownerAlertOptIn),
+            transport = alertTransport
+        )
+        val callCoordinator = com.guardian.app.protect.advanced.ProtectiveCallCoordinator(
+            store = com.guardian.app.protect.advanced.SharedPreferencesKeyValueStore(appCtx),
+            transport = outboundCallTransportOverride ?: com.guardian.app.protect.advanced.OkHttpProtectiveCallTransport()
+        )
+        val outboundExec = com.susagi.policy.HarshOutboundCallExecutor(
+            context = appCtx,
+            coordinator = callCoordinator,
+            backendUrlProvider = { backendUrl },
+            bearerTokenProvider = tokenFn
+        )
+        val rtcBridge = rtcExecutor?.let {
+            com.susagi.policy.HarshRtcInterventionBridge(
+                executor = it,
+                strictTerminationOptIn = { memorySystem.getVerifiedPreferences().strictAutoTerminationOptIn }
+            )
+        }
+        val adapter = RtcAndAlertGatewayAdapter(
+            rtcBridge = rtcBridge,
+            alertCoordinator = alertCoord,
+            outboundCallExecutor = outboundExec,
+            recipientLookup = { alertTransport.loadVerifiedRecipient() },
+            sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+            revokedCheck = { incId, sessId, target -> isSubjectRevoked(incId, sessId, target) }
+        )
+        attachCommunicationGateway(adapter)
+    }
+
+    /**
+     * Configures an authorized remote reference inference model cleanly while honoring explicit owner consent
+     * and HTTPS/allowlist guards inside [com.susagi.agent.contracts.RemoteReferenceAgentModelClient].
+     */
+    fun configureApprovedRemoteReferenceModel(
+        endpointUrl: String,
+        approvedHosts: Set<String>,
+        apiKey: String = "",
+        modelName: String = "Qwen/Qwen2.5-1.5B-Instruct",
+        allowInsecureLocalhostForTesting: Boolean = false
+    ) {
+        val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
+            endpointUrl = endpointUrl,
+            apiKey = apiKey,
+            modelName = modelName,
+            authorizationProvider = {
+                val prefs = memorySystem.getVerifiedPreferences()
+                prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted
+            },
+            approvedHosts = approvedHosts,
+            allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting
+        )
+        replaceModelClient(client)
     }
 
     fun recordModelSmokeTestResult(modelId: String, succeeded: Boolean) {
@@ -357,12 +440,19 @@ object SgiGuardianRuntime {
             )
             val orch = GuardianAgentOrchestrator(
                 modelClient = resolvedClient,
-                toolRegistry = SecurityToolRegistry(toolRouter, kb, store),
+                toolRegistry = SecurityToolRegistry(toolRouter, kb, store, memorySystem = memorySystem),
                 knowledgeRetriever = kb,
                 incidentHistoryStore = store,
                 navigationExecutor = dispatcher,
                 memorySystem = memorySystem,
-                threatGraph = threatGraph
+                threatGraph = threatGraph,
+                communicationGateway = object : CommunicationExecutionGateway {
+                    override suspend fun executeAuthorizedAction(
+                        request: com.susagi.policy.CommunicationExecutionRequest
+                    ): com.susagi.policy.CommunicationExecutionOutcome =
+                        getCommunicationGateway().executeAuthorizedAction(request)
+                },
+                communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } }
             )
             if (modelClient == null) {
                 orchestratorInstance = orch
@@ -467,7 +557,8 @@ object SgiGuardianRuntime {
             totalInvestigations = if (latestTrace != null) prev.totalInvestigations + 1 else prev.totalInvestigations,
             lastActionState = latestTrace?.destinationRecords?.firstOrNull()?.state ?: prev.lastActionState,
             lastIncidentSummary = latestTrace?.canonicalAssessment?.threatCategory ?: prev.lastIncidentSummary,
-            activeEpoch = generationEpoch.get()
+            activeEpoch = generationEpoch.get(),
+            communicationExecutorsAttached = executorsAttachedFlag
         )
     }
 
@@ -485,11 +576,12 @@ object SgiGuardianRuntime {
         authorizationContext: AuthorizationContext? = null
     ): ScheduledObservationTask? {
         if (rawContent.isBlank()) return null
+        val isBackgroundNotification = triggerType == ProactiveTriggerType.NOTIFICATION_OBSERVATION
         val resolvedAuth = authorizationContext ?: resolveTrustedAuthorization(
             context = context,
             sessionId = sessionId,
             isCallObservation = false,
-            explicitSubmissionByUser = true
+            explicitSubmissionByUser = !isBackgroundNotification
         )
         if (resolvedAuth.revoked || (!resolvedAuth.inspectSubmittedContentAllowed && !resolvedAuth.explicitOwnerConsent)) {
             return null

@@ -12,7 +12,8 @@ enum class ManifestActivationStatus {
     BLOCKED_CHECKSUM_MISMATCH,
     BLOCKED_SIZE_MISMATCH,
     BLOCKED_ABI_OR_RUNTIME_INCOMPATIBLE,
-    BLOCKED_PENDING_TRAINING_EXPORT
+    BLOCKED_PENDING_TRAINING_EXPORT,
+    BLOCKED_FAILED_EVALUATION
 }
 
 data class ModelVerificationReport(
@@ -58,7 +59,8 @@ object ModelHandoverVerifier {
                     obj.optString("approved_provisioning_url", "")
                 ),
                 runtimeVersion = obj.optString("runtime_version", SUPPORTED_RUNTIME_VERSION),
-                evaluationReport = obj.optString("evaluation_report", "")
+                evaluationReport = obj.optString("evaluation_report", ""),
+                deploymentStatus = obj.optString("deployment_status", "PENDING_EVALUATION")
             )
         )
     } catch (e: Exception) {
@@ -79,6 +81,15 @@ object ModelHandoverVerifier {
             reasons.add("Manifest marks artifact pending export/checksum completion.")
             return ModelVerificationReport(
                 status = ManifestActivationStatus.BLOCKED_PENDING_TRAINING_EXPORT,
+                manifest = manifest,
+                reasons = reasons
+            )
+        }
+        val statusUpper = manifest.deploymentStatus.uppercase()
+        if (listOf("REJECTED", "FAILED", "REGRESSION", "UNAPPROVED").any { it in statusUpper }) {
+            reasons.add("Candidate rejected by evaluation gate (deployment_status=${manifest.deploymentStatus}); checksum alone does not permit deployment.")
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_FAILED_EVALUATION,
                 manifest = manifest,
                 reasons = reasons
             )
