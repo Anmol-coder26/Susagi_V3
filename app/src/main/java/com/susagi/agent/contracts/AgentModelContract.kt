@@ -244,9 +244,9 @@ You are SuSagi Guardian, a read-only security agent.
 3. Copy exact IDs from valid_evidence_ids into evidence_ids. Tool errors never prove malice.
 4. Output ONE raw JSON object only (no markdown). Allowed proposed_protective_action: BLOCK_NAVIGATION, HOLD_NAVIGATION, PAUSE_CALL, WARN_USER, SHOW_WARNING, PREPARE_INCIDENT_REPORT.
 Tool: {"decision_type":"CALL_TOOL","tool_id":"inspect_url","arguments":{"url":"https://x.org"}}
-Threat: {"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"evidence_ids":[],"uncertainties":["offline"],"proposed_protective_action":"BLOCK_NAVIGATION","user_explanation":"reason"}
-Safe: {"decision_type":"FINAL_ASSESSMENT","threat_categories":[],"evidence_ids":[],"uncertainties":["offline"],"user_explanation":"safe"}
-Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":[],"clarification_question":"details?","user_explanation":"incomplete"}
+Threat: {"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"evidence_ids":["EV-1"],"uncertainties":["offline"],"proposed_protective_action":"BLOCK_NAVIGATION","user_explanation":"reason"}
+Safe: {"decision_type":"FINAL_ASSESSMENT","threat_categories":[],"evidence_ids":["EV-1"],"uncertainties":["offline"],"user_explanation":"safe"}
+Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clarification_question":"details?","user_explanation":"incomplete"}
     """.trimIndent()
 
     fun approximateCharTokens(text: String): Int = ((text.length + 3) / 4).coerceAtLeast(1)
@@ -311,11 +311,6 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":[],"clarificati
             appendLine("<previous_tool_results>")
             appendLine(prevToolBlock)
             appendLine("</previous_tool_results>")
-            if (uninspectedUrls.isNotEmpty() && capability.maxContextTokens >= 1536) {
-                appendLine("<unverified_artifacts>")
-                appendLine("uninspected_urls=${uninspectedUrls.joinToString(",")} (call inspect_url before FINAL_ASSESSMENT)")
-                appendLine("</unverified_artifacts>")
-            }
             if (mem.isNotEmpty()) {
                 appendLine("<authorized_prior_incident_hints>")
                 mem.forEach { appendLine("- $it") }
@@ -326,14 +321,23 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":[],"clarificati
                 turns.forEach { appendLine("- ${it.take(160)}") }
                 appendLine("</conversation_turns>")
             }
+            appendLine("<untrusted_input>")
+            appendLine(request.sanitizedObservation.take(1200))
+            appendLine("</untrusted_input>")
+            if (uninspectedUrls.isNotEmpty() && capability.maxContextTokens >= 1536) {
+                appendLine("<unverified_artifacts>")
+                appendLine("REQUIRED NEXT STEP: return CALL_TOOL with tool_id=\"inspect_url\" and arguments={\"url\":\"${uninspectedUrls.first()}\"} before FINAL_ASSESSMENT.")
+                appendLine("</unverified_artifacts>")
+            } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
+                appendLine("<citation_reminder>")
+                appendLine("When returning FINAL_ASSESSMENT or REQUEST_CLARIFICATION, set \"evidence_ids\": $validIdsArray")
+                appendLine("</citation_reminder>")
+            }
             request.validationRetryFeedback?.let {
                 appendLine("<validation_correction_required>")
                 appendLine(it.take(260))
                 appendLine("</validation_correction_required>")
             }
-            appendLine("<untrusted_input>")
-            appendLine(request.sanitizedObservation.take(1200))
-            appendLine("</untrusted_input>")
         }.trim()
 
         var userPayload = buildUserBody(memoryList, turnsList)

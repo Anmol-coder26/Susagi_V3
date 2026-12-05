@@ -586,7 +586,17 @@ class GuardianAgentOrchestrator(
                             iteration < config.maxIterations
                         ) {
                             reflectionRetries++
-                            retryFeedback = "Embedded URL (${uninspectedHttpUrls.first()}) has not been inspected yet. Call inspect_url before issuing FINAL_ASSESSMENT."
+                            retryFeedback = "Embedded URL (${uninspectedHttpUrls.first()}) has not been inspected yet. Return CALL_TOOL with tool_id=\"inspect_url\" before FINAL_ASSESSMENT."
+                            iterationDecisions.add(
+                                IterationDecisionRecord(
+                                    iteration = iteration,
+                                    decisionType = dec.decisionType,
+                                    proposedAction = dec.proposedProtectiveAction,
+                                    note = "DEFERRED_FOR_URL_INSPECTION",
+                                    rawModelOutput = modelResp.rawOutput.take(1024),
+                                    latencyMs = modelResp.latencyMs
+                                )
+                            )
                             continue
                         }
                         val claimedRisk = when {
@@ -611,6 +621,16 @@ class GuardianAgentOrchestrator(
                             if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
                                 reflectionRetries++
                                 retryFeedback = refl.correctionPromptFeedback
+                                iterationDecisions.add(
+                                    IterationDecisionRecord(
+                                        iteration = iteration,
+                                        decisionType = dec.decisionType,
+                                        proposedAction = dec.proposedProtectiveAction,
+                                        note = "REFLECTION_RETRY:${refl.correctionPromptFeedback?.take(120)}",
+                                        rawModelOutput = modelResp.rawOutput.take(1024),
+                                        latencyMs = modelResp.latencyMs
+                                    )
+                                )
                                 continue
                             }
                             lastFailedReflection = refl
@@ -623,6 +643,16 @@ class GuardianAgentOrchestrator(
                             val verdictItselfUnsupported = refl.contradictoryDowngradeBlocked ||
                                 refl.unsupportedEscalationBlocked ||
                                 (claimedRisk != Risk.LOW && !validThreatSupport)
+                            iterationDecisions.add(
+                                IterationDecisionRecord(
+                                    iteration = iteration,
+                                    decisionType = dec.decisionType,
+                                    proposedAction = dec.proposedProtectiveAction,
+                                    note = if (verdictItselfUnsupported) "DISCARDED_BY_REFLECTOR" else "STRIPPED_UNREGISTERED_IDS",
+                                    rawModelOutput = modelResp.rawOutput.take(1024),
+                                    latencyMs = modelResp.latencyMs
+                                )
+                            )
                             if (verdictItselfUnsupported) {
                                 // Reflection still rejected the core verdict: discard model conclusion onto deterministic fallback
                                 modelOutputDiscarded = true
