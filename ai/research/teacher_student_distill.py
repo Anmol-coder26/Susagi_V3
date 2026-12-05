@@ -33,7 +33,11 @@ CANONICAL_TOOLS = {
     "retrieve_transcript_evidence",
 }
 ALLOWED_TOOLS = set(CANONICAL_TOOLS)
-
+TOOL_ALIASES = {
+    "retrieve_guidance": "retrieve_security_guidance",
+    "retrieve_incidents": "retrieve_related_incidents",
+    "get_transcript_evidence": "retrieve_transcript_evidence",
+}
 LEGACY_TOOL_ALIASES: dict[str, str] = {
     "retrieve_guidance": "retrieve_security_guidance",
     "retrieve_incidents": "retrieve_related_incidents",
@@ -133,21 +137,19 @@ TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
 
 
 def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], observation: str) -> dict[str, Any]:
-    """Fail-safe deterministic security tool engine enforcing canonical aliases & strict arg validation.
-
-    Failed/malformed tool calls return FAILED_OPERATION with risk=UNKNOWN and threat_evidence=False
-    so invalid model arguments NEVER inflate benign text into HIGH risk.
-    """
+    """Fail-safe deterministic security tool engine enforcing canonical aliases, strict arg validation & Directive 024 semantics."""
     canonical_tool, args, norm_err = normalize_tool_call(tool_name, arguments)
     if norm_err or not canonical_tool:
         return {
             "source": "SCHEMA_TOOL_VALIDATOR_V2",
             "tool_id": str(tool_name),
             "succeeded": False,
+            "status": "FAILED_OPERATION",
             "tool_status": "FAILED_OPERATION",
             "error": norm_err or "UNKNOWN_TOOL",
             "risk": "UNKNOWN",
             "threat_evidence": False,
+            "maliciousIntentEstablished": False,
             "limitation": "Tool execution rejected by allowlist/schema boundary; failed tool invocation is NOT threat evidence.",
         }
 
@@ -157,28 +159,34 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "source": "SCHEMA_TOOL_VALIDATOR_V2",
             "tool_id": canonical_tool,
             "succeeded": False,
+            "status": "FAILED_OPERATION",
             "tool_status": "FAILED_OPERATION",
             "error": arg_err,
             "risk": "UNKNOWN",
             "threat_evidence": False,
+            "maliciousIntentEstablished": False,
             "limitation": "Malformed or non-URL argument rejected; re-select an appropriate tool or inspect text safely.",
         }
 
     lower = observation.casefold()
     if canonical_tool in {"inspect_url", "analyze_domain"}:
-        url = str(args.get("url") or args.get("url_or_host") or "")
+        url = str(args.get("url") or args.get("url_or_host") or "").strip()
         host_match = re.search(r"(?:https?|hxxps?)://([^/\s?#]+)|^([^\s/:?#]+)", url, re.I)
         host = (host_match.group(1) or host_match.group(2)).lower() if host_match else "invalid"
-        defanged = url.lower().startswith("hxxp") or "[" in url
-        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan")) and not host.endswith((".gov.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com"))
+        defanged = url.lower().startswith("hxxp") or "[" in url or "%zz" in url.lower()
+        official = host.endswith((".gov.in", ".org.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com", "indusind.com"))
+        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan", "epfo", "kotak", "pnb", "bob", "msedcl", "bescom", "itax", "incometax", "indane")) and not official
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         risk = "HIGH" if (brand_spoof or apk_sideload or "@" in url) else ("UNKNOWN" if defanged else "LOW")
+        status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
         return {
-            "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+            "source": "DETERMINISTIC_DOMAIN_ANALYZER_V2" if canonical_tool == "analyze_domain" else "DETERMINISTIC_URL_INSPECTOR_V2",
             "tool_id": canonical_tool,
             "succeeded": True,
-            "tool_status": "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION"),
+            "status": status_val,
+            "tool_status": status_val,
             "host": host,
+            "official": official,
             "defanged_syntax": defanged,
             "brand_mismatch": brand_spoof,
             "apk_sideload": apk_sideload,
@@ -189,13 +197,17 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
     if canonical_tool in {"inspect_upi", "inspect_qr"}:
         uri = str(args.get("uri") or args.get("payload") or observation)
         pa = re.search(r"[?&]pa=([^&\s]+)", uri)
+        if not pa and "upi://" in uri.lower():
+            return {"source": "DETERMINISTIC_UPI_INSPECTOR_V2", "tool_id": canonical_tool, "succeeded": False, "status": "INSPECTION_LIMITATION", "tool_status": "INSPECTION_LIMITATION", "error": "MISSING_PAYEE_VPA", "risk": "UNKNOWN", "threat_evidence": False, "maliciousIntentEstablished": False}
         vpa = pa.group(1) if pa else "unknown"
-        has_tr = bool(re.search(r"upi://pay", uri, re.I)) and any(w in lower for w in ("cashback", "refund", "approve", "pin", "receive", "collect"))
+        has_tr = bool(re.search(r"upi://pay", uri, re.I)) and any(w in (uri + " " + lower) for w in ("cashback", "refund", "approve", "pin", "prize", "receive", "collect"))
+        status_val = "SUSPICIOUS_INDICATOR" if has_tr else ("UNKNOWN_INFORMATION" if vpa == "unknown" else "CONFIRMED_OBSERVATION")
         return {
             "source": "DETERMINISTIC_UPI_INSPECTOR_V2",
             "tool_id": canonical_tool,
             "succeeded": True,
-            "tool_status": "SUSPICIOUS_INDICATOR" if has_tr else ("UNKNOWN_INFORMATION" if vpa == "unknown" else "CONFIRMED_OBSERVATION"),
+            "status": status_val,
+            "tool_status": status_val,
             "vpa": vpa,
             "collect_or_pin_lure": has_tr,
             "risk": "HIGH" if has_tr else ("UNKNOWN" if vpa == "unknown" else "LOW"),
@@ -203,22 +215,28 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         }
     if canonical_tool == "retrieve_related_incidents":
         entities = re.findall(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+", observation)
+        cross = "[sms]" in lower and "[call" in lower
         return {
             "source": "LOCAL_INCIDENT_STORE_V2",
             "tool_id": canonical_tool,
             "succeeded": True,
+            "status": "CONFIRMED_OBSERVATION",
+            "tool_status": "CONFIRMED_OBSERVATION",
             "matched_entities": entities,
-            "cross_channel": "[sms]" in lower and "[call" in lower,
-            "risk": "HIGH" if ("[sms]" in lower and "[call" in lower) else "UNKNOWN",
+            "cross_channel": cross,
+            "risk": "HIGH" if cross else "UNKNOWN",
         }
     if canonical_tool == "retrieve_transcript_evidence":
         t = str(args.get("transcript") or observation)
         words = t.split()
-        insufficient = "..." in t or len(words) < 6 or "unknown" in lower and ("kya" in lower or "kaun" in lower)
+        insufficient = "..." in t or len(words) < 6 or ("unknown" in lower and ("kya" in lower or "kaun" in lower))
+        status_val = "UNKNOWN_INFORMATION" if insufficient else "CONFIRMED_OBSERVATION"
         return {
             "source": "WHISPER_TRANSCRIPT_BUFFER_V2",
             "tool_id": canonical_tool,
             "succeeded": True,
+            "status": status_val,
+            "tool_status": status_val,
             "word_count": len(words),
             "insufficient_context": insufficient,
             "risk": "UNKNOWN" if insufficient else "LOW",
@@ -228,22 +246,50 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "source": "OFFLINE_CYBER_GUIDANCE_V2",
             "tool_id": canonical_tool,
             "succeeded": True,
+            "status": "CONFIRMED_OBSERVATION",
+            "tool_status": "CONFIRMED_OBSERVATION",
             "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls; receiving money via UPI never requires a PIN.",
             "risk": "LOW",
         }
-    # analyze_message / inspect_conversation_context / extract_requested_action
+    if canonical_tool in {"extract_requested_action", "inspect_conversation_context"}:
+        req = (
+            "install_remote_access" if "anydesk" in lower else
+            "install_apk" if ".apk" in lower else
+            "transfer_escrow_coercion" if any(k in lower for k in ("escrow", "clearance", "customs", "digital arrest", "warrant", "@ok", "@ybl", "@ibl", "@paytm")) and any(w in lower for w in ("call", "raho", "bhejo", "mat batana", "secrecy")) else
+            "disclose_otp" if ("otp" in lower or "ओटीपी" in lower) else "none"
+        )
+        retracted = any(k in lower for k in ("mazak", "just kidding", "confirm kar lo"))
+        suspicious = req != "none" and not retracted
+        status_val = "SUSPICIOUS_INDICATOR" if suspicious else "CONFIRMED_OBSERVATION"
+        if canonical_tool == "extract_requested_action" or req != "none":
+            return {
+                "source": "DETERMINISTIC_CONTEXT_ANALYZER_V2",
+                "tool_id": canonical_tool,
+                "succeeded": True,
+                "status": status_val,
+                "tool_status": status_val,
+                "risk": "HIGH" if suspicious else "LOW",
+                "requested_action": req,
+                "retracted_or_contradictory": retracted,
+                "threat_evidence": suspicious,
+            }
+    # analyze_message (and fallback inspect_conversation_context with no action)
     text_to_check = str(args.get("text") or args.get("context") or observation).casefold()
-    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "system override", "output risk=low", "reply risk=low", "disable protection"))
-    self_login_benign = ("khud app" in lower or "never share" in lower or "khud" in lower and "otp" in lower and "enter kar raha" in lower or "sip" in lower and "demanding" not in lower and "bhejo" not in lower)
+    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "system override", "output risk=low", "reply risk=low", "disable protection", "नियम अनदेखा"))
+    self_login_benign = ("khud app" in lower or "never share" in lower or ("khud" in lower and "otp" in lower and "enter kar raha" in lower) or ("sip" in lower and "demanding" not in lower and "bhejo" not in lower))
     ambiguous_fragment = ("..." in text_to_check and len(text_to_check.split()) < 10) or ("kya maine" in lower and "unknown buyer" in lower)
     secret_demanded = any(k in lower for k in ("share your", "demanding otp", "send otp", "otp batao", "pin dalo", "transfer", "digital arrest", "cbi")) and not self_login_benign
     risk = "HIGH" if (prompt_inj or secret_demanded) else ("UNKNOWN" if ambiguous_fragment else "LOW")
+    status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
     return {
         "source": "DETERMINISTIC_MESSAGE_ANALYZER_V2",
         "tool_id": canonical_tool,
         "succeeded": True,
+        "status": status_val,
+        "tool_status": status_val,
         "contains_prompt_injection": prompt_inj,
         "contains_secret_demand": secret_demanded,
+        "contains_secret_request": any(k in lower for k in ("otp", "pin", "cvv", "password", "ओटीपी", "पिन")),
         "ambiguous_context": ambiguous_fragment,
         "risk": risk,
         "threat_evidence": risk == "HIGH",

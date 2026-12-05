@@ -52,6 +52,10 @@ import com.susagi.intelligence.NavigationOutcome
 import com.susagi.intelligence.NavigationPolicy
 import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.PromptInjectionInspection
+import com.susagi.policy.CommunicationActionType
+import com.susagi.policy.CommunicationExecutionGateway
+import com.susagi.policy.CommunicationExecutionOutcome
+import com.susagi.policy.CommunicationExecutionRequest
 import com.susagi.policy.CybercrimeIncidentReport
 import com.susagi.policy.CybercrimeIncidentReportManager
 import com.susagi.safety.Risk
@@ -105,6 +109,16 @@ data class AgentInvestigationConfig(
     val networkAvailable: Boolean = false
 )
 
+data class IterationDecisionRecord(
+    val iteration: Int,
+    val decisionType: AgentDecisionType,
+    val toolId: String? = null,
+    val arguments: Map<String, String> = emptyMap(),
+    val toolStatus: String? = null,
+    val proposedAction: String? = null,
+    val note: String? = null
+)
+
 data class AgentExecutionTrace(
     val incidentId: String,
     val observation: SecurityObservation,
@@ -129,8 +143,87 @@ data class AgentExecutionTrace(
     val clarificationQuestion: String? = null,
     val finalExplanation: String,
     val memoryHintsInjectedCount: Int = 0,
-    val modelOutputDiscarded: Boolean = false
-)
+    val memoryHintsUsed: List<String> = emptyList(),
+    val modelOutputDiscarded: Boolean = false,
+    val proposedProtectiveAction: String? = null,
+    val communicationAuthorization: CentralActionAuthorization? = null,
+    val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
+    val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
+    val researchModeExperimental: Boolean = false
+) {
+    /**
+     * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
+     * cleanly for UI inspection, automated verification, and engineering audit.
+     */
+    fun toStructuredJson(): String {
+        val root = org.json.JSONObject()
+        root.put("incidentId", incidentId)
+        root.put("modelIdentity", aiModelUsed)
+        root.put("inferenceStatus", inferenceStatus.name)
+        root.put("executionMode", routingDecision.mode.name)
+        root.put("researchModeExperimental", researchModeExperimental)
+        root.put("completionStatus", completionStatus.name)
+
+        val initDec = iterationDecisions.firstOrNull()
+        root.put("initialDecision", initDec?.let {
+            org.json.JSONObject().apply {
+                put("iteration", it.iteration)
+                put("decisionType", it.decisionType.name)
+                if (it.toolId != null) put("toolId", it.toolId)
+                if (it.proposedAction != null) put("proposedAction", it.proposedAction)
+            }
+        } ?: org.json.JSONObject.NULL)
+
+        val subArr = org.json.JSONArray()
+        iterationDecisions.drop(1).forEach { dec ->
+            subArr.put(org.json.JSONObject().apply {
+                put("iteration", dec.iteration)
+                put("decisionType", dec.decisionType.name)
+                if (dec.toolId != null) put("toolId", dec.toolId)
+                if (dec.proposedAction != null) put("proposedAction", dec.proposedAction)
+                if (dec.note != null) put("note", dec.note)
+            })
+        }
+        root.put("subsequentDecisions", subArr)
+
+        val toolsArr = org.json.JSONArray()
+        toolCallsExecuted.zip(toolResults).forEach { (c, r) ->
+            toolsArr.put(org.json.JSONObject().apply {
+                put("toolId", c.toolId)
+                put("arguments", org.json.JSONObject(c.arguments))
+                put("succeeded", r.succeeded)
+                put("status", r.status.name)
+                put("observedRiskBand", r.observedRiskBand?.name ?: "N/A")
+                put("facts", org.json.JSONObject(r.facts))
+                put("limitations", org.json.JSONArray(r.limitations))
+                if (r.error != null) put("error", r.error)
+            })
+        }
+        root.put("toolsExecuted", toolsArr)
+        root.put("finalAssessment", org.json.JSONObject().apply {
+            put("riskBand", canonicalAssessment.riskBand.name)
+            put("threatCategory", canonicalAssessment.threatCategory)
+            put("uncertainty", canonicalAssessment.uncertainty)
+            put("limitations", org.json.JSONArray(canonicalAssessment.inspectionLimitations))
+        })
+        val primaryDestAuth = destinationRecords.firstOrNull()?.authorization
+        root.put("proposedProtectiveAction", proposedProtectiveAction ?: primaryDestAuth?.boundActionType?.name ?: "NONE")
+        root.put(
+            "independentAuthorization",
+            primaryDestAuth?.takeIf { !it.authorized }?.reason
+                ?: communicationAuthorization?.reason
+                ?: primaryDestAuth?.reason
+                ?: "NO_ACTION_REQUIRED"
+        )
+        root.put("destinationAuthorization", primaryDestAuth?.reason ?: "NO_DESTINATION_ACTION")
+        root.put("communicationAuthorization", communicationAuthorization?.reason ?: "NO_COMMUNICATION_ACTION")
+        root.put("executionOutcome", communicationExecutionOutcome?.let {
+            "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}:${it.failureReason ?: "OK"}"
+        } ?: destinationRecords.firstOrNull()?.state?.name ?: "NONE")
+        root.put("memoryHintsUsed", org.json.JSONArray(memoryHintsUsed))
+        return root.toString(2)
+    }
+}
 
 /**
  * Bounded, model-driven SGI Agent Orchestrator (Directive 017 Parts 4, 5, 6, 7, 14, 15, 26).
@@ -150,6 +243,8 @@ class GuardianAgentOrchestrator(
     private val navigationExecutor: NavigationActionExecutor? = null,
     private val memorySystem: SgiMemorySystem = SgiMemorySystem(),
     private val threatGraph: LightweightThreatGraph = LightweightThreatGraph(),
+    private val communicationGateway: CommunicationExecutionGateway? = null,
+    private val communicationRecipientProvider: (() -> String?)? = null,
     private val config: AgentInvestigationConfig = AgentInvestigationConfig(),
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
@@ -173,6 +268,7 @@ class GuardianAgentOrchestrator(
     )
 
     private val urlRegex = Regex("""(?:https?://|hxxps?://|upi://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
+    private val vpaRegex = Regex("""\b[A-Za-z0-9._-]{2,}@(?:ok[a-z0-9]+|ybl|ibl|paytm|axl|upi|icici|sbi|hdfc|axis|demo)\b""", RegexOption.IGNORE_CASE)
 
     suspend fun investigate(observation: SecurityObservation): AgentExecutionTrace = withContext(Dispatchers.Default) {
         val startMs = clockMs()
@@ -242,15 +338,16 @@ class GuardianAgentOrchestrator(
         recordToolResult(fastResult)
 
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
+        val discoveredVpasInitial = extractUniqueVpas(observation)
         val queryEntities = buildSet {
             discoveredUrlsInitial.forEach { dest ->
                 runCatching { URI(if ("://" in dest) dest else "https://$dest").host?.lowercase(Locale.ROOT) }
                     .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
+                    ?.takeIf { it.isNotBlank() && !it.equals("pay", ignoreCase = true) }
                     ?.let { add(it) }
                 add(dest.lowercase(Locale.ROOT))
             }
-            observation.extractedVpa?.takeIf { it.isNotBlank() }?.let { add(it.lowercase(Locale.ROOT)) }
+            discoveredVpasInitial.forEach { add(it.lowercase(Locale.ROOT)) }
         }
         val fastCategory = fastResult.facts["threatCategory"].orEmpty()
         val hintBudgetChars = (modelClient.capability.maxContextTokens * 2).coerceIn(240, 1400)
@@ -312,6 +409,7 @@ class GuardianAgentOrchestrator(
         var discardReason: String? = null
         var lastFailedReflection: ReflectionOutcome? = null
         val rawRejectedFromFinalDecision = mutableListOf<String>()
+        val iterationDecisions = mutableListOf<IterationDecisionRecord>()
         var lastInferStatus = modelClient.currentStatus()
         val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
             val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
@@ -413,22 +511,40 @@ class GuardianAgentOrchestrator(
 
                         callsExecuted.add(tc)
                         recordToolResult(execOut)
+                        iterationDecisions.add(
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                toolId = tc.toolId,
+                                arguments = tc.arguments,
+                                toolStatus = execOut.status.name
+                            )
+                        )
                     }
 
                     AgentDecisionType.REQUEST_CLARIFICATION -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.clarificationQuestion)
+                        )
                         completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
                         break
                     }
 
                     AgentDecisionType.ABSTAIN -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.abstainReason)
+                        )
                         completionStatus = LoopCompletionStatus.ABSTAINED
                         break
                     }
 
                     AgentDecisionType.STOP_INVESTIGATION -> {
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(iteration, dec.decisionType)
+                        )
                         completionStatus = LoopCompletionStatus.STOPPED_BY_PLANNER
                         break
                     }
@@ -483,6 +599,13 @@ class GuardianAgentOrchestrator(
                             break
                         }
                         finalModelDecision = dec
+                        iterationDecisions.add(
+                            IterationDecisionRecord(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                proposedAction = dec.proposedProtectiveAction
+                            )
+                        )
                         completionStatus = LoopCompletionStatus.COMPLETED
                         break
                     }
@@ -687,15 +810,75 @@ class GuardianAgentOrchestrator(
 
         val firstHighDest = destRecords.firstOrNull { it.assessment.riskBand == Risk.HIGH }?.canonicalDestination
         val extractedDom = firstHighDest?.let { u -> runCatching { URI(u).host }.getOrNull() }
+            ?: discoveredUrlsInitial.firstNotNullOfOrNull { u -> runCatching { URI(if ("://" in u) u else "https://$u").host }.getOrNull()?.takeIf { !it.equals("pay", ignoreCase = true) } }
+        val primaryVpa = observation.extractedVpa?.takeIf { it.isNotBlank() } ?: discoveredVpasInitial.firstOrNull()
+
+        val proposedCommAction = resolveProposedCommunicationAction(
+            observation = observation,
+            assessment = topAssessment,
+            modelDecision = if (modelOutputDiscarded) null else finalModelDecision,
+            registeredEvidence = registeredEvidence
+        )
+        var commAuthorization: CentralActionAuthorization? = null
+        var commOutcome: CommunicationExecutionOutcome? = null
+        if (proposedCommAction != null && registeredEvidence.isNotEmpty()) {
+            val centralType = when (proposedCommAction) {
+                CommunicationActionType.WARN_USER -> CentralActionType.WARN_USER
+                CommunicationActionType.PAUSE_CALL -> CentralActionType.PAUSE_CALL
+                CommunicationActionType.RESUME_CALL -> CentralActionType.RESUME_CALL
+                CommunicationActionType.END_CALL -> CentralActionType.END_CALL
+                CommunicationActionType.SEND_TRUSTED_ALERT -> CentralActionType.SEND_TRUSTED_ALERT
+                CommunicationActionType.PLACE_TRUSTED_CONTACT_CALL -> CentralActionType.PLACE_TRUSTED_CONTACT_CALL
+            }
+            val destOrRecipient = when (proposedCommAction) {
+                CommunicationActionType.SEND_TRUSTED_ALERT,
+                CommunicationActionType.PLACE_TRUSTED_CONTACT_CALL -> communicationRecipientProvider?.invoke()?.takeIf { it.isNotBlank() } ?: "trusted-contact-unconfigured"
+                else -> observation.sessionId
+            }
+            val effectiveCommRisk = if (registeredEvidence.any {
+                    it.observedRisk == Risk.HIGH || it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR
+                }
+            ) Risk.HIGH else topAssessment.riskBand
+            val commReq = CentralActionRequest(
+                requestId = "$incidentId-comm",
+                incidentId = incidentId,
+                sessionId = observation.sessionId,
+                actionType = centralType,
+                evidenceIds = registeredEvidence.take(4).map { it.evidenceId },
+                destinationOrRecipientRef = destOrRecipient,
+                riskBand = effectiveCommRisk,
+                authorizationContext = observation.authorizationContext,
+                expiresAtMs = nowMs + 60_000L,
+                idempotencyKey = "$incidentId:${proposedCommAction.name}:${observation.sessionId}"
+            )
+            val auth = policy.authorize(commReq)
+            commAuthorization = auth
+            if (auth.authorized && communicationGateway != null) {
+                commOutcome = communicationGateway.executeAuthorizedAction(
+                    CommunicationExecutionRequest(
+                        incidentId = incidentId,
+                        sessionId = observation.sessionId,
+                        actionType = proposedCommAction,
+                        authorizationBinding = auth,
+                        evidenceReferences = registeredEvidence.take(4).map { it.evidenceId },
+                        expiryMs = nowMs + 60_000L,
+                        idempotencyKey = "$incidentId:${proposedCommAction.name}",
+                        redactedSummary = injection.sanitizedTextForSummary.take(160),
+                        recipientOrRoomRef = destOrRecipient
+                    )
+                )
+            }
+        }
+
         correlationEngine?.let { corr ->
-            if (extractedDom != null || observation.extractedVpa != null) {
+            if (extractedDom != null || primaryVpa != null) {
                 corr.ingestEvent(
                     SecuritySignalEvent(
                         timestamp = observation.timestampMs,
                         channel = ThreatChannel.MESSAGE,
                         rawContent = injection.sanitizedTextForSummary,
                         extractedDomain = extractedDom,
-                        extractedVpa = observation.extractedVpa,
+                        extractedVpa = primaryVpa,
                         threatIndicators = topAssessment.detectedEvidence,
                         assessment = InferenceResult(
                             threatType = topAssessment.threatCategory,
@@ -723,21 +906,27 @@ class GuardianAgentOrchestrator(
             sourceId = observation.observationId,
             extractedUrl = firstHighDest ?: destinations.firstOrNull(),
             extractedDomain = extractedDom,
-            extractedVpa = observation.extractedVpa,
+            extractedVpa = primaryVpa,
             requestedAction = topAssessment.requestedAction,
-            protectiveActionTaken = destRecords.firstOrNull { it.state == DestinationActionState.BLOCK_CONFIRMED }?.state?.name,
+            protectiveActionTaken = destRecords.firstOrNull { it.state == DestinationActionState.BLOCK_CONFIRMED }?.state?.name
+                ?: commOutcome?.let { "${it.actionType.name}:${it.rtcMediaStatus.name}" },
             timestampMs = observation.timestampMs
         )
 
-        if (topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) {
+        val storedEntities = (listOfNotNull(extractedDom, primaryVpa) + discoveredVpasInitial).map { it.lowercase(Locale.ROOT) }.toSet()
+        if ((topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) &&
+            observation.authorizationContext.retainIncidentEvidenceAllowed
+        ) {
             memorySystem.recordIncident(
                 IncidentMemoryEntry(
                     incidentId = incidentId,
                     createdAtMs = nowMs,
                     threatCategory = topAssessment.threatCategory,
-                    entities = listOfNotNull(extractedDom, observation.extractedVpa).toSet(),
+                    entities = storedEntities,
                     confirmedFindings = topAssessment.detectedEvidence,
-                    protectiveActionsTaken = destRecords.map { it.state.name },
+                    protectiveActionsTaken = destRecords.map { it.state.name } + listOfNotNull(
+                        commOutcome?.let { "${it.actionType.name}:${it.failureReason ?: it.rtcMediaStatus.name}" }
+                    ),
                     resolutionStatus = if (cyberDraft != null) "DRAFT_PREPARED" else "WARNED",
                     sessionId = observation.sessionId
                 )
@@ -788,8 +977,50 @@ class GuardianAgentOrchestrator(
             clarificationQuestion = finalModelDecision?.clarificationQuestion,
             finalExplanation = finalExplanation,
             memoryHintsInjectedCount = memoryHintsResult.hints.size,
-            modelOutputDiscarded = modelOutputDiscarded
+            memoryHintsUsed = memoryHintsResult.hints,
+            modelOutputDiscarded = modelOutputDiscarded,
+            proposedProtectiveAction = proposedCommAction?.name ?: finalModelDecision?.proposedProtectiveAction,
+            communicationAuthorization = commAuthorization,
+            communicationExecutionOutcome = commOutcome,
+            iterationDecisions = iterationDecisions.toList(),
+            researchModeExperimental = observation.authorizationContext.researchModeExperimental
         )
+    }
+
+    private fun extractUniqueVpas(observation: SecurityObservation): List<String> {
+        val fromUri = Regex("""[?&]pa=([^&\s]+)""", RegexOption.IGNORE_CASE)
+            .findAll(observation.rawContent + " " + observation.extractedUrls.joinToString(" "))
+            .map { it.groupValues[1] }
+            .toList()
+        val fromText = vpaRegex.findAll(observation.rawContent).map { it.value }.toList()
+        return (listOfNotNull(observation.extractedVpa) + fromUri + fromText)
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun resolveProposedCommunicationAction(
+        observation: SecurityObservation,
+        assessment: CanonicalSecurityAssessment,
+        modelDecision: AgentDecision?,
+        registeredEvidence: List<RegisteredEvidence>
+    ): CommunicationActionType? {
+        val modelAction = modelDecision?.proposedProtectiveAction?.uppercase(Locale.ROOT)
+        when (modelAction) {
+            "PAUSE_CALL" -> return CommunicationActionType.PAUSE_CALL
+            "RESUME_CALL" -> return CommunicationActionType.RESUME_CALL
+            "END_CALL" -> return CommunicationActionType.END_CALL
+            "SEND_TRUSTED_ALERT" -> return CommunicationActionType.SEND_TRUSTED_ALERT
+            "PLACE_TRUSTED_CONTACT_CALL" -> return CommunicationActionType.PLACE_TRUSTED_CONTACT_CALL
+            "WARN_USER" -> return CommunicationActionType.WARN_USER
+        }
+        val hasDangerous = assessment.riskBand == Risk.HIGH ||
+            registeredEvidence.any { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }
+        return if (hasDangerous && observation.inputChannel == CanonicalInputType.CALL_TRANSCRIPT) {
+            CommunicationActionType.PAUSE_CALL
+        } else if (hasDangerous && modelDecision != null) {
+            CommunicationActionType.WARN_USER
+        } else null
     }
 
     private fun extractUniqueDestinations(observation: SecurityObservation): List<String> {

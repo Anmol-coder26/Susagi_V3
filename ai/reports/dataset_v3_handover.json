@@ -1,0 +1,27 @@
+{
+  "coordination_id": "anmol-harsh-dataset-v3-expansion-001",
+  "dataset_revision": "sgi_agentic_v3.0",
+  "directory": "ai/dataset/sgi_agentic_v3",
+  "preserved_pilot": "ai/dataset/sgi_agentic_v2_1 (manifest_sha256=2f639c784826833a39d1dc25cfda4372600b200ecd644affb42bd939fef8e08a)",
+  "manifest_path": "ai/dataset/sgi_agentic_v3/manifest.json",
+  "manifest_sha256": "62bd83f85373dbda941566e4c3a185d902b44e14f9585ada63085f6d05127d7a",
+  "human_review_sample_path": "ai/dataset/sgi_agentic_v3/human_review_sample.jsonl",
+  "human_review_sample_sha256": "68357a64e39e0df1c32a00387fb1834434ffcfa9852f631bac368d78a970a39c",
+  "total_records": 804,
+  "family_leakage": 0,
+  "near_duplicate_train_eval_jaccard_ge_0_85": 0,
+  "split_counts": {
+    "train": 540,
+    "val": 80,
+    "test": 80,
+    "qualification_eval": 80,
+    "adversarial_eval": 24
+  },
+  "split_sha256s": {
+    "train": "401d01c462ade5d9168cb207083a41f24c0efac5fe6816c9a690cc787554800a",
+    "val": "cf016c9fcd5406fea4971716d5b146408a0637b72810e1d409a9311db1029c8b",
+    "test": "d6cb69bd5e2be8446e9f6fdb28d65a5b3c066aca34028fb62ab6211a1731609d",
+    "qualification_eval": "3c41538ac47baca7cdf256b4c1966dc4f07e64e865a0bca49d8adecbfd5ddb17",
+    "adversarial_eval": "bc81dd8e378d85be918efd90950e3236f89db89a4af48a823287b5e4e070e76c"
+  }
+}

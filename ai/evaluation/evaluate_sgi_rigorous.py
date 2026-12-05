@@ -353,7 +353,7 @@ def main() -> None:
 
     v2_test = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2" / "test.jsonl")
     v2_adv = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2" / "adversarial_eval.jsonl")
-    v21_test_full = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1" / "test.jsonl")
+    v21_test_full = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1_harsh" / "test.jsonl")
     v21_test = v21_test_full[: args.v21_limit] if args.v21_limit > 0 else v21_test_full
 
     report: dict[str, Any] = {

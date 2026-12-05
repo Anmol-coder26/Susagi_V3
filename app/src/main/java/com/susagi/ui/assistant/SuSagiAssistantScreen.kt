@@ -124,6 +124,20 @@ enum class ToolMode {
     REVIEW_HISTORY
 }
 
+data class AgentObservabilitySnapshot(
+    val observationPreview: String,
+    val investigationStatus: String,
+    val capabilityTierSummary: String,
+    val decisionChainSummary: String,
+    val toolsExecuted: List<String>,
+    val evidenceItems: List<String>,
+    val uncertaintySummary: String,
+    val proposedAction: String,
+    val authorizationStatus: String,
+    val executionOutcome: String,
+    val modelIdentityAndAvailability: String
+)
+
 data class AssistantMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
@@ -133,10 +147,11 @@ data class AssistantMessage(
     val toolName: String? = null,
     val evidence: List<String> = emptyList(),
     val threatCategory: String? = null,
-    val riskBand: String? = null, // "LOW", "REVIEW", "HIGH"
+    val riskBand: String? = null, // "LOW", "REVIEW", "HIGH", "UNKNOWN"
     val suggestedActions: List<String> = emptyList(),
     val isStreaming: Boolean = false,
-    val isMissingModelNotice: Boolean = false
+    val isMissingModelNotice: Boolean = false,
+    val agentTrace: AgentObservabilitySnapshot? = null
 )
 
 /**
@@ -287,17 +302,23 @@ fun SuSagiAssistantScreen(
     // Tool Execution Handlers
     // -------------------------------------------------------------------------
 
-    fun executeAnalyzeMessageTool(rawMessage: String) {
-        val trimmed = rawMessage.trim()
+    fun runAgentToolInspection(
+        inputChannel: com.susagi.intelligence.CanonicalInputType,
+        headerPrefix: String,
+        sourceTag: String,
+        rawInput: String,
+        suggestedActions: List<String>
+    ) {
+        val trimmed = rawInput.trim()
         if (trimmed.isBlank()) return
 
-        messages.add(AssistantMessage(isUser = true, text = "🛡️ [Tool: Analyze Message]\n$trimmed"))
-        conversationManager.addUserMessage("Analyze this suspicious message: $trimmed")
+        messages.add(AssistantMessage(isUser = true, text = "$headerPrefix\n$trimmed"))
+        conversationManager.addUserMessage("Investigate $sourceTag input: $trimmed")
 
         coroutineScope.launch {
             val inferredLang = when {
                 trimmed.any { it in '\u0900'..'\u097F' } -> "hi"
-                listOf("kya", "nahi", "karo", "bhejo", "paise", "khata").any { it in trimmed.lowercase() } -> "hinglish"
+                listOf("kya", "nahi", "karo", "bhejo", "paise", "khata", "turant").any { it in trimmed.lowercase() } -> "hinglish"
                 else -> "en"
             }
             val resolvedAuth = com.susagi.agent.orchestration.SgiGuardianRuntime.resolveTrustedAuthorization(
@@ -309,31 +330,79 @@ fun SuSagiAssistantScreen(
             val trace = agentOrchestrator.investigate(
                 com.susagi.agent.orchestration.SecurityObservation(
                     sessionId = "assistant-session",
-                    inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
-                    source = "assistant_analyze_message",
+                    inputChannel = inputChannel,
+                    source = sourceTag,
                     language = inferredLang,
                     rawContent = trimmed,
                     authorizationContext = resolvedAuth
                 )
             )
+            val runtimeSnapshot = com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.value
             val toolSummary = trace.toolCallsExecuted.joinToString(" -> ") { it.toolId }
+            val toolsDetailed = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
+                val argsPreview = c.arguments.entries.joinToString { "${it.key}=${it.value.take(40)}" }
+                "${c.toolId}($argsPreview) -> ${r.status.name}"
+            }
+            val destRec = trace.destinationRecords.firstOrNull()
+            val authStatus = trace.communicationAuthorization?.reason
+                ?: destRec?.authorization?.reason
+                ?: "NO_ACTION_PROPOSED"
+            val execOutcome = trace.communicationExecutionOutcome?.let {
+                "${it.actionType.name}: rtc=${it.rtcMediaStatus.name} sms=${it.smsDeliveryState.name} attached=${it.executorAttached} ${it.failureReason.orEmpty()}".trim()
+            } ?: destRec?.let { "${it.state.name} (${it.details})" }
+                ?: "NO_EXTERNAL_ACTION_EXECUTED"
+            val proposedAct = trace.proposedProtectiveAction
+                ?: destRec?.authorization?.boundActionType?.name
+                ?: trace.canonicalAssessment.recommendedProtectiveAction.name
+            val uncertainty = trace.canonicalAssessment.inspectionLimitations.firstOrNull()
+                ?: if (trace.completionStatus != com.susagi.agent.orchestration.LoopCompletionStatus.COMPLETED) {
+                    "Investigation status=${trace.completionStatus.name}; verify independently."
+                } else {
+                    "Offline evidence inspection only."
+                }
+
+            val decisionChain = if (trace.iterationDecisions.isNotEmpty()) {
+                trace.iterationDecisions.joinToString(" -> ") { d ->
+                    "${d.iteration}:${d.toolId ?: d.decisionType.name}"
+                }
+            } else {
+                "DETERMINISTIC_FAST_SCREEN"
+            }
+            val tierBadge = buildString {
+                append(runtimeSnapshot.capabilityTierLabel.name)
+                if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
+                append(" | ").append(runtimeSnapshot.commsServicesStatus)
+            }
+            val traceSnapshot = AgentObservabilitySnapshot(
+                observationPreview = trimmed.take(120),
+                investigationStatus = trace.completionStatus.name,
+                capabilityTierSummary = tierBadge,
+                decisionChainSummary = decisionChain,
+                toolsExecuted = toolsDetailed,
+                evidenceItems = trace.registeredEvidence.take(5).map { "${it.evidenceId}: ${it.description}" },
+                uncertaintySummary = uncertainty,
+                proposedAction = proposedAct,
+                authorizationStatus = authStatus,
+                executionOutcome = execOutcome,
+                modelIdentityAndAvailability = "${trace.aiModelUsed} | ${trace.inferenceStatus.name} | ${runtimeSnapshot.readinessStage.name}"
+            )
             val riskBandStr = trace.canonicalAssessment.riskBand.name
-            val userBody = "${trace.finalExplanation}\n\nMode: ${trace.aiModelUsed}"
             val toolMsg = AssistantMessage(
                 isUser = false,
                 isToolResult = true,
                 toolName = "SGI Agent (${trace.completionStatus.name})",
-                text = userBody,
+                text = trace.finalExplanation,
                 threatCategory = trace.canonicalAssessment.threatCategory,
                 riskBand = riskBandStr,
                 evidence = trace.canonicalAssessment.detectedEvidence,
-                suggestedActions = listOf("Explain with AI", "Dial 1930", "What to avoid sharing")
+                suggestedActions = suggestedActions,
+                agentTrace = traceSnapshot
             )
             messages.add(toolMsg)
             lastThreatReport = toolMsg
             conversationManager.addToolResult(
                 toolName = "SGIAgentOrchestrator($toolSummary)",
-                summary = userBody.take(300),
+                summary = trace.finalExplanation.take(300),
                 evidence = trace.canonicalAssessment.detectedEvidence,
                 threatCategory = trace.canonicalAssessment.threatCategory,
                 riskBand = riskBandStr
@@ -341,138 +410,37 @@ fun SuSagiAssistantScreen(
         }
     }
 
-    fun executeInspectUrlTool(rawUrl: String) {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isBlank()) return
+    fun executeAnalyzeMessageTool(rawMessage: String) = runAgentToolInspection(
+        inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+        headerPrefix = "🛡️ [Tool: Analyze Message]",
+        sourceTag = "assistant_analyze_message",
+        rawInput = rawMessage,
+        suggestedActions = listOf("Explain with AI", "Dial 1930", "What to avoid sharing")
+    )
 
-        messages.add(AssistantMessage(isUser = true, text = "🔗 [Tool: Inspect URL]\n$trimmed"))
-        conversationManager.addUserMessage("Inspect this link for security threats: $trimmed")
+    fun executeInspectUrlTool(rawUrl: String) = runAgentToolInspection(
+        inputChannel = com.susagi.intelligence.CanonicalInputType.URL,
+        headerPrefix = "🔗 [Tool: Inspect URL]",
+        sourceTag = "assistant_inspect_url",
+        rawInput = rawUrl,
+        suggestedActions = listOf("Explain with AI", "Check another link", "What to avoid sharing")
+    )
 
-        coroutineScope.launch {
-            val result = AssistantSecurityInspector.inspectUrl(trimmed)
-            val riskBand = result.riskBand
-            val threatCategory = result.threatCategory
-            val evidence = result.evidence
-            val explanation = result.explanation
+    fun executeInspectUpiTool(rawUpi: String) = runAgentToolInspection(
+        inputChannel = com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT,
+        headerPrefix = "💳 [Tool: Inspect UPI]",
+        sourceTag = "assistant_inspect_upi",
+        rawInput = rawUpi,
+        suggestedActions = listOf("Explain with AI", "Dial 1930", "Is UPI PIN safe?")
+    )
 
-            val toolMsg = AssistantMessage(
-                isUser = false,
-                isToolResult = true,
-                toolName = "Link Shield",
-                text = explanation,
-                threatCategory = threatCategory,
-                riskBand = riskBand,
-                evidence = evidence,
-                suggestedActions = listOf("Explain with AI", "Check another link", "What to avoid sharing")
-            )
-            messages.add(toolMsg)
-            lastThreatReport = toolMsg
-            conversationManager.addToolResult(
-                toolName = "LinkShield",
-                summary = explanation.take(300),
-                evidence = evidence,
-                threatCategory = threatCategory,
-                riskBand = riskBand
-            )
-        }
-    }
-
-    fun executeInspectUpiTool(rawUpi: String) {
-        val trimmed = rawUpi.trim()
-        if (trimmed.isBlank()) return
-
-        messages.add(AssistantMessage(isUser = true, text = "💳 [Tool: Inspect UPI]\n$trimmed"))
-        conversationManager.addUserMessage("Check this UPI request: $trimmed")
-
-        coroutineScope.launch {
-            val result = AssistantSecurityInspector.inspectUpi(trimmed)
-            val riskBand = result.riskBand
-            val threatCategory = result.threatCategory
-            val evidence = result.evidence
-            val explanation = result.explanation
-
-            val toolMsg = AssistantMessage(
-                isUser = false,
-                isToolResult = true,
-                toolName = "Payment Inspector",
-                text = explanation,
-                threatCategory = threatCategory,
-                riskBand = riskBand,
-                evidence = evidence,
-                suggestedActions = listOf("Explain with AI", "Dial 1930", "Is UPI PIN safe?")
-            )
-            messages.add(toolMsg)
-            lastThreatReport = toolMsg
-            conversationManager.addToolResult(
-                toolName = "PaymentInspector",
-                summary = explanation.take(300),
-                evidence = evidence,
-                threatCategory = threatCategory,
-                riskBand = riskBand
-            )
-        }
-    }
-
-    fun executeInspectQrTool(rawQr: String) {
-        val trimmed = rawQr.trim()
-        if (trimmed.isBlank()) return
-
-        messages.add(AssistantMessage(isUser = true, text = "📷 Inspect QR Payload: $trimmed"))
-        conversationManager.addUserMessage("Inspect this decoded QR code content for security threats: $trimmed")
-
-        coroutineScope.launch {
-            val verdict = com.guardian.app.QrScannerActivity.evaluateQrContent(trimmed)
-            val isHigh = verdict.status == com.guardian.app.RiskStatus.High
-            val isReview = verdict.status == com.guardian.app.RiskStatus.Suspicious
-
-            val riskBand = when {
-                isHigh -> "HIGH"
-                isReview -> "NEEDS REVIEW"
-                else -> "LOW"
-            }
-            val threatCategory = if (verdict.isUpi) "UPI_QR_FRAUD" else if (verdict.isUrl) "SUSPICIOUS_LINK_QR" else "GENERIC_QR"
-
-            val evidence = mutableListOf<String>()
-            evidence.add(verdict.title)
-            evidence.add(verdict.reason)
-            if (verdict.parsedPayee != null) evidence.add("Parsed Payee: ${verdict.parsedPayee}")
-            if (verdict.parsedAmount != null) evidence.add("Parsed Amount: ${verdict.parsedAmount}")
-
-            val explanation = when {
-                isHigh -> "🚨 CRITICAL QR SECURITY ALERT:\n\n" +
-                        "${verdict.title}\n\n" +
-                        "Findings: ${verdict.reason}\n\n" +
-                        "Recommended Defensive Action: Do NOT proceed or approve this payment request. Scammers use modified QR codes to trigger reverse debits."
-                isReview -> "⚠️ CAUTION — UNVERIFIED QR PAYLOAD:\n\n" +
-                        "${verdict.title}\n\n" +
-                        "Findings: ${verdict.reason}\n\n" +
-                        "Recommended Action: Verify the destination and recipient before taking action."
-                else -> "✅ QR SAFETY ASSESSMENT:\n\n" +
-                        "${verdict.title}\n\n" +
-                        "The scanned QR contains standard content with no immediate indicators of reverse debit or phishing."
-            }
-
-            val toolMsg = AssistantMessage(
-                isUser = false,
-                isToolResult = true,
-                toolName = "QR Shield",
-                text = explanation,
-                threatCategory = threatCategory,
-                riskBand = riskBand,
-                evidence = evidence,
-                suggestedActions = listOf("Explain with AI", "Dial 1930", "New Chat")
-            )
-            messages.add(toolMsg)
-            lastThreatReport = toolMsg
-            conversationManager.addToolResult(
-                toolName = "QRShield",
-                summary = explanation.take(300),
-                evidence = evidence,
-                threatCategory = threatCategory,
-                riskBand = riskBand
-            )
-        }
-    }
+    fun executeInspectQrTool(rawQr: String) = runAgentToolInspection(
+        inputChannel = com.susagi.intelligence.CanonicalInputType.QR_PAYLOAD,
+        headerPrefix = "📷 [Tool: Inspect QR]",
+        sourceTag = "assistant_inspect_qr",
+        rawInput = rawQr,
+        suggestedActions = listOf("Explain with AI", "Dial 1930", "New Chat")
+    )
 
     fun executeReviewHistoryTool() {
         messages.add(AssistantMessage(isUser = true, text = "📜 Review Threat Incident History"))
@@ -1418,6 +1386,37 @@ private fun AssistantChatBubble(
                                         fontSize = 11.sp
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Transparent Agent Investigation Observability Card (Directive 023 §14)
+                    msg.agentTrace?.let { trace ->
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = GxSurfaceAlt.copy(alpha = 0.7f),
+                            shape = GxShapeSm,
+                            border = BorderStroke(0.5.dp, GxPrimary.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Agent Investigation Trace",
+                                    color = GxPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text("Observation: ${trace.observationPreview}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Tier: ${trace.capabilityTierSummary}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Status: ${trace.investigationStatus} | Model: ${trace.modelIdentityAndAvailability}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Trajectory: ${trace.decisionChainSummary}", color = GxTextMid, fontSize = 10.sp)
+                                if (trace.toolsExecuted.isNotEmpty()) {
+                                    Text("Tools: ${trace.toolsExecuted.joinToString("; ")}", color = GxTextMid, fontSize = 10.sp)
+                                }
+                                Text("Proposal: ${trace.proposedAction} | Policy: ${trace.authorizationStatus}", color = GxTextMid, fontSize = 10.sp)
+                                Text("Outcome: ${trace.executionOutcome}", color = GxTextHi, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                Text("Uncertainty: ${trace.uncertaintySummary}", color = GxTextLo, fontSize = 10.sp)
                             }
                         }
                     }

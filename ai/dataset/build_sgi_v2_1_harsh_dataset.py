@@ -452,7 +452,7 @@ def trigram_jaccard_leaks(a_rows: list[dict[str, Any]], b_rows: list[dict[str, A
 
 def main() -> None:
     rng = random.Random(2026)
-    out_dir = REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1"
+    out_dir = REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1_harsh"
     pref_dir = REPO_ROOT / "ai" / "dataset" / "sgi_preference_v2_1"
     out_dir.mkdir(parents=True, exist_ok=True)
     pref_dir.mkdir(parents=True, exist_ok=True)

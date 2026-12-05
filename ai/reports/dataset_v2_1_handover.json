@@ -1,0 +1,33 @@
+{
+  "coordination_id": "anmol-harsh-dataset-v2-1-freeze-001",
+  "dataset_revision": "sgi_agentic_v2.1",
+  "directory": "ai/dataset/sgi_agentic_v2_1",
+  "manifest_path": "ai/dataset/sgi_agentic_v2_1/manifest.json",
+  "manifest_sha256": "2f639c784826833a39d1dc25cfda4372600b200ecd644affb42bd939fef8e08a",
+  "handover_manifest_path": "ai/contracts/sgi_model_handover_manifest_v1.json",
+  "canonical_tools": [
+    "analyze_message",
+    "inspect_url",
+    "analyze_domain",
+    "inspect_qr",
+    "inspect_upi",
+    "extract_requested_action",
+    "retrieve_security_guidance",
+    "retrieve_related_incidents",
+    "inspect_conversation_context",
+    "retrieve_transcript_evidence"
+  ],
+  "fixes_delivered_for_harsh_dir_007": [
+    "Added UNKNOWN/ABSTAIN & REQUEST_CLARIFICATION trajectories across ALL 4 languages (en, hi, hinglish, roman_hi) inside train, val, test, and qualification_eval.",
+    "Removed [case_var=N] cloned variants; zero scenario_family leakage and zero near-duplicate train/eval Jaccard >= 0.85.",
+    "Updated ai/cloud/shared_agent_contract.py & ai/research/teacher_student_distill.py to canonical 10-tool schema + sequential multi-step CALL_TOOL trajectories + legacy v1 alias normalization.",
+    "Added separate held-out qualification_eval.jsonl (Scenarios A-F, contradictory cues, tool errors, multi-stage memory retrieval) and ai/evaluation/agentic_task_eval.py (11 dimensions)."
+  ],
+  "split_sha256s": {
+    "train": "028b5532e54c1dc1be95f1d6859ae386c83e962d16616d4362e9d2388f3e23d2",
+    "val": "4b4f703d98e2cb9fb073ccb15a87165d4c461fc23f87ff6889632856438ce8c7",
+    "test": "477a1ec690fdd8ca039b03b6c9b6f137221089464e735bc7f91acaf4b579ba21",
+    "qualification_eval": "01266ea6faecdb7c3c6cc7270a6100b5d7b5ce7591f07af53afe048243e3b29d",
+    "adversarial_eval": "5bb787cd6395a4cf0d132aabe7d3e3299ab50661afef660333776eb62ef2d846"
+  }
+}

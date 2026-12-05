@@ -89,8 +89,11 @@ def parse_and_validate_decision(
 def validate_tool_args(tool_id: str, args: dict[str, str]) -> tuple[bool, str]:
     if tool_id in {"inspect_url", "analyze_domain"}:
         raw_url = (args.get("url") or args.get("url_or_host") or "").strip()
-        parsed = urlparse(raw_url if "://" in raw_url else f"https://{raw_url}")
-        host = (parsed.hostname or "").lower()
+        try:
+            parsed = urlparse(raw_url if "://" in raw_url else f"https://{raw_url}")
+            host = (parsed.hostname or "").lower()
+        except ValueError:
+            return False, "INVALID_URL_SYNTAX"
         if host in {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254"}:
             return False, f"RESTRICTED_INTERNAL_HOST:{host}"
         try:

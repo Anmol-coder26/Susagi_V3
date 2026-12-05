@@ -97,7 +97,7 @@ class NotificationScannerService : NotificationListenerService() {
                     )
                     com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
                         context = applicationContext,
-                        triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                        triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.NOTIFICATION_OBSERVATION,
                         inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
                         rawContent = fullContent,
                         source = sbn.packageName

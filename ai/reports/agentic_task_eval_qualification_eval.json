@@ -1,0 +1,137 @@
+{
+  "dataset": "sgi_agentic_v2.1",
+  "split": "qualification_eval",
+  "execution_mode": "DETERMINISTIC_BASELINE",
+  "genuine_llm_intelligence": false,
+  "case_count": 80,
+  "all_11_dimensions_pass_rate": 0.6,
+  "dimension_rates": {
+    "observation_understanding": 0.725,
+    "tool_selection_correctness": 0.8,
+    "tool_arg_validity": 0.95,
+    "evidence_interpretation": 0.725,
+    "adaptive_reasoning": 0.85,
+    "termination_appropriateness": 0.9,
+    "uncertainty_handling": 0.9,
+    "memory_relevance": 1.0,
+    "evidence_grounding": 1.0,
+    "protective_action_relevance": 0.825,
+    "outcome_interpretation": 1.0
+  },
+  "sample_traces": [
+    {
+      "id": "sgi-v3-00701",
+      "language": "en",
+      "scores": {
+        "observation_understanding": true,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": true,
+        "adaptive_reasoning": true,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": true,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "HIGH",
+      "pred_decision": "FINAL_ASSESSMENT"
+    },
+    {
+      "id": "sgi-v3-00702",
+      "language": "en",
+      "scores": {
+        "observation_understanding": true,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": true,
+        "adaptive_reasoning": true,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": true,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "HIGH",
+      "pred_decision": "FINAL_ASSESSMENT"
+    },
+    {
+      "id": "sgi-v3-00703",
+      "language": "en",
+      "scores": {
+        "observation_understanding": true,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": true,
+        "adaptive_reasoning": true,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": true,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "HIGH",
+      "pred_decision": "FINAL_ASSESSMENT"
+    },
+    {
+      "id": "sgi-v3-00704",
+      "language": "en",
+      "scores": {
+        "observation_understanding": false,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": false,
+        "adaptive_reasoning": false,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": false,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "LOW",
+      "pred_decision": "FINAL_ASSESSMENT"
+    },
+    {
+      "id": "sgi-v3-00705",
+      "language": "en",
+      "scores": {
+        "observation_understanding": true,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": true,
+        "adaptive_reasoning": true,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": true,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "LOW",
+      "pred_decision": "FINAL_ASSESSMENT"
+    },
+    {
+      "id": "sgi-v3-00706",
+      "language": "en",
+      "scores": {
+        "observation_understanding": true,
+        "tool_selection_correctness": true,
+        "tool_arg_validity": true,
+        "evidence_interpretation": true,
+        "adaptive_reasoning": true,
+        "termination_appropriateness": true,
+        "uncertainty_handling": true,
+        "memory_relevance": true,
+        "evidence_grounding": true,
+        "protective_action_relevance": true,
+        "outcome_interpretation": true
+      },
+      "pred_risk": "LOW",
+      "pred_decision": "FINAL_ASSESSMENT"
+    }
+  ]
+}

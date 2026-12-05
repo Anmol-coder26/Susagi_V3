@@ -123,7 +123,7 @@ def main() -> None:
     parser.add_argument("--report", default="ai/reports/qwen25_15b_pilot_report.json")
     args = parser.parse_args()
 
-    v21_root = REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1"
+    v21_root = REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1_harsh"
     train_rows = load_jsonl(v21_root / "train.jsonl")
     val_rows = load_jsonl(v21_root / "val.jsonl")[: args.eval_limit]
     test_rows = load_jsonl(v21_root / "test.jsonl")[: args.eval_limit]

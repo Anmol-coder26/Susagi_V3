@@ -13,9 +13,9 @@ enum class ManifestActivationStatus {
     BLOCKED_SIZE_MISMATCH,
     BLOCKED_ABI_OR_RUNTIME_INCOMPATIBLE,
     BLOCKED_PENDING_TRAINING_EXPORT,
-    BLOCKED_REJECTED_BY_EVAL,
     BLOCKED_EXPORT_INCOMPLETE,
-    RESEARCH_REFERENCE_NOT_FOR_ACTIVATION
+    RESEARCH_REFERENCE_NOT_FOR_ACTIVATION,
+    BLOCKED_FAILED_EVALUATION
 }
 
 data class ModelVerificationReport(
@@ -107,15 +107,17 @@ object ModelHandoverVerifier {
     ): ModelVerificationReport {
         val reasons = mutableListOf<String>()
         val statusUpper = manifest.deploymentStatus.uppercase()
-        if (statusUpper.contains("REJECTED")) {
-            reasons.add("Candidate explicitly marked REJECTED (${manifest.deploymentStatus}); activation prohibited even if checksum matches.")
+        if (manifest.modelIdentifier == "NONE_APPROVED" ||
+            (!statusUpper.contains("PENDING") && listOf("REJECTED", "FAILED", "REGRESSION", "UNAPPROVED").any { it in statusUpper })
+        ) {
+            reasons.add("Candidate rejected by evaluation gate (deployment_status=${manifest.deploymentStatus}); checksum alone does not permit deployment.")
             return ModelVerificationReport(
-                status = ManifestActivationStatus.BLOCKED_REJECTED_BY_EVAL,
+                status = ManifestActivationStatus.BLOCKED_FAILED_EVALUATION,
                 manifest = manifest,
                 reasons = reasons
             )
         }
-        if (statusUpper.contains("RESEARCH_REFERENCE")) {
+        if (!statusUpper.contains("PENDING") && statusUpper.contains("RESEARCH_REFERENCE")) {
             reasons.add("Candidate marked RESEARCH_REFERENCE only (${manifest.deploymentStatus}).")
             return ModelVerificationReport(
                 status = ManifestActivationStatus.RESEARCH_REFERENCE_NOT_FOR_ACTIVATION,

@@ -75,11 +75,11 @@ class GuardianAgentAndRaceTest {
         assertFalse(ssrf.succeeded)
         assertTrue(ssrf.error.orEmpty().contains("RESTRICTED_INTERNAL_HOST"))
 
-        // Malformed / natural-language URL prose rejected cleanly with FAILED_OPERATION and null risk (NEVER HIGH)
+        // Malformed / natural-language URL prose rejected cleanly with FAILED_OPERATION and UNKNOWN risk (NEVER HIGH)
         val nonUrl = registry.execute(ToolCall("c2", "inspect_url", mapOf("url" to "Mutual fund SIP document padh liya")), 0)
         assertFalse(nonUrl.succeeded)
         assertEquals(ToolResultStatus.FAILED_OPERATION, nonUrl.status)
-        assertEquals(null, nonUrl.observedRiskBand)
+        assertEquals(Risk.UNKNOWN, nonUrl.observedRiskBand)
         assertTrue(nonUrl.error.orEmpty().contains("INVALID_URL_ARGUMENT"))
 
         // Legacy tool alias normalized at trusted parser boundary

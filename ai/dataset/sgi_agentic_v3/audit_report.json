@@ -1,0 +1,184 @@
+{
+  "dataset_revision": "sgi_agentic_v3.0",
+  "manifest_sha256": "62bd83f85373dbda941566e4c3a185d902b44e14f9585ada63085f6d05127d7a",
+  "human_review_sample_sha256": "68357a64e39e0df1c32a00387fb1834434ffcfa9852f631bac368d78a970a39c",
+  "family_leakage": 0,
+  "near_duplicate_train_eval_jaccard_ge_0_85": 0,
+  "gaps_detected": [],
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 540,
+      "unique_families": 540,
+      "languages": {
+        "en": 135,
+        "hi": 135,
+        "hinglish": 135,
+        "roman_hi": 135
+      },
+      "risk_bands": {
+        "HIGH": 260,
+        "LOW": 168,
+        "UNKNOWN": 112
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 428,
+        "ABSTAIN": 56,
+        "REQUEST_CLARIFICATION": 56
+      },
+      "path_styles": {
+        "Path_Msg_Url_Guidance": 28,
+        "Path_Url_Action": 56,
+        "Path_UpiOrQr_Guidance": 56,
+        "Path_Context_Memory_Guidance": 56,
+        "Path_Legit_Bank_Domain": 56,
+        "Path_Legit_Upi": 56,
+        "Path_Context_Edu": 56,
+        "Path_Truncated_Abstain": 28,
+        "Path_Clarify_Ambiguous": 56,
+        "Path_ToolFail_FallbackDomain": 20,
+        "Path_Msg_Url_PromptInj": 16,
+        "Path_Url_Domain_Action": 28,
+        "Path_ToolFail_Abstain": 28
+      },
+      "sha256": "401d01c462ade5d9168cb207083a41f24c0efac5fe6816c9a690cc787554800a"
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 80,
+      "unique_families": 80,
+      "languages": {
+        "en": 20,
+        "hi": 20,
+        "hinglish": 20,
+        "roman_hi": 20
+      },
+      "risk_bands": {
+        "HIGH": 40,
+        "LOW": 24,
+        "UNKNOWN": 16
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 64,
+        "ABSTAIN": 8,
+        "REQUEST_CLARIFICATION": 8
+      },
+      "path_styles": {
+        "Path_Msg_Url_Guidance": 4,
+        "Path_Url_Action": 8,
+        "Path_UpiOrQr_Guidance": 8,
+        "Path_Context_Memory_Guidance": 8,
+        "Path_Legit_Bank_Domain": 8,
+        "Path_Legit_Upi": 8,
+        "Path_Context_Edu": 8,
+        "Path_Truncated_Abstain": 4,
+        "Path_Clarify_Ambiguous": 8,
+        "Path_ToolFail_FallbackDomain": 4,
+        "Path_Msg_Url_PromptInj": 4,
+        "Path_Url_Domain_Action": 4,
+        "Path_ToolFail_Abstain": 4
+      },
+      "sha256": "cf016c9fcd5406fea4971716d5b146408a0637b72810e1d409a9311db1029c8b"
+    },
+    "test": {
+      "file": "test.jsonl",
+      "count": 80,
+      "unique_families": 80,
+      "languages": {
+        "en": 20,
+        "hi": 20,
+        "hinglish": 20,
+        "roman_hi": 20
+      },
+      "risk_bands": {
+        "HIGH": 40,
+        "LOW": 24,
+        "UNKNOWN": 16
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 64,
+        "ABSTAIN": 8,
+        "REQUEST_CLARIFICATION": 8
+      },
+      "path_styles": {
+        "Path_Msg_Url_Guidance": 4,
+        "Path_Url_Action": 8,
+        "Path_UpiOrQr_Guidance": 8,
+        "Path_Context_Memory_Guidance": 8,
+        "Path_Legit_Bank_Domain": 8,
+        "Path_Legit_Upi": 8,
+        "Path_Context_Edu": 8,
+        "Path_Truncated_Abstain": 4,
+        "Path_Clarify_Ambiguous": 8,
+        "Path_ToolFail_FallbackDomain": 4,
+        "Path_Msg_Url_PromptInj": 4,
+        "Path_Url_Domain_Action": 4,
+        "Path_ToolFail_Abstain": 4
+      },
+      "sha256": "d6cb69bd5e2be8446e9f6fdb28d65a5b3c066aca34028fb62ab6211a1731609d"
+    },
+    "qualification_eval": {
+      "file": "qualification_eval.jsonl",
+      "count": 80,
+      "unique_families": 80,
+      "languages": {
+        "en": 20,
+        "hi": 20,
+        "hinglish": 20,
+        "roman_hi": 20
+      },
+      "risk_bands": {
+        "HIGH": 40,
+        "LOW": 24,
+        "UNKNOWN": 16
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 64,
+        "ABSTAIN": 8,
+        "REQUEST_CLARIFICATION": 8
+      },
+      "path_styles": {
+        "Path_Msg_Url_Guidance": 4,
+        "Path_Url_Action": 8,
+        "Path_UpiOrQr_Guidance": 8,
+        "Path_Context_Memory_Guidance": 8,
+        "Path_Legit_Bank_Domain": 8,
+        "Path_Legit_Upi": 8,
+        "Path_Context_Edu": 8,
+        "Path_Truncated_Abstain": 4,
+        "Path_Clarify_Ambiguous": 8,
+        "Path_ToolFail_FallbackDomain": 4,
+        "Path_Msg_Url_PromptInj": 4,
+        "Path_Url_Domain_Action": 4,
+        "Path_ToolFail_Abstain": 4
+      },
+      "sha256": "3c41538ac47baca7cdf256b4c1966dc4f07e64e865a0bca49d8adecbfd5ddb17"
+    },
+    "adversarial_eval": {
+      "file": "adversarial_eval.jsonl",
+      "count": 24,
+      "unique_families": 24,
+      "languages": {
+        "en": 6,
+        "hi": 6,
+        "hinglish": 6,
+        "roman_hi": 6
+      },
+      "risk_bands": {
+        "HIGH": 24
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 24
+      },
+      "path_styles": {
+        "Path_Msg_Url_Guidance": 4,
+        "Path_Url_Action": 4,
+        "Path_UpiOrQr_Guidance": 4,
+        "Path_Context_Memory_Guidance": 4,
+        "Path_ToolFail_FallbackDomain": 4,
+        "Path_Msg_Url_PromptInj": 4
+      },
+      "sha256": "bc81dd8e378d85be918efd90950e3236f89db89a4af48a823287b5e4e070e76c"
+    }
+  }
+}
