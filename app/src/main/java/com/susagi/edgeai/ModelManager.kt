@@ -26,9 +26,12 @@ class ModelManager(
         const val MODEL_DIR_NAME = "models"
         const val DEFAULT_MODEL_NAME = "llama_3_2_1b_xnnpack_spinquant.pte"
         const val DEFAULT_TOKENIZER_NAME = "tokenizer.json"
+        const val ACTIVE_HANDOVER_MANIFEST_NAME = "active_model_manifest.json"
 
         // Candidate model filenames supported by ExecuTorch runtime
         val CANDIDATE_MODEL_NAMES = listOf(
+            "qwen2_5_1_5b_sgi_xnnpack.pte",
+            "qwen2.5-1.5b-sgi.pte",
             "llama_3_2_1b_xnnpack_spinquant.pte",
             "llama3_2-1B.pte",
             "llama3_2_1b_instruct_q4.pte",
@@ -146,6 +149,24 @@ class ModelManager(
      */
     val modelFile: File
         get() {
+            val stagedManifest = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
+            if (stagedManifest.exists()) {
+                val parsed = runCatching {
+                    ModelHandoverVerifier.parseManifestJson(stagedManifest.readText()).getOrNull()
+                }.getOrNull()
+                if (parsed != null && parsed.artifactSizeBytes >= 1024L && parsed.sha256.length == 64) {
+                    for (name in CANDIDATE_MODEL_NAMES) {
+                        val stagedFile = File(modelsDir, name)
+                        if (stagedFile.exists() && stagedFile.length() == parsed.artifactSizeBytes) {
+                            return stagedFile
+                        }
+                    }
+                    val anyMatchedPte = modelsDir.listFiles { _, n -> n.endsWith(".pte") }
+                        ?.firstOrNull { it.length() == parsed.artifactSizeBytes }
+                    if (anyMatchedPte != null) return anyMatchedPte
+                }
+            }
+
             val searchDirs = getCandidateDirectories()
 
             // 1. Check preferred candidate names across search directories
@@ -251,7 +272,45 @@ class ModelManager(
             return ModelValidationResult.InvalidHeader("Missing or malformed ExecuTorch flatbuffer header (ET12)")
         }
 
-        // 2. Match against authoritative ModelManifest profiles
+        // 2. Match against active handover manifest if staged, else authoritative ModelManifest profiles
+        val activeManifestFile = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
+        val activeManifest = if (activeManifestFile.exists()) {
+            runCatching { ModelHandoverVerifier.parseManifestJson(activeManifestFile.readText()).getOrNull() }.getOrNull()
+        } else null
+        if (activeManifest != null &&
+            activeManifest.artifactSizeBytes > 0L &&
+            activeManifest.sha256.length == 64 &&
+            size == activeManifest.artifactSizeBytes
+        ) {
+            if (verifySha256) {
+                val actualHash = computeSha256(file)
+                if (!actualHash.equals(activeManifest.sha256, ignoreCase = true)) {
+                    return ModelValidationResult.Incompatible(
+                        "Cryptographic SHA-256 mismatch for ${activeManifest.modelIdentifier}: expected ${activeManifest.sha256}, got $actualHash"
+                    )
+                }
+            }
+            val manifestSpec = ModelManifest.LlamaAssetSpec(
+                profileId = activeManifest.modelIdentifier,
+                displayName = "${activeManifest.modelIdentifier} (${activeManifest.quantization})",
+                repository = activeManifest.approvedProvisioningUrl,
+                commitRevision = activeManifest.adapterRevision.ifBlank { activeManifest.baseModelRevision },
+                modelFileName = file.name,
+                modelDownloadUrl = activeManifest.approvedProvisioningUrl,
+                modelSizeBytes = activeManifest.artifactSizeBytes,
+                modelSha256 = activeManifest.sha256,
+                tokenizerFileName = "tokenizer.json",
+                tokenizerDownloadUrl = activeManifest.approvedTokenizerUrl,
+                tokenizerSizeBytes = 0L,
+                tokenizerSha256 = activeManifest.tokenizerSha256,
+                tokenizerFormat = activeManifest.tokenizerFormat,
+                architecture = activeManifest.modelIdentifier,
+                quantization = activeManifest.quantization,
+                recommendedUse = "Verified SuSagi fine-tuned handover artifact (${activeManifest.deploymentStatus})"
+            )
+            return ModelValidationResult.Valid(profile = manifestSpec, hasExecuTorchMagic = true)
+        }
+
         val spinQuantExpected = ModelManifest.LLAMA_3_2_1B_SPINQUANT.modelSizeBytes
         val communityExpected = ModelManifest.LLAMA_3_2_1B_COMMUNITY.modelSizeBytes
         val isSpinQuantSize = Math.abs(size - spinQuantExpected) < 50_000_000L // within 50MB tolerance
@@ -398,11 +457,15 @@ class ModelManager(
     fun isReady(): Boolean = getModelState() == ModelState.READY || getModelState() == ModelState.UNVERIFIED
 
     fun getAvailableStorageBytes(): Long {
+        if (context == null) {
+            return modelsDir.usableSpace.takeIf { it > 0L } ?: -1L
+        }
         return try {
-            val stat = StatFs(context?.filesDir?.absolutePath ?: modelsDir.absolutePath)
-            stat.availableBlocksLong * stat.blockSizeLong
+            val stat = StatFs(context.filesDir?.absolutePath ?: modelsDir.absolutePath)
+            val statBytes = stat.availableBlocksLong * stat.blockSizeLong
+            if (statBytes > 0L) statBytes else (modelsDir.usableSpace.takeIf { it > 0L } ?: -1L)
         } catch (e: Exception) {
-            -1L
+            modelsDir.usableSpace.takeIf { it > 0L } ?: -1L
         }
     }
 
@@ -445,78 +508,109 @@ class ModelManager(
     }
 
     /**
-     * Downloads the Llama model and matching tokenizer into app-private storage.
+     * Downloads the pinned Llama 3.2 1B SpinQuant rollback baseline and matching tokenizer
+     * into app-private storage with resumable HTTP Range transfers & SHA-256 verification.
      */
     suspend fun downloadModelAndTokenizer(
         onProgress: (DownloadProgress) -> Unit
+    ): Boolean {
+        val spec = ModelManifest.LLAMA_3_2_1B_SPINQUANT
+        return downloadVerifiedRelease(
+            modelUrls = listOf(spec.modelDownloadUrl),
+            modelDestName = DEFAULT_MODEL_NAME,
+            expectedModelSha256 = spec.modelSha256,
+            expectedModelSizeBytes = spec.modelSizeBytes,
+            tokenizerUrls = listOf(spec.tokenizerDownloadUrl),
+            tokenizerDestName = DEFAULT_TOKENIZER_NAME,
+            expectedTokenizerSha256 = spec.tokenizerSha256,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Resumable, SHA-256 verified release downloader supporting both the rollback Llama baseline
+     * and Harsh's future Qwen 2.5 1.5B `.pte` handover release.
+     */
+    suspend fun downloadVerifiedRelease(
+        modelUrls: List<String>,
+        modelDestName: String = DEFAULT_MODEL_NAME,
+        expectedModelSha256: String,
+        expectedModelSizeBytes: Long,
+        tokenizerUrls: List<String>,
+        tokenizerDestName: String = DEFAULT_TOKENIZER_NAME,
+        expectedTokenizerSha256: String = "",
+        onProgress: (DownloadProgress) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         val freeSpace = getAvailableStorageBytes()
-        val minRequiredSpace = 1_800_000_000L // 1.8 GB required
+        val minRequiredSpace = (expectedModelSizeBytes + 250_000_000L).coerceAtLeast(128_000_000L)
         if (freeSpace in 0 until minRequiredSpace) {
             onProgress(
                 DownloadProgress(
                     bytesDownloaded = 0,
                     totalBytes = minRequiredSpace,
                     percent = 0f,
-                    currentFileName = DEFAULT_MODEL_NAME,
+                    currentFileName = modelDestName,
                     speedMbPerSec = 0f,
-                    error = "Insufficient storage: ${freeSpace / (1024 * 1024)}MB available, 1800MB required"
+                    error = "Insufficient storage: ${freeSpace / (1024 * 1024)}MB available, ${minRequiredSpace / (1024 * 1024)}MB required"
                 )
             )
             return@withContext false
         }
 
-        // 1. Download Tokenizer first (~2.2MB)
-        val tokenizerDest = File(modelsDir, DEFAULT_TOKENIZER_NAME)
-        val tokVal = validateTokenizerAsset(tokenizerDest)
-        if (tokVal !is TokenizerValidationResult.Valid) {
-            val tokUrls = listOf(
-                "https://huggingface.co/software-mansion/Llama-3.2-ExecuTorch/resolve/main/tokenizer.json",
-                "https://huggingface.co/executorch-community/Llama-3.2-1B-ET/resolve/main/tokenizer.model"
-            )
-            val tokSuccess = downloadFileWithFallback(tokUrls, tokenizerDest) { bytes, total, pct, speed ->
-                onProgress(DownloadProgress(bytes, total, pct, DEFAULT_TOKENIZER_NAME, speed))
+        // 1. Download Tokenizer first (with SHA-256 verification when pinned)
+        val tokenizerDest = File(modelsDir, tokenizerDestName)
+        val tokValidAlready = validateTokenizerAsset(tokenizerDest) is TokenizerValidationResult.Valid &&
+            (expectedTokenizerSha256.length != 64 || computeSha256(tokenizerDest).equals(expectedTokenizerSha256, ignoreCase = true))
+        if (!tokValidAlready) {
+            val tokSuccess = downloadFileWithFallback(
+                urls = tokenizerUrls,
+                dest = tokenizerDest,
+                expectedSha256 = expectedTokenizerSha256.takeIf { it.length == 64 },
+                expectedSizeBytes = null
+            ) { bytes, total, pct, speed ->
+                onProgress(DownloadProgress(bytes, total, pct, tokenizerDestName, speed))
             }
             if (!tokSuccess || validateTokenizerAsset(tokenizerDest) !is TokenizerValidationResult.Valid) {
-                onProgress(DownloadProgress(0, 0, 0f, DEFAULT_TOKENIZER_NAME, 0f, error = "Failed to download valid tokenizer"))
+                onProgress(DownloadProgress(0, 0, 0f, tokenizerDestName, 0f, error = "Failed to download valid tokenizer (checksum or format invalid)"))
                 return@withContext false
             }
         }
 
-        // 2. Download Model file (~1.08 GB)
-        val modelDest = File(modelsDir, DEFAULT_MODEL_NAME)
-        val modelVal = validateModelAsset(modelDest)
-        if (modelVal !is ModelValidationResult.Valid) {
-            Log.i(TAG, "Existing model invalid or incomplete (${modelVal::class.java.simpleName}). Starting clean download.")
-            if (modelDest.exists()) {
-                modelDest.delete()
+        // 2. Download Model .pte file with resumable Range + pre-activation SHA-256 validation
+        val modelDest = File(modelsDir, modelDestName)
+        val modelAlreadyOk = modelDest.exists() &&
+            (expectedModelSizeBytes <= 0L || modelDest.length() == expectedModelSizeBytes) &&
+            (expectedModelSha256.length != 64 || computeSha256(modelDest).equals(expectedModelSha256, ignoreCase = true))
+        if (!modelAlreadyOk) {
+            val modelSuccess = downloadFileWithFallback(
+                urls = modelUrls,
+                dest = modelDest,
+                expectedSha256 = expectedModelSha256.takeIf { it.length == 64 },
+                expectedSizeBytes = expectedModelSizeBytes.takeIf { it > 0L }
+            ) { bytes, total, pct, speed ->
+                onProgress(DownloadProgress(bytes, total, pct, modelDestName, speed))
             }
-            val modelUrls = listOf(
-                "https://huggingface.co/software-mansion/Llama-3.2-ExecuTorch/resolve/main/1b/xnnpack/llama_3_2_1b_xnnpack_spinquant.pte",
-                "https://huggingface.co/executorch-community/Llama-3.2-1B-ET/resolve/main/llama3_2-1B.pte"
-            )
-            val modelSuccess = downloadFileWithFallback(modelUrls, modelDest) { bytes, total, pct, speed ->
-                onProgress(DownloadProgress(bytes, total, pct, DEFAULT_MODEL_NAME, speed))
-            }
-            if (!modelSuccess || validateModelAsset(modelDest) !is ModelValidationResult.Valid) {
-                onProgress(DownloadProgress(0, 0, 0f, DEFAULT_MODEL_NAME, 0f, error = "Failed to download valid model weights"))
+            if (!modelSuccess) {
+                onProgress(DownloadProgress(0, 0, 0f, modelDestName, 0f, error = "Failed to download valid model weights (checksum or transport error)"))
                 return@withContext false
             }
         }
 
-        onProgress(DownloadProgress(modelDest.length(), modelDest.length(), 100f, DEFAULT_MODEL_NAME, 0f, isComplete = true))
+        onProgress(DownloadProgress(modelDest.length(), modelDest.length(), 100f, modelDestName, 0f, isComplete = true))
         return@withContext true
     }
 
     private fun downloadFileWithFallback(
         urls: List<String>,
         dest: File,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long? = null,
         progress: (bytes: Long, total: Long, pct: Float, speed: Float) -> Unit
     ): Boolean {
         for (urlStr in urls) {
             try {
                 Log.i(TAG, "Attempting download from: $urlStr")
-                val success = downloadSingleFile(urlStr, dest, progress)
+                val success = downloadSingleFile(urlStr, dest, expectedSha256, expectedSizeBytes, progress)
                 if (success && dest.exists() && dest.length() > 1024L) {
                     Log.i(TAG, "Download succeeded from $urlStr: ${dest.length()} bytes")
                     return true
@@ -531,17 +625,17 @@ class ModelManager(
     private fun downloadSingleFile(
         urlStr: String,
         dest: File,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long? = null,
         progress: (bytes: Long, total: Long, pct: Float, speed: Float) -> Unit
     ): Boolean {
         var currentUrl = urlStr
         var redirects = 0
         val maxRedirects = 8
+        var retried416 = false
 
         val partFile = File(dest.parentFile, dest.name + ".part")
-        var existingBytes = 0L
-        if (partFile.exists()) {
-            existingBytes = partFile.length()
-        }
+        var existingBytes = if (partFile.exists()) partFile.length() else 0L
 
         while (redirects < maxRedirects) {
             val url = URL(currentUrl)
@@ -550,7 +644,7 @@ class ModelManager(
                 readTimeout = 60000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "SuSagiGuardian/3.0 (Android; Arm64)")
-                if (existingBytes > 0) {
+                if (existingBytes > 0L) {
                     setRequestProperty("Range", "bytes=$existingBytes-")
                 }
             }
@@ -571,6 +665,21 @@ class ModelManager(
                 } else {
                     return false
                 }
+            }
+
+            if (responseCode == 416 && !retried416) {
+                conn.disconnect()
+                retried416 = true
+                if (expectedSizeBytes != null && partFile.exists() && partFile.length() == expectedSizeBytes) {
+                    // Partial file already holds complete payload; jump straight to hash verification
+                    if (expectedSha256 == null || computeSha256(partFile).equals(expectedSha256, ignoreCase = true)) {
+                        if (dest.exists()) dest.delete()
+                        return partFile.renameTo(dest) && dest.exists()
+                    }
+                }
+                partFile.delete()
+                existingBytes = 0L
+                continue
             }
 
             val isResume = (responseCode == HttpURLConnection.HTTP_PARTIAL)
@@ -616,6 +725,19 @@ class ModelManager(
                 }
             } finally {
                 conn.disconnect()
+            }
+
+            if (expectedSizeBytes != null && partFile.length() != expectedSizeBytes) {
+                Log.w(TAG, "Size check failed for ${partFile.name}: got ${partFile.length()}, expected $expectedSizeBytes")
+                return false
+            }
+            if (expectedSha256 != null) {
+                val actualHash = computeSha256(partFile)
+                if (!actualHash.equals(expectedSha256, ignoreCase = true)) {
+                    Log.e(TAG, "SHA-256 verification failed for ${partFile.name}: expected $expectedSha256 got $actualHash")
+                    partFile.delete()
+                    return false
+                }
             }
 
             if (dest.exists()) dest.delete()
@@ -701,13 +823,15 @@ class ModelManager(
 
     /**
      * Validates a candidate model against Harsh's versioned handover manifest and stages it
-     * atomically into [modelsDir], preserving rollback safety on mismatch (Directive 021 §10).
+     * atomically into [modelsDir], preserving rollback safety on mismatch (Directive 021 §10 / Directive 025 Phase 5).
      */
     fun verifyAndStageHandoverCandidate(
         manifestJson: String,
         sourceArtifact: File,
         targetFilename: String = DEFAULT_MODEL_NAME,
-        supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") }
+        supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
+        sourceTokenizer: File? = null,
+        availableRamMb: Long? = (getAvailableRamBytes() / (1024L * 1024L)).takeIf { it > 0L }
     ): ModelVerificationReport {
         val parsed = ModelHandoverVerifier.parseManifestJson(manifestJson)
         if (parsed.isFailure) {
@@ -717,12 +841,99 @@ class ModelManager(
                 reasons = listOf(parsed.exceptionOrNull()?.message ?: "INVALID_MANIFEST")
             )
         }
-        return ModelHandoverVerifier.stageVerifiedArtifactAtomically(
+        val report = ModelHandoverVerifier.stageVerifiedArtifactAtomically(
             manifest = parsed.getOrThrow(),
             sourceArtifact = sourceArtifact,
             targetDir = modelsDir,
             targetFilename = targetFilename,
-            supportedDeviceAbis = supportedAbis
+            supportedDeviceAbis = supportedAbis,
+            sourceTokenizer = sourceTokenizer,
+            availableDeviceRamMb = availableRamMb
         )
+        if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+            runCatching {
+                File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).writeText(manifestJson)
+            }
+        }
+        return report
+    }
+
+    /**
+     * Resolves the runtime [ModelCapability] dynamically from any verified staged handover manifest
+     * (e.g. Harsh's trained Qwen 2.5 1.5B `.pte` using ChatML), falling back cleanly to the pinned
+     * Llama 3.2 1B SpinQuant baseline.
+     */
+    fun resolveActiveModelCapability(): com.susagi.agent.contracts.ModelCapability {
+        val manifestFile = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
+        if (manifestFile.exists()) {
+            val manifest = runCatching {
+                ModelHandoverVerifier.parseManifestJson(manifestFile.readText()).getOrNull()
+            }.getOrNull()
+            if (manifest != null) {
+                val activeFile = modelFile
+                val report = ModelHandoverVerifier.verifyCandidate(
+                    manifest = manifest,
+                    artifactFile = activeFile.takeIf { it.exists() },
+                    supportedDeviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
+                    tokenizerFile = tokenizerFile.takeIf { it.exists() }
+                )
+                if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+                    return com.susagi.agent.contracts.ModelCapability(
+                        modelId = manifest.modelIdentifier,
+                        revision = manifest.adapterRevision.ifBlank { manifest.baseModelRevision },
+                        chatTemplate = manifest.chatTemplate,
+                        supportsNativeToolCalling = true,
+                        supportsStructuredJson = manifest.structuredOutputVerified,
+                        maxContextTokens = manifest.contextLimit.coerceIn(1024, 4096),
+                        runtimeBackend = manifest.targetRuntime.ifBlank { ModelHandoverVerifier.SUPPORTED_RUNTIME },
+                        isPretrainedOnly = false,
+                        originClassification = com.susagi.agent.contracts.ModelOriginClassification.FINE_TUNED_VALIDATED
+                    )
+                }
+            }
+        }
+        val baseline = ModelManifest.LLAMA_3_2_1B_SPINQUANT
+        return com.susagi.agent.contracts.ModelCapability(
+            modelId = baseline.profileId,
+            revision = baseline.commitRevision,
+            chatTemplate = com.susagi.agent.contracts.ModelChatTemplate.LLAMA3_INSTRUCT,
+            supportsNativeToolCalling = true,
+            supportsStructuredJson = true,
+            maxContextTokens = 2048,
+            runtimeBackend = ModelHandoverVerifier.SUPPORTED_RUNTIME,
+            isPretrainedOnly = true,
+            originClassification = com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
+        )
+    }
+
+    /**
+     * Rolls back from a staged handover candidate to the preserved `.rollback` baseline artifacts.
+     */
+    fun rollbackToBaseline(): Boolean {
+        return try {
+            File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).delete()
+            var restoredAny = false
+            modelsDir.listFiles { _, name -> name.endsWith(".rollback") }?.forEach { backup ->
+                val targetName = backup.name.removeSuffix(".rollback")
+                val target = File(modelsDir, targetName)
+                if (target.exists()) target.delete()
+                if (backup.renameTo(target)) {
+                    restoredAny = true
+                }
+            }
+            // Remove any unpinned staged handover models if a rollback file exists for the default baseline
+            if (restoredAny) {
+                listOf("qwen2_5_1_5b_sgi_xnnpack.pte", "qwen2.5-1.5b-sgi.pte").forEach { staged ->
+                    val f = File(modelsDir, staged)
+                    if (f.exists() && !File(modelsDir, "$staged.rollback").exists()) {
+                        f.delete()
+                    }
+                }
+            }
+            restoredAny
+        } catch (e: Exception) {
+            Log.e(TAG, "Rollback to baseline failed: ${e.message}", e)
+            false
+        }
     }
 }

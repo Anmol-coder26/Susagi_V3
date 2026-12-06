@@ -268,4 +268,100 @@ class SgiMemorySystem(
         text.replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
             .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
             .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[VPA_REDACTED]")
+
+    companion object {
+        private val entityUrlRegex = Regex("""https?://[^\s<>"'\)]+""", RegexOption.IGNORE_CASE)
+        private val entityVpaRegex = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9]{2,}\b""")
+        private val entityPhoneRegex = Regex("""(?:\+?91[- ]?)?[6-9]\d{9}""")
+        private val redirectKeys = setOf("redirect", "next", "url", "dest", "destination", "target", "continue", "return_url")
+
+        fun extractCorrelationEntities(
+            rawText: String,
+            explicitUrls: List<String> = emptyList(),
+            callerOrSender: String? = null
+        ): Set<String> {
+            val entities = linkedSetOf<String>()
+            val allUrls = (explicitUrls + entityUrlRegex.findAll(rawText).map { it.value }.toList()).distinct()
+            for (u in allUrls) {
+                val uri = runCatching { java.net.URI(u.trim()) }.getOrNull()
+                uri?.host?.lowercase()?.takeIf { it.isNotBlank() }?.let { entities.add(it) }
+                uri?.rawQuery?.split('&')?.forEach { pair ->
+                    val parts = pair.split('=', limit = 2)
+                    if (parts.size == 2 && parts[0].lowercase() in redirectKeys) {
+                        val decoded = runCatching { java.net.URLDecoder.decode(parts[1], "UTF-8") }.getOrDefault(parts[1])
+                        runCatching { java.net.URI(decoded.trim()).host?.lowercase() }.getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { entities.add(it) }
+                    }
+                }
+            }
+            entityVpaRegex.findAll(rawText).forEach { entities.add(it.value.lowercase()) }
+            entityPhoneRegex.findAll(rawText).forEach {
+                val digits = it.value.filter { ch -> ch.isDigit() }.takeLast(10)
+                if (digits.length == 10) entities.add(digits)
+            }
+            callerOrSender?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it !in setOf("unknown", "user_manual_scan") }?.let {
+                val digits = it.filter { ch -> ch.isDigit() }.takeLast(10)
+                entities.add(if (digits.length == 10) digits else it)
+            }
+            return entities
+        }
+    }
+
+    @Synchronized
+    fun correlateFastObservation(
+        sessionId: String,
+        channel: String,
+        rawText: String,
+        explicitUrls: List<String> = emptyList(),
+        callerOrSender: String? = null,
+        observedRiskBand: String,
+        threatCategory: String,
+        findingSummary: String,
+        threatGraph: com.susagi.correlation.LightweightThreatGraph? = null
+    ): BoundedMemoryHintsResult {
+        val entities = extractCorrelationEntities(rawText, explicitUrls, callerOrSender)
+        val prior = buildBoundedContextHints(
+            queryEntities = entities,
+            queryCategory = if (observedRiskBand == "LOW") "" else threatCategory,
+            sessionId = sessionId,
+            includeSessionTurns = true
+        )
+        if (entities.isNotEmpty() || observedRiskBand == "HIGH" || observedRiskBand == "REVIEW") {
+            val now = clockMs()
+            val fastId = "fast-${channel.lowercase()}-${sessionId.take(12)}-${now % 100000}"
+            recordIncident(
+                IncidentMemoryEntry(
+                    incidentId = fastId,
+                    createdAtMs = now,
+                    threatCategory = threatCategory,
+                    entities = entities,
+                    confirmedFindings = listOf("[$channel/$observedRiskBand] $findingSummary".take(160)),
+                    protectiveActionsTaken = emptyList(),
+                    resolutionStatus = observedRiskBand,
+                    sessionId = sessionId
+                )
+            )
+            if (threatGraph != null && entities.isNotEmpty()) {
+                val chanType = when (channel.uppercase()) {
+                    "URL", "LINK" -> com.susagi.correlation.ThreatNodeType.URL
+                    "QR_PAYLOAD", "UPI_PAYMENT" -> com.susagi.correlation.ThreatNodeType.QR_PAYLOAD
+                    "CALL", "CALL_TRANSCRIPT" -> com.susagi.correlation.ThreatNodeType.CALL_SESSION
+                    else -> com.susagi.correlation.ThreatNodeType.MESSAGE
+                }
+                val firstDomain = entities.firstOrNull { "." in it && "@" !in it }
+                val firstVpa = entities.firstOrNull { "@" in it }
+                threatGraph.linkObservation(
+                    sourceChannelType = chanType,
+                    sourceId = fastId,
+                    extractedUrl = explicitUrls.firstOrNull(),
+                    extractedDomain = firstDomain,
+                    extractedVpa = firstVpa,
+                    requestedAction = threatCategory,
+                    timestampMs = now
+                )
+            }
+        }
+        return prior
+    }
 }

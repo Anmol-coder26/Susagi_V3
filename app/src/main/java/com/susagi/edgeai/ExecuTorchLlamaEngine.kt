@@ -23,13 +23,69 @@ enum class LlamaEngineState {
     ERROR
 }
 
+interface NativeLlmRuntimeBackend : AutoCloseable {
+    val isRealHardwareJni: Boolean
+    fun load(modelPath: String, tokenizerPath: String, temperature: Float = 0.2f)
+    fun generate(
+        prompt: String,
+        maxSeqLen: Int,
+        callback: org.pytorch.executorch.extension.llm.LlmCallback,
+        echo: Boolean = false
+    )
+    fun stop()
+    fun resetContext()
+}
+
+class ExecutorchJniRuntimeBackend : NativeLlmRuntimeBackend {
+    override val isRealHardwareJni: Boolean = true
+    private var module: org.pytorch.executorch.extension.llm.LlmModule? = null
+
+    override fun load(modelPath: String, tokenizerPath: String, temperature: Float) {
+        val loadedModule = try {
+            org.pytorch.executorch.extension.llm.LlmModule(modelPath, tokenizerPath, temperature).apply { load() }
+        } catch (_: Throwable) {
+            org.pytorch.executorch.extension.llm.LlmModule(
+                org.pytorch.executorch.extension.llm.LlmModule.MODEL_TYPE_TEXT,
+                modelPath,
+                tokenizerPath,
+                temperature
+            ).apply { load() }
+        }
+        module = loadedModule
+    }
+
+    override fun generate(
+        prompt: String,
+        maxSeqLen: Int,
+        callback: org.pytorch.executorch.extension.llm.LlmCallback,
+        echo: Boolean
+    ) {
+        val m = module ?: throw IllegalStateException("ExecuTorch LlmModule is not loaded")
+        m.generate(prompt, maxSeqLen, callback, echo)
+    }
+
+    override fun stop() {
+        module?.stop()
+    }
+
+    override fun resetContext() {
+        module?.resetContext()
+    }
+
+    override fun close() {
+        (module as? AutoCloseable)?.close()
+        module = null
+    }
+}
+
 /**
- * On-Device Llama Inference Engine using ExecuTorch on Arm hardware.
+ * On-Device Llama / Qwen / Gemma Inference Engine using ExecuTorch on Arm hardware.
  * Provides high-speed, privacy-preserving threat analysis with zero cloud dependency.
  */
 class ExecuTorchLlamaEngine(
     private val context: Context? = null,
-    private val modelManager: ModelManager? = if (context != null) ModelManager(context) else null
+    private val modelManager: ModelManager? = if (context != null) ModelManager(context) else null,
+    private val backendFactory: () -> NativeLlmRuntimeBackend = { ExecutorchJniRuntimeBackend() }
 ) : EdgeInferenceEngine {
 
     companion object {
@@ -50,10 +106,16 @@ class ExecuTorchLlamaEngine(
             if (raw.isBlank()) return ""
             var text = raw.trim()
 
-            // 1. If output contains the assistant header marker, take only the suffix after the LAST assistant header
-            val assistantMarker = "<|start_header_id|>assistant<|end_header_id|>"
-            if (text.contains(assistantMarker)) {
-                text = text.substringAfterLast(assistantMarker).trim()
+            // 1. If output contains an assistant/model turn marker, take only the suffix after the LAST turn header
+            val assistantMarkers = listOf(
+                "<|start_header_id|>assistant<|end_header_id|>",
+                "<|im_start|>assistant",
+                "<start_of_turn>model"
+            )
+            for (marker in assistantMarkers) {
+                if (text.contains(marker)) {
+                    text = text.substringAfterLast(marker).trim()
+                }
             }
 
             // 2. Strip full prompt echo if present at start
@@ -64,8 +126,8 @@ class ExecuTorchLlamaEngine(
                 }
             }
 
-            // 3. Strip all special control tokens (e.g. <|begin_of_text|>, <|start_header_id|>, etc.)
-            val controlTokenRegex = Regex("""<\|[^|>]+(?:\|>)?""")
+            // 3. Strip all special control tokens (Llama3, Qwen2 ChatML, Gemma)
+            val controlTokenRegex = Regex("""<\|[^|>]+(?:\|>)?|<start_of_turn>|<end_of_turn>""")
             text = controlTokenRegex.replace(text, "")
 
             // 4. Strip dangling role header words if leftover at the very beginning
@@ -134,6 +196,11 @@ class ExecuTorchLlamaEngine(
     override val isReady: Boolean
         get() = isInitialized && (nativeLlmModule != null) && (modelManager?.isReady() == true)
 
+    val isRealNativeJniActive: Boolean
+        get() = isReady && (nativeLlmModule as? NativeLlmRuntimeBackend)?.isRealHardwareJni == true
+
+    fun canLazyInitialize(): Boolean = isReady || (modelManager?.isReady() == true)
+
     @Synchronized
     fun tryInitialize(): Boolean {
         if (isInitialized && nativeLlmModule != null) {
@@ -148,7 +215,7 @@ class ExecuTorchLlamaEngine(
         try {
             if (modelManager == null || !modelManager.isReady()) {
                 engineState = LlamaEngineState.UNAVAILABLE
-                logD("Llama model file not provisioned. Engine will operate with deterministic local heuristics.")
+                logD("Native model file not provisioned. Engine will operate with deterministic local heuristics.")
                 return false
             }
 
@@ -156,27 +223,13 @@ class ExecuTorchLlamaEngine(
             val tokenizerPath = modelManager.tokenizerFile.absolutePath
 
             try {
-                // Direct typed ExecuTorch LlmModule instantiation
-                val module = org.pytorch.executorch.extension.llm.LlmModule(modelPath, tokenizerPath, 0.7f)
-                module.load() // In ExecuTorch Android bindings, load() returns Unit and throws on failure
-                nativeLlmModule = module
-                logI("Successfully instantiated and loaded ExecuTorch LlmModule on Arm runtime!")
+                val backend = backendFactory()
+                backend.load(modelPath, tokenizerPath, 0.2f)
+                nativeLlmModule = backend
+                logI("Successfully instantiated and loaded ExecuTorch native backend (realJni=${backend.isRealHardwareJni})!")
             } catch (e3: Throwable) {
-                logW("3-param LlmModule constructor notice: ${e3.message}. Trying with MODEL_TYPE_TEXT...")
-                try {
-                    val module = org.pytorch.executorch.extension.llm.LlmModule(
-                        org.pytorch.executorch.extension.llm.LlmModule.MODEL_TYPE_TEXT,
-                        modelPath,
-                        tokenizerPath,
-                        0.7f
-                    )
-                    module.load() // In ExecuTorch Android bindings, load() returns Unit and throws on failure
-                    nativeLlmModule = module
-                    logI("Successfully instantiated and loaded ExecuTorch LlmModule with MODEL_TYPE_TEXT!")
-                } catch (e4: Throwable) {
-                    lastError = "LlmModule instantiation notice: ${e4.message ?: e3.message}"
-                    logW(lastError!!)
-                }
+                lastError = "Native backend load notice: ${e3.message}"
+                logW(lastError!!)
             }
 
             initLatencyMs = System.currentTimeMillis() - startTime
@@ -245,16 +298,23 @@ class ExecuTorchLlamaEngine(
 
     private fun executeNativeLlama(prompt: String): String {
         return try {
-            val module = (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule) ?: return ""
+            val module = (nativeLlmModule as? NativeLlmRuntimeBackend) ?: return ""
             try { module.resetContext() } catch (_: Throwable) {}
             val sb = StringBuilder()
             var tokenCount = 0
             val start = System.currentTimeMillis()
+            val eosMarkers = listOf("<|eot_id|>", "<|end_of_text|>", "<|im_end|>", "<|endoftext|>", "<end_of_turn>")
 
             // Explicitly pass echo = false (4th argument) and seqLen = 2048
             module.generate(prompt, 2048, object : org.pytorch.executorch.extension.llm.LlmCallback {
                 override fun onResult(token: String) {
-                    if (token.contains("<|eot_id|>") || token.contains("<|end_of_text|>")) {
+                    val hitEos = eosMarkers.firstOrNull { token.contains(it) }
+                    if (hitEos != null) {
+                        val before = token.substringBefore(hitEos)
+                        if (before.isNotEmpty()) {
+                            sb.append(before)
+                            tokenCount++
+                        }
                         try { module.stop() } catch (_: Throwable) {}
                         return
                     }
@@ -671,31 +731,20 @@ class ExecuTorchLlamaEngine(
 
     /**
      * Executes raw, direct on-device inference without heuristic fallback.
-     * Used for offline verification in airplane mode.
+     * Supports lazy initialization inside [nativeMutex], Llama3/ChatML/Gemma EOS tokens,
+     * and optional early-stop on complete balanced SGI decision JSON.
      */
-    suspend fun generateRawInference(prompt: String): NativeInferenceBenchmark = withContext(Dispatchers.Default) {
-        if (!isReady || nativeLlmModule == null) {
-            return@withContext NativeInferenceBenchmark(
-                prompt = prompt,
-                generatedText = "",
-                timeToFirstTokenMs = 0L,
-                totalLatencyMs = 0L,
-                tokensPerSecond = 0f,
-                isModelLoaded = false,
-                analysisSource = "MODEL_NOT_PROVISIONED",
-                error = lastError ?: "Llama model weights (.pte) or tokenizer not provisioned on device."
-            )
-        }
+    suspend fun generateRawInference(
+        prompt: String,
+        maxSeqLen: Int = 2048,
+        stopOnBalancedJson: Boolean = false
+    ): NativeInferenceBenchmark = withContext(Dispatchers.Default) {
+        nativeMutex.withLock {
+            if (!isInitialized && modelManager?.isReady() == true) {
+                tryInitialize()
+            }
 
-        val start = System.currentTimeMillis()
-        var firstTokenTime = 0L
-        val sb = StringBuilder()
-        var tokenCount = 0
-        var nativeError: String? = null
-
-        try {
-            val module = (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)
-            if (module == null) {
+            if (!isReady || nativeLlmModule == null) {
                 return@withContext NativeInferenceBenchmark(
                     prompt = prompt,
                     generatedText = "",
@@ -703,59 +752,104 @@ class ExecuTorchLlamaEngine(
                     totalLatencyMs = 0L,
                     tokensPerSecond = 0f,
                     isModelLoaded = false,
-                    analysisSource = "MODULE_CAST_ERROR",
-                    error = "ExecuTorch module object could not be resolved to LlmModule"
+                    analysisSource = "MODEL_NOT_PROVISIONED",
+                    error = lastError ?: "Native model weights (.pte) or tokenizer not provisioned on device."
                 )
             }
 
-            // CRITICAL: Reset native context and pass echo = false (4th argument) with seqLen = 2048
-            try { module.resetContext() } catch (_: Throwable) {}
-            module.generate(prompt, 2048, object : org.pytorch.executorch.extension.llm.LlmCallback {
-                override fun onResult(token: String) {
-                    if (token.contains("<|eot_id|>") || token.contains("<|end_of_text|>")) {
-                        try { module.stop() } catch (_: Throwable) {}
-                        return
-                    }
-                    if (firstTokenTime == 0L) {
-                        firstTokenTime = System.currentTimeMillis() - start
-                    }
-                    sb.append(token)
-                    tokenCount++
+            val start = System.currentTimeMillis()
+            var firstTokenTime = 0L
+            val sb = StringBuilder()
+            var tokenCount = 0
+            var nativeError: String? = null
+            var earlyStopped = false
+            val eosMarkers = listOf("<|eot_id|>", "<|end_of_text|>", "<|im_end|>", "<|endoftext|>", "<end_of_turn>")
+
+            try {
+                val module = (nativeLlmModule as? NativeLlmRuntimeBackend)
+                if (module == null) {
+                    return@withContext NativeInferenceBenchmark(
+                        prompt = prompt,
+                        generatedText = "",
+                        timeToFirstTokenMs = 0L,
+                        totalLatencyMs = 0L,
+                        tokensPerSecond = 0f,
+                        isModelLoaded = false,
+                        analysisSource = "MODULE_CAST_ERROR",
+                        error = "Native module object could not be resolved to NativeLlmRuntimeBackend"
+                    )
                 }
 
-                override fun onError(code: Int, error: String) {
-                    nativeError = "ExecuTorch runtime error ($code): $error"
-                }
-            }, false)
+                // Reset native context and pass echo = false with bounded seqLen
+                try { module.resetContext() } catch (_: Throwable) {}
+                val effectiveSeqLen = maxSeqLen.coerceIn(256, 4096)
+                module.generate(prompt, effectiveSeqLen, object : org.pytorch.executorch.extension.llm.LlmCallback {
+                    override fun onResult(token: String) {
+                        if (earlyStopped) return
+                        val hitEos = eosMarkers.firstOrNull { token.contains(it) }
+                        if (hitEos != null) {
+                            val before = token.substringBefore(hitEos)
+                            if (before.isNotEmpty()) {
+                                if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis() - start
+                                sb.append(before)
+                                tokenCount++
+                            }
+                            earlyStopped = true
+                            try { module.stop() } catch (_: Throwable) {}
+                            return
+                        }
+                        if (firstTokenTime == 0L) {
+                            firstTokenTime = System.currentTimeMillis() - start
+                        }
+                        sb.append(token)
+                        tokenCount++
+                        if (stopOnBalancedJson &&
+                            com.susagi.agent.contracts.AgentResponseParser.containsCompleteDecisionJson(sb.toString())
+                        ) {
+                            earlyStopped = true
+                            try { module.stop() } catch (_: Throwable) {}
+                        }
+                    }
 
-            val totalLatency = System.currentTimeMillis() - start
-            val tps = if (totalLatency > 0 && tokenCount > 0) (tokenCount.toFloat() / (totalLatency.toFloat() / 1000f)) else 0f
-            val rawOutput = sb.toString()
-            val sanitized = sanitizeLlamaOutput(rawOutput, prompt)
-            val isEcho = isPromptEcho(rawOutput, prompt)
-            val isSuccess = nativeError == null && sanitized.isNotBlank() && tokenCount > 0 && !isEcho
+                    override fun onError(code: Int, error: String) {
+                        nativeError = "ExecuTorch runtime error ($code): $error"
+                    }
+                }, false)
 
-            NativeInferenceBenchmark(
-                prompt = prompt,
-                generatedText = if (isSuccess) sanitized else "",
-                timeToFirstTokenMs = firstTokenTime,
-                totalLatencyMs = totalLatency,
-                tokensPerSecond = tps,
-                isModelLoaded = isSuccess,
-                analysisSource = if (isSuccess) "LLAMA_EXECUTORCH" else "LOCAL_HEURISTIC_FALLBACK",
-                error = nativeError ?: if (isEcho) "Prompt echo detected - generation suppressed" else if (sanitized.isBlank()) "No tokens generated by native engine" else null
-            )
-        } catch (t: Throwable) {
-            NativeInferenceBenchmark(
-                prompt = prompt,
-                generatedText = "",
-                timeToFirstTokenMs = 0L,
-                totalLatencyMs = System.currentTimeMillis() - start,
-                tokensPerSecond = 0f,
-                isModelLoaded = false,
-                analysisSource = "LOCAL_HEURISTIC_FALLBACK",
-                error = "ExecuTorch native error: ${t.message}"
-            )
+                val totalLatency = System.currentTimeMillis() - start
+                lastInferenceLatencyMs = totalLatency
+                lastFirstTokenLatencyMs = firstTokenTime
+                totalInferences++
+                val tps = if (totalLatency > 0 && tokenCount > 0) (tokenCount.toFloat() / (totalLatency.toFloat() / 1000f)) else 0f
+                lastTokensPerSec = tps
+                val rawOutput = sb.toString()
+                val sanitized = sanitizeLlamaOutput(rawOutput, prompt)
+                val isEcho = isPromptEcho(rawOutput, prompt)
+                val isSuccess = nativeError == null && sanitized.isNotBlank() && tokenCount > 0 && !isEcho
+                val sourceTag = if (module.isRealHardwareJni) "LLAMA_EXECUTORCH" else "TEST_NATIVE_BACKEND_DOUBLE"
+
+                NativeInferenceBenchmark(
+                    prompt = prompt,
+                    generatedText = if (isSuccess) sanitized else "",
+                    timeToFirstTokenMs = firstTokenTime,
+                    totalLatencyMs = totalLatency,
+                    tokensPerSecond = tps,
+                    isModelLoaded = isSuccess,
+                    analysisSource = if (isSuccess) sourceTag else "LOCAL_HEURISTIC_FALLBACK",
+                    error = nativeError ?: if (isEcho) "Prompt echo detected - generation suppressed" else if (sanitized.isBlank()) "No tokens generated by native engine" else null
+                )
+            } catch (t: Throwable) {
+                NativeInferenceBenchmark(
+                    prompt = prompt,
+                    generatedText = "",
+                    timeToFirstTokenMs = 0L,
+                    totalLatencyMs = System.currentTimeMillis() - start,
+                    tokensPerSecond = 0f,
+                    isModelLoaded = false,
+                    analysisSource = "LOCAL_HEURISTIC_FALLBACK",
+                    error = "ExecuTorch native error: ${t.message}"
+                )
+            }
         }
     }
 
@@ -785,7 +879,7 @@ class ExecuTorchLlamaEngine(
 
                 engineState = LlamaEngineState.GENERATING
                 try {
-                    val module = (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)
+                    val module = (nativeLlmModule as? NativeLlmRuntimeBackend)
                     if (module != null) {
                         // RESET CONTEXT BEFORE GENERATION to flush native KV cache safely inside nativeMutex
                         try { module.resetContext() } catch (_: Throwable) {}
@@ -905,7 +999,7 @@ class ExecuTorchLlamaEngine(
     fun stopGeneration() {
         activeGenerationId.incrementAndGet()
         try {
-            (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)?.stop()
+            (nativeLlmModule as? NativeLlmRuntimeBackend)?.stop()
             if (isInitialized && engineState == LlamaEngineState.GENERATING) {
                 engineState = LlamaEngineState.LOADED
             }
@@ -921,7 +1015,7 @@ class ExecuTorchLlamaEngine(
     fun resetContext() {
         activeGenerationId.incrementAndGet()
         try {
-            (nativeLlmModule as? org.pytorch.executorch.extension.llm.LlmModule)?.resetContext()
+            (nativeLlmModule as? NativeLlmRuntimeBackend)?.resetContext()
             if (isInitialized && engineState == LlamaEngineState.GENERATING) {
                 engineState = LlamaEngineState.LOADED
             }
@@ -966,11 +1060,11 @@ class LlamaTokenStreamFilter(
     private val buffer = StringBuilder()
 
     fun onToken(token: String) {
-        // Immediate stop on explicit EOT tokens
-        if (token.contains("<|eot_id|>") || token.contains("<|end_of_text|>")) {
-            val cleanPrefix = token
-                .replace("<|eot_id|>", "")
-                .replace("<|end_of_text|>", "")
+        // Immediate stop on explicit EOT tokens across Llama3, ChatML, and Gemma
+        val eosMarkers = listOf("<|eot_id|>", "<|end_of_text|>", "<|im_end|>", "<|endoftext|>", "<end_of_turn>")
+        val hitEos = eosMarkers.firstOrNull { token.contains(it) }
+        if (hitEos != null) {
+            val cleanPrefix = token.substringBefore(hitEos)
             if (cleanPrefix.isNotBlank()) {
                 buffer.append(cleanPrefix)
                 flush(isFinal = true)
@@ -990,17 +1084,22 @@ class LlamaTokenStreamFilter(
     private fun flush(isFinal: Boolean) {
         var str = buffer.toString()
 
-        // Strip completed control tokens e.g. <|...|>
-        var tagMatch = Regex("""<\|[^|>]*\|>""").find(str)
+        // Strip completed control tokens e.g. <|...|>, <end_of_turn>, <start_of_turn>
+        var tagMatch = Regex("""<\|[^|>]*\|>|<end_of_turn>|<start_of_turn>""").find(str)
         while (tagMatch != null) {
             val before = str.substring(0, tagMatch.range.first)
             val after = str.substring(tagMatch.range.last + 1)
             if (before.isNotEmpty()) onTokenEmit(before)
-            if (tagMatch.value.contains("eot_id") || tagMatch.value.contains("end_of_text")) {
+            if (tagMatch.value.contains("eot_id") ||
+                tagMatch.value.contains("end_of_text") ||
+                tagMatch.value.contains("im_end") ||
+                tagMatch.value.contains("endoftext") ||
+                tagMatch.value.contains("end_of_turn")
+            ) {
                 onStopRequested()
             }
             str = after
-            tagMatch = Regex("""<\|[^|>]*\|>""").find(str)
+            tagMatch = Regex("""<\|[^|>]*\|>|<end_of_turn>|<start_of_turn>""").find(str)
         }
 
         if (isFinal) {

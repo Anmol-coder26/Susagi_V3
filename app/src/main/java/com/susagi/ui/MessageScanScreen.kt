@@ -87,11 +87,28 @@ fun MessageScanScreen(
     var rawInput by remember { mutableStateOf(initialText) }
     var decision by remember { mutableStateOf<MessageSecurityDecision?>(null) }
     var isAnalyzing by remember { mutableStateOf(false) }
+    var immediateSnapshot by remember { mutableStateOf<com.susagi.agent.orchestration.ImmediateProtectionSnapshot?>(null) }
+    var asyncUpdate by remember { mutableStateOf<com.susagi.agent.orchestration.AsyncInvestigationUpdate?>(null) }
+    var asyncJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var sgiSessionId by remember { mutableStateOf("msg-scan-${java.util.UUID.randomUUID().toString().take(8)}") }
 
     fun runScan(text: String) {
         if (text.isBlank()) return
+        asyncJob?.cancel()
+        asyncUpdate = null
         isAnalyzing = true
         scope.launch {
+            val handle = com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                context = context,
+                moduleKey = "message_shield",
+                triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                rawContent = text,
+                source = "user_manual_scan",
+                sessionId = sgiSessionId,
+                language = "en"
+            )
+            immediateSnapshot = handle.immediate
             val res = AstraSecurityBridge.assessMessage(text)
             decision = res
             isAnalyzing = false
@@ -104,13 +121,16 @@ fun MessageScanScreen(
                         com.guardian.app.RiskStatus.Suspicious -> "REVIEW"
                         else -> "LOW"
                     },
-                    riskScore = res.riskScore,
+                    riskScore = maxOf(res.riskScore, handle.immediate.classifierScore),
                     category = res.threatCategory,
                     explanation = res.guidance,
                     rawSnippet = text,
-                    detectedSignals = res.matchedKeywords + res.detectedTactics
+                    detectedSignals = (res.matchedKeywords + res.detectedTactics).distinct()
                 )
             } catch (_: Exception) {}
+            asyncJob = scope.launch {
+                asyncUpdate = handle.asyncResult.await()
+            }
         }
     }
 
@@ -393,6 +413,69 @@ fun MessageScanScreen(
                                 color = GxTextMid,
                                 fontSize = 11.sp
                             )
+                        }
+
+                        // SGI Layered Investigation & Family Safety Card
+                        immediateSnapshot?.let { snap ->
+                            Surface(
+                                color = GxSurface.copy(alpha = 0.9f),
+                                shape = GxShapeSm,
+                                border = BorderStroke(1.dp, GxBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "SGI LAYERED INTELLIGENCE (${snap.riskBand.name} • L1=${snap.layer1DeterministicMs}ms L2=${snap.layer2ClassifierMs}ms)",
+                                        color = GxPrimary,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val l3Text = asyncUpdate?.let { upd ->
+                                        "L3=${upd.layer3LatencyMs}ms status=${upd.mergeStatus.name} modelInfluenced=${upd.modelInfluencedOutcome}"
+                                    } ?: if (snap.layer3Scheduled) "L3 async SGI investigation running..." else "L3 skipped (user submission/consent check)"
+                                    Text(text = l3Text, color = GxTextMid, fontSize = 11.sp)
+                                    if (snap.correlatedHints.isNotEmpty()) {
+                                        Text(
+                                            text = "Cross-Channel Memory: ${snap.correlatedHints.first()}",
+                                            color = GxWarning,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    if (snap.familyEscalationRecommended || d.isHighRisk) {
+                                        Spacer(Modifier.height(4.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                val proposal = com.susagi.policy.FamilySafetyEscalationCoordinator.buildEscalationRecommendation(
+                                                    context = context,
+                                                    sessionId = sgiSessionId,
+                                                    channel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                                                    riskScore = maxOf(d.riskScore, snap.classifierScore),
+                                                    threatCategory = snap.threatCategory,
+                                                    evidence = snap.evidenceItems,
+                                                    correlatedHints = snap.correlatedHints
+                                                )
+                                                context.startActivity(
+                                                    com.susagi.policy.FamilySafetyEscalationCoordinator.buildFamilyAlertIntent(
+                                                        context = context,
+                                                        proposal = proposal,
+                                                        callerOrSource = "Message Shield",
+                                                        snippet = rawInput
+                                                    )
+                                                )
+                                            },
+                                            shape = GxShapeSm,
+                                            border = BorderStroke(1.dp, GxDanger),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Escalate to Family Safety", fontSize = 11.sp, color = GxDanger, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

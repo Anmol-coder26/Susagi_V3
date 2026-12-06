@@ -214,6 +214,7 @@ fun SuSagiAssistantScreen(
 
     val recentRuntimeTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
     val liveRuntimeStatus by com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.collectAsState()
+    val layeredTelemetry by com.susagi.agent.orchestration.SgiGuardianRuntime.layeredTelemetry.collectAsState()
     var showReferenceServerDialog by remember { mutableStateOf(false) }
     var refEndpointInput by remember { mutableStateOf("") }
     var refHostInput by remember { mutableStateOf("") }
@@ -951,10 +952,33 @@ fun SuSagiAssistantScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
+                            Text(
+                                "Stage=${liveRuntimeStatus.readinessStage.name} | L1=${layeredTelemetry.layer1Deterministic.lastMs}ms L2=${layeredTelemetry.layer2ContextualClassifier.lastMs}ms L3med=${layeredTelemetry.layer3DeepAgentic.medianMs}ms | Q=${liveRuntimeStatus.queueDepth} Cancel=${layeredTelemetry.staleCancelled}",
+                                color = GxTextLo,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val outcome = com.susagi.agent.orchestration.SgiGuardianRuntime.activateAndVerifyNativeModel(ctx)
+                                    isLlmReady = llamaEngine.isReady
+                                    Toast.makeText(ctx, outcome.statusMessage, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Psychology,
+                                contentDescription = "Activate and Verify Native Model",
+                                tint = if (liveRuntimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE) GxSafe else GxPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { showReferenceServerDialog = true },
                             modifier = Modifier.size(36.dp)

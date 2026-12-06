@@ -33,6 +33,7 @@ data class ModelVerificationReport(
 object ModelHandoverVerifier {
     const val SUPPORTED_RUNTIME = "executorch-android-1.5.1"
     const val SUPPORTED_RUNTIME_VERSION = "1.5.1"
+    private val recognizedQuantTokens = listOf("spinquant", "xnnpack", "8da4w", "8w", "int8", "int4", "q4", "fp16", "bf16")
 
     fun parseManifestJson(rawJson: String): Result<ModelHandoverManifest> = try {
         val root = JSONObject(rawJson)
@@ -92,7 +93,15 @@ object ModelHandoverVerifier {
                 ),
                 runtimeVersion = obj.optString("runtime_version", SUPPORTED_RUNTIME_VERSION),
                 evaluationReport = obj.optString("evaluation_report", ""),
-                deploymentStatus = rawDeployStatus
+                deploymentStatus = rawDeployStatus,
+                tokenizerSha256 = obj.optString("tokenizer_sha256", ""),
+                tokenizerFormat = obj.optString("tokenizer_format", "HF_JSON"),
+                approvedTokenizerUrl = obj.optString(
+                    "approved_tokenizer_location",
+                    obj.optString("approved_tokenizer_url", "")
+                ),
+                structuredOutputVerified = obj.optBoolean("structured_output_verified", true),
+                minStructuredJsonValidity = obj.optDouble("min_structured_json_validity", 0.85)
             )
         )
         }
@@ -103,7 +112,9 @@ object ModelHandoverVerifier {
     fun verifyCandidate(
         manifest: ModelHandoverManifest,
         artifactFile: File?,
-        supportedDeviceAbis: List<String> = listOf("arm64-v8a")
+        supportedDeviceAbis: List<String> = listOf("arm64-v8a"),
+        tokenizerFile: File? = null,
+        availableDeviceRamMb: Long? = null
     ): ModelVerificationReport {
         val reasons = mutableListOf<String>()
         val statusUpper = manifest.deploymentStatus.uppercase()
@@ -131,8 +142,19 @@ object ModelHandoverVerifier {
                 reasons = reasons
             )
         }
+        if (!manifest.structuredOutputVerified) {
+            reasons.add("Candidate failed structured output capability verification (structured_output_verified=false).")
+            return ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_FAILED_EVALUATION,
+                manifest = manifest,
+                reasons = reasons
+            )
+        }
+        val quantLower = manifest.quantization.lowercase()
         if (manifest.sha256.startsWith("PENDING", ignoreCase = true) ||
             manifest.adapterRevision.startsWith("PENDING", ignoreCase = true) ||
+            manifest.quantization.startsWith("PENDING", ignoreCase = true) ||
+            manifest.quantization.startsWith("TBD", ignoreCase = true) ||
             manifest.sha256.length != 64 ||
             manifest.artifactSizeBytes <= 0L
         ) {
@@ -152,8 +174,47 @@ object ModelHandoverVerifier {
         if (supportedDeviceAbis.none { it.equals(manifest.targetAbi, ignoreCase = true) }) {
             reasons.add("ABI mismatch: manifest=${manifest.targetAbi}, device=${supportedDeviceAbis.joinToString()}.")
         }
-        if (manifest.license.isBlank() || manifest.baseModelRevision.isBlank() || manifest.datasetFingerprint.isBlank()) {
-            reasons.add("Incomplete provenance metadata (license/revision/dataset_fingerprint required).")
+        if (quantLower.contains(".pt2") || recognizedQuantTokens.none { it in quantLower }) {
+            reasons.add("Unsupported or uncompiled quantization configuration '${manifest.quantization}'.")
+        }
+        if (manifest.contextLimit !in 1024..32_768) {
+            reasons.add("Context limit ${manifest.contextLimit} outside supported mobile bounds (1024..32768).")
+        }
+        if (availableDeviceRamMb != null && availableDeviceRamMb > 0L && manifest.expectedMemoryMb > (availableDeviceRamMb * 0.9)) {
+            reasons.add("Expected memory ${manifest.expectedMemoryMb}MB exceeds safe RAM headroom (${availableDeviceRamMb}MB available).")
+        }
+        if (manifest.modelIdentifier.isBlank() ||
+            manifest.adapterRevision.isBlank() ||
+            manifest.license.isBlank() ||
+            manifest.baseModelRevision.isBlank() ||
+            manifest.datasetFingerprint.isBlank() ||
+            manifest.tokenizer.isBlank()
+        ) {
+            reasons.add("Incomplete provenance metadata (model/license/base/adapter/dataset_fingerprint/tokenizer required).")
+        }
+        if (tokenizerFile != null) {
+            if (!tokenizerFile.exists() || !tokenizerFile.isFile || tokenizerFile.length() < 1024L) {
+                reasons.add("Tokenizer file missing or truncated (${tokenizerFile.name}).")
+            } else {
+                val headSnippet = runCatching {
+                    tokenizerFile.inputStream().use {
+                        val buf = ByteArray(128)
+                        val n = it.read(buf)
+                        if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else ""
+                    }
+                }.getOrDefault("")
+                val isJson = headSnippet.startsWith("{")
+                val expectsJson = manifest.tokenizerFormat.contains("JSON", ignoreCase = true) ||
+                    manifest.chatTemplate == ModelChatTemplate.QWEN2_CHATML
+                if (expectsJson && !isJson) {
+                    reasons.add("Tokenizer incompatibility: ${manifest.modelIdentifier} requires JSON tokenizer.")
+                } else if (manifest.tokenizerSha256.length == 64) {
+                    val tokSha = computeSha256(tokenizerFile)
+                    if (!tokSha.equals(manifest.tokenizerSha256, ignoreCase = true)) {
+                        reasons.add("Tokenizer SHA-256 mismatch: actual=$tokSha, expected=${manifest.tokenizerSha256}.")
+                    }
+                }
+            }
         }
         if (reasons.isNotEmpty()) {
             return ModelVerificationReport(
@@ -209,9 +270,17 @@ object ModelHandoverVerifier {
         sourceArtifact: File,
         targetDir: File,
         targetFilename: String,
-        supportedDeviceAbis: List<String> = listOf("arm64-v8a")
+        supportedDeviceAbis: List<String> = listOf("arm64-v8a"),
+        sourceTokenizer: File? = null,
+        availableDeviceRamMb: Long? = null
     ): ModelVerificationReport {
-        val precheck = verifyCandidate(manifest, sourceArtifact, supportedDeviceAbis)
+        val precheck = verifyCandidate(
+            manifest = manifest,
+            artifactFile = sourceArtifact,
+            supportedDeviceAbis = supportedDeviceAbis,
+            tokenizerFile = sourceTokenizer,
+            availableDeviceRamMb = availableDeviceRamMb
+        )
         if (precheck.status != ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
             return precheck
         }
@@ -219,11 +288,24 @@ object ModelHandoverVerifier {
         val destFile = File(targetDir, targetFilename)
         val tmpFile = File(targetDir, "$targetFilename.tmp")
         val backupFile = File(targetDir, "$targetFilename.rollback")
+        val tokDest = File(targetDir, "tokenizer.json")
+        val tokTmp = File(targetDir, "tokenizer.json.tmp")
+        val tokBackup = File(targetDir, "tokenizer.json.rollback")
         return try {
             sourceArtifact.copyTo(tmpFile, overwrite = true)
-            val tmpCheck = verifyCandidate(manifest, tmpFile, supportedDeviceAbis)
+            if (sourceTokenizer != null) {
+                sourceTokenizer.copyTo(tokTmp, overwrite = true)
+            }
+            val tmpCheck = verifyCandidate(
+                manifest = manifest,
+                artifactFile = tmpFile,
+                supportedDeviceAbis = supportedDeviceAbis,
+                tokenizerFile = if (sourceTokenizer != null) tokTmp else null,
+                availableDeviceRamMb = availableDeviceRamMb
+            )
             if (tmpCheck.status != ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
                 tmpFile.delete()
+                tokTmp.delete()
                 return tmpCheck
             }
             if (destFile.exists()) {
@@ -232,16 +314,28 @@ object ModelHandoverVerifier {
             }
             if (!tmpFile.renameTo(destFile)) {
                 if (backupFile.exists() && !destFile.exists()) backupFile.renameTo(destFile)
+                tokTmp.delete()
                 return ModelVerificationReport(
                     status = ManifestActivationStatus.BLOCKED_MISSING_ARTIFACT,
                     manifest = manifest,
                     reasons = listOf("Atomic rename failed; rollback artifact restored.")
                 )
             }
+            if (sourceTokenizer != null && tokTmp.exists()) {
+                if (tokDest.exists()) {
+                    if (tokBackup.exists()) tokBackup.delete()
+                    tokDest.renameTo(tokBackup)
+                }
+                if (!tokTmp.renameTo(tokDest)) {
+                    if (tokBackup.exists() && !tokDest.exists()) tokBackup.renameTo(tokDest)
+                }
+            }
             tmpCheck
         } catch (e: Exception) {
             tmpFile.delete()
+            tokTmp.delete()
             if (backupFile.exists() && !destFile.exists()) backupFile.renameTo(destFile)
+            if (tokBackup.exists() && !tokDest.exists()) tokBackup.renameTo(tokDest)
             ModelVerificationReport(
                 status = ManifestActivationStatus.BLOCKED_CHECKSUM_MISMATCH,
                 manifest = manifest,

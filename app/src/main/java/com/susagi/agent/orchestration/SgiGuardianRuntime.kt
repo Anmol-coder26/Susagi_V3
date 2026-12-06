@@ -106,6 +106,21 @@ object SgiGuardianRuntime {
     val threatGraph: LightweightThreatGraph = LightweightThreatGraph()
     val scheduler: SgiProactiveScheduler = SgiProactiveScheduler()
 
+    val realTimeCoordinator: RealTimeProtectionCoordinator by lazy {
+        RealTimeProtectionCoordinator(
+            memorySystem = memorySystem,
+            threatGraph = threatGraph,
+            scheduler = scheduler,
+            orchestratorProvider = { ctx -> getOrchestrator(ctx) },
+            sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+            revokedCheck = { sessId -> isSubjectRevoked("", sessId, "") },
+            scope = runtimeScope
+        )
+    }
+
+    val layeredTelemetry: StateFlow<RealTimeProtectionTelemetry>
+        get() = realTimeCoordinator.telemetry
+
     private val _recentTraces = MutableStateFlow<List<AgentExecutionTrace>>(emptyList())
     val recentTraces: StateFlow<List<AgentExecutionTrace>> = _recentTraces.asStateFlow()
 
@@ -545,7 +560,10 @@ object SgiGuardianRuntime {
             val toolRouter = GuardianToolRouter(store)
             val dispatcher = getNavigationDispatcher(appCtx)
             val resolvedClient = modelClient ?: customModelClient ?: EdgeInferenceAgentModelAdapter(
-                appCtx?.let { getLlamaEngine(it) }
+                engine = appCtx?.let { getLlamaEngine(it) },
+                capabilityProvider = appCtx?.let {
+                    { getModelManager(it).resolveActiveModelCapability() }
+                }
             )
             val isRemoteRef = resolvedClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
             val orchConfig = if (isRemoteRef) {
@@ -653,6 +671,11 @@ object SgiGuardianRuntime {
         }
 
         val origin = when {
+            customModelClient == null && llama?.isRealNativeJniActive == true &&
+                (latestTrace?.inferenceStatus == InferenceStatus.READY ||
+                    lastAgenticVerifiedModelId != null ||
+                    lastSmokeVerifiedModelId != null) ->
+                ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
             latestTrace != null && latestTrace.inferenceStatus == InferenceStatus.READY ->
                 (customModelClient?.capability?.originClassification ?: ModelOriginClassification.PRETRAINED_REFERENCE)
             customModelClient != null && customModelClient?.currentStatus() == InferenceStatus.READY ->
@@ -662,7 +685,11 @@ object SgiGuardianRuntime {
 
         val capLabel = when {
             origin == ModelOriginClassification.NATIVE_RUNTIME_VERIFIED &&
-                readiness in setOf(ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED, ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED) ->
+                readiness in setOf(
+                    ModelReadinessStage.INFERENCE_SMOKE_VERIFIED,
+                    ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED,
+                    ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED
+                ) ->
                 CapabilityTierLabel.GENUINE_NATIVE_INFERENCE
             origin == ModelOriginClassification.REMOTE_REFERENCE &&
                 (latestTrace?.inferenceStatus == InferenceStatus.READY ||
@@ -804,5 +831,87 @@ object SgiGuardianRuntime {
         }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)
+    }
+
+    data class NativeModelActivationOutcome(
+        val verifiedNativeActive: Boolean,
+        val rolledBackToBaseline: Boolean,
+        val activeModelId: String,
+        val readinessStage: ModelReadinessStage,
+        val statusMessage: String,
+        val latencyMs: Long = 0L
+    )
+
+    /**
+     * Validates provisioned native `.pte` + tokenizer integrity, initializes ExecuTorch,
+     * runs a 1-step structured SGI JSON smoke probe via [AgentResponseParser], and triggers
+     * automatic rollback to the verified Llama baseline if a newly staged handover model fails.
+     */
+    suspend fun activateAndVerifyNativeModel(context: Context): NativeModelActivationOutcome {
+        val appCtx = context.applicationContext ?: context
+        val mgr = getModelManager(appCtx)
+        val engine = getLlamaEngine(appCtx)
+        val capability = mgr.resolveActiveModelCapability()
+
+        if (!mgr.isReady()) {
+            synchronized(initLock) { refreshStatusLocked(null) }
+            return NativeModelActivationOutcome(
+                verifiedNativeActive = false,
+                rolledBackToBaseline = false,
+                activeModelId = "Deterministic-Shield",
+                readinessStage = _runtimeStatus.value.readinessStage,
+                statusMessage = "Native model unprovisioned (${mgr.getModelState().name}); deterministic shield active."
+            )
+        }
+
+        val probePrompt = when (capability.chatTemplate) {
+            com.susagi.agent.contracts.ModelChatTemplate.QWEN2_CHATML ->
+                "<|im_start|>system\nReturn one JSON object only.<|im_end|>\n" +
+                    "<|im_start|>user\nInspect https://sbi-demo.example.net<|im_end|>\n<|im_start|>assistant\n"
+            else ->
+                "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\nReturn one JSON object only.<|eot_id|>" +
+                    "<|start_header_id|>user<|end_header_id|>\n\nInspect https://sbi-demo.example.net<|eot_id|>" +
+                    "<|start_header_id|>assistant<|end_header_id|>\n\n"
+        }
+
+        val bench = engine.generateRawInference(probePrompt, maxSeqLen = 512, stopOnBalancedJson = true)
+        val parsedOk = bench.isModelLoaded && com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+            rawText = bench.generatedText,
+            allowedTools = setOf("inspect_url", "analyze_message", "analyze_domain")
+        ).isSuccess
+
+        if (parsedOk) {
+            recordModelSmokeTestResult(capability.modelId, true)
+            return NativeModelActivationOutcome(
+                verifiedNativeActive = engine.isRealNativeJniActive,
+                rolledBackToBaseline = false,
+                activeModelId = capability.modelId,
+                readinessStage = _runtimeStatus.value.readinessStage,
+                statusMessage = if (engine.isRealNativeJniActive) {
+                    "Verified native ExecuTorch inference for ${capability.modelId} (${bench.totalLatencyMs} ms)."
+                } else {
+                    "Structured smoke probe executed on non-JNI test backend (${capability.modelId}); hardware JNI pending."
+                },
+                latencyMs = bench.totalLatencyMs
+            )
+        }
+
+        val hasStagedManifest = java.io.File(mgr.modelsDir, com.susagi.edgeai.ModelManager.ACTIVE_HANDOVER_MANIFEST_NAME).exists()
+        val rolledBack = if (hasStagedManifest) {
+            val ok = mgr.rollbackToBaseline()
+            if (ok) engine.reinitialize()
+            ok
+        } else {
+            false
+        }
+        recordModelSmokeTestResult(capability.modelId, false)
+        return NativeModelActivationOutcome(
+            verifiedNativeActive = false,
+            rolledBackToBaseline = rolledBack,
+            activeModelId = if (rolledBack) mgr.resolveActiveModelCapability().modelId else capability.modelId,
+            readinessStage = _runtimeStatus.value.readinessStage,
+            statusMessage = "Native structured probe failed (${bench.error ?: "MALFORMED_OR_UNAVAILABLE"}); rolledBack=$rolledBack",
+            latencyMs = bench.totalLatencyMs
+        )
     }
 }

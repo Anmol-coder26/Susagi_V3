@@ -89,8 +89,15 @@ object AstraDedicatedSecurityClassifier {
                 lower.contains("लकी ड्रॉ") || lower.contains("इनाम") || lower.contains("पुरस्कार") ||
                 (lower.contains("won") && (lower.contains("10 k") || lower.contains("10k") || lower.contains("crore") || lower.contains("lakh") || lower.contains("₹") || lower.contains("rs")))
 
+        val hasHinglishTaskBait = listOf(
+            "rating job", "part-time", "part time", "daily rs", "roz kamaye",
+            "prepaid task", "vip task", "task complete", "google review job",
+            "youtube like", "commission task", "gharbaithe", "ghar baithe"
+        ).any { it in lower } || (("telegram" in lower || "whatsapp group" in lower) && ("bonus" in lower || "task" in lower || "rs " in lower || "₹" in lower || "earni" in lower))
+
         val hasFee = lower.contains("fee") || lower.contains("charge") || lower.contains("tax") ||
                 lower.contains("deposit") || lower.contains("registration") || lower.contains("processing") ||
+                lower.contains("prepaid") || lower.contains("vip") ||
                 lower.contains("शुल्क") || lower.contains("टैक्स")
 
         val isLegitimatePersonal = lower.contains("our school") || lower.contains("school lottery") ||
@@ -102,11 +109,18 @@ object AstraDedicatedSecurityClassifier {
             hasBank -> "Banking Institution / RBI Impersonation"
             hasUtility -> "Electricity DISCOM / Utility Authority"
             hasCustoms -> "Postal / Customs Authority"
+            hasHinglishTaskBait -> "Unverified Telegram/Part-Time Task Recruiter"
             hasLottery && !isLegitimatePersonal -> "Purported Lottery / Lucky Draw Sponsor"
             else -> "Unverified Senders"
         }
 
-        // 4. Extract Coercion Indicators
+        // 4. Credential, Payment & Coercion Indicators
+        val hasOtp = lower.contains("otp") || lower.contains("cvv") || lower.contains("pin") ||
+                lower.contains("password") || lower.contains("ओटीपी") || lower.contains("पिन")
+        val hasPayment = lower.contains("transfer") || lower.contains("pay now") || lower.contains("send money") ||
+                lower.contains("fine") || lower.contains("fee") || lower.contains("रुपये") || lower.contains("पैसे") ||
+                lower.contains("upi://") || lower.contains("collect request")
+
         val coercionIndicators = mutableListOf<String>()
         if (lower.contains("digital arrest") || lower.contains("डिजिटल अरेस्ट") || (hasPolice && lower.contains("arrest"))) {
             coercionIndicators.add("Digital arrest extortion (threatening unlawful video confinement)")
@@ -117,19 +131,18 @@ object AstraDedicatedSecurityClassifier {
         if (hasBank && (lower.contains("blocked") || lower.contains("suspended") || lower.contains("बंद हो जाएगा"))) {
             coercionIndicators.add("Banking suspension panic tactic")
         }
-        if (lower.contains("urgent") || lower.contains("immediately") || lower.contains("within 10 minutes") || lower.contains("तुरंत")) {
+        if (lower.contains("urgent") || lower.contains("immediately") || lower.contains("within 10 minutes") || lower.contains("तुरंत") || lower.contains("turant") || lower.contains("abhi")) {
             coercionIndicators.add("Psychological urgency pressure")
+        }
+        if (hasHinglishTaskBait) {
+            coercionIndicators.add("Hinglish prepaid/rating task job scam lure")
+        }
+        if (hasCustoms && (hasPayment || hasFee || lower.contains("held") || lower.contains("seizure"))) {
+            coercionIndicators.add("Customs/courier detention & penalty coercion")
         }
         if (hasLottery && !isLegitimatePersonal) {
             coercionIndicators.add("Unsolicited prize or lottery claim announcement")
         }
-
-        // 5. Credential & Payment Extraction
-        val hasOtp = lower.contains("otp") || lower.contains("cvv") || lower.contains("pin") ||
-                lower.contains("password") || lower.contains("ओटीपी") || lower.contains("पिन")
-        val hasPayment = lower.contains("transfer") || lower.contains("pay now") || lower.contains("send money") ||
-                lower.contains("fine") || lower.contains("fee") || lower.contains("रुपये") || lower.contains("पैसे") ||
-                lower.contains("upi://") || lower.contains("collect request")
 
         val hasDigitalArrest = lower.contains("digital arrest") || lower.contains("डिजिटल अरेस्ट") ||
                 (hasPolice && (lower.contains("arrest") || lower.contains("गिरफ्तार") || lower.contains("अरेस्ट")))
@@ -148,8 +161,10 @@ object AstraDedicatedSecurityClassifier {
                 "Disclose confidential OTP or authentication credential"
             lower.contains("upi pin") || (lower.contains("collect") && lower.contains("receive")) ->
                 "Approve reverse-debit collect request or enter UPI PIN"
-            extractedUrls.any { it.endsWith(".apk") } ->
+            extractedUrls.any { it.lowercase(Locale.ROOT).substringBefore("?").endsWith(".apk") } ->
                 "Download and sideload unverified APK application"
+            hasHinglishTaskBait ->
+                "Join external chat/install unverified task app or pay prepaid deposit"
             hasPayment && coercionIndicators.isNotEmpty() ->
                 "Transfer urgent monetary funds to avoid punitive action"
             hasBank && lower.contains("kyc") ->
@@ -186,16 +201,25 @@ object AstraDedicatedSecurityClassifier {
             hasLottery && !isLegitimatePersonal && (hasPayment || hasFee) -> {
                 Triple(88, "CONFIRMED_HIGH", "Advance-Fee Lottery & Prize Fraud")
             }
+            hasHinglishTaskBait && (extractedUrls.isNotEmpty() || hasPayment || hasFee || lower.contains(".apk")) -> {
+                Triple(86, "CONFIRMED_HIGH", "Hinglish Fraudulent Task / APK Job Scam")
+            }
+            hasCustoms && (hasPayment || hasFee) -> {
+                Triple(84, "CONFIRMED_HIGH", "Fake Courier / Customs Detention Extortion")
+            }
             isAstraHigh || (coercionIndicators.isNotEmpty() && (hasPayment || hasOtp || hasAttackDirective)) -> {
                 val cat = when {
                     hasPolice -> "Digital Arrest Law Enforcement Extortion"
                     hasUtility -> "Electricity Bill Disconnection Panic Fraud"
                     hasPayment && lower.contains("upi") -> "UPI PIN Reverse-Debit Trap"
                     hasOtp -> "2FA Credential & OTP Harvesting"
-                    extractedUrls.any { it.endsWith(".apk") } -> "Malicious Remote APK Sideload Trap"
+                    extractedUrls.any { it.lowercase(Locale.ROOT).substringBefore("?").endsWith(".apk") } -> "Malicious Remote APK Sideload Trap"
                     else -> "Coercive Social Engineering Fraud"
                 }
                 Triple(88, "CONFIRMED_HIGH", cat)
+            }
+            hasHinglishTaskBait -> {
+                Triple(62, "CAUTION_REVIEW", "Suspicious Task-Based Earnings Lure")
             }
             hasLottery && !isLegitimatePersonal -> {
                 Triple(55, "CAUTION_REVIEW", "Unverified Lottery / Prize Solicitation")

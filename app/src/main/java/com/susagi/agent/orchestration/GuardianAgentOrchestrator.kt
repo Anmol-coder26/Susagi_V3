@@ -497,6 +497,28 @@ class GuardianAgentOrchestrator(
                 retryFeedback = null
 
                 val dec = modelResp.decision
+                // Defense-in-depth provenance check on REQUEST_CLARIFICATION / ABSTAIN: reject only unknown/fabricated IDs
+                // (FAILED tool evidence IDs are valid to cite as the reason for abstaining).
+                if (dec.decisionType in setOf(AgentDecisionType.REQUEST_CLARIFICATION, AgentDecisionType.ABSTAIN) &&
+                    dec.evidenceIds.isNotEmpty()
+                ) {
+                    val knownIds = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId)
+                        .map { it.evidenceId }.toSet()
+                    val unknownIds = dec.evidenceIds.filter { it !in knownIds }
+                    if (unknownIds.isNotEmpty()) {
+                        rawRejectedFromFinalDecision.clear()
+                        rawRejectedFromFinalDecision.addAll(unknownIds)
+                        if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
+                            reflectionRetries++
+                            retryFeedback = "Rejected unregistered/fabricated evidence IDs (${unknownIds.joinToString()}); cite only valid_evidence_ids."
+                            continue
+                        }
+                        modelOutputDiscarded = true
+                        discardReason = "Fabricated/unregistered evidence IDs rejected (${unknownIds.joinToString()})."
+                        completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
+                        break
+                    }
+                }
                 when (dec.decisionType) {
                     AgentDecisionType.CALL_TOOL -> {
                         val tc = dec.toolCall
@@ -655,6 +677,7 @@ class GuardianAgentOrchestrator(
                             }
                             val verdictItselfUnsupported = refl.contradictoryDowngradeBlocked ||
                                 refl.unsupportedEscalationBlocked ||
+                                (refl.forgedOrStaleEvidenceBlocked && detail.validRecords.isEmpty()) ||
                                 (claimedRisk != Risk.LOW && !validThreatSupport)
                             iterationDecisions.add(
                                 IterationDecisionRecord(
