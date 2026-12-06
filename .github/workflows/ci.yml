@@ -314,8 +314,8 @@ jobs:
               exit 1
             fi
 
-            python3 - <<'PY'
-            import json, os, ssl, sys, urllib.error, urllib.request
+            python3 -c '
+            import json, os, ssl, sys, textwrap, urllib.error, urllib.request
             ctx = ssl.create_default_context(cafile="/tmp/susagi_ref_cert.crt")
             try:
                 urllib.request.urlopen("https://127.0.0.1:8443/v1/health", context=ctx, timeout=10)
@@ -329,7 +329,7 @@ jobs:
             req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
             with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
                 health = json.loads(resp.read().decode("utf-8"))
-            print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get('model_id')} rev={health.get('model_revision')} dtype={health.get('dtype')}")
+            print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get(\"model_id\")} rev={health.get(\"model_revision\")} dtype={health.get(\"dtype\")}")
             cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
             rogue_pem = open("/tmp/susagi_rogue_cert.crt", encoding="utf-8").read()
             bridge = {
@@ -342,7 +342,7 @@ jobs:
             }
             with open("/tmp/ephemeral_ref_bridge.json", "w", encoding="utf-8") as fh:
                 json.dump(bridge, fh)
-            PY
+            '
 
             set +e
             timeout 15 adb reverse tcp:8443 tcp:8443
