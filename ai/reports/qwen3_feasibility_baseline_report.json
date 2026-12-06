@@ -1,0 +1,76 @@
+{
+  "environment": {
+    "python": "3.12.10",
+    "torch": "2.6.0+cu126",
+    "transformers": "4.51.3",
+    "cuda_available": true,
+    "gpu_name": "NVIDIA GeForce RTX 3050 4GB Laptop GPU",
+    "isolated_from_qwen25_env": true
+  },
+  "hf_metadata": {
+    "qwen3_1_7b": {
+      "model_id": "Qwen/Qwen3-1.7B",
+      "license": "apache-2.0",
+      "safetensors_bytes": 4063515592,
+      "safetensors_gb": 3.784,
+      "query_ok": true
+    },
+    "qwen3_4b": {
+      "model_id": "Qwen/Qwen3-4B",
+      "license": "apache-2.0",
+      "safetensors_bytes": 8044982000,
+      "safetensors_gb": 7.492,
+      "query_ok": true
+    }
+  },
+  "qwen3_1_7b_cached_architecture_and_tokenizer": {
+    "snapshot_dir": "C:\\Users\\harsh\\.cache\\huggingface\\hub\\models--Qwen--Qwen3-1.7B\\snapshots\\70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+    "vocab_size": 151669,
+    "index_total_size_bytes": 4063479808,
+    "index_total_size_gb": 3.784,
+    "enable_thinking_false_supported": true,
+    "prompt_tokens_nothink": 376,
+    "prompt_tokens_default": 372,
+    "nothink_generation_suffix": " security assessment.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+    "v31_train_token_distribution_640rows": {
+      "p50": 731,
+      "p90": 920,
+      "p95": 931,
+      "max": 1025,
+      "rows_le_950": 611,
+      "retention_pct": 95.47
+    }
+  },
+  "qwen3_1_7b_cuda_nf4_probe": {
+    "architecture_memory_probe_synthetic_weights": true,
+    "config_source": "C:\\Users\\harsh\\.cache\\huggingface\\hub\\models--Qwen--Qwen3-1.7B\\snapshots\\70d244cc86ccca08cf5af4e1e306ecf908b1ad5e\\config.json",
+    "bf16_params_from_index": 2031739904,
+    "nf4_4bit_model_vram_mb": 1287.77,
+    "lora_r8_trainable_params": 8716288,
+    "probe_seq_len": 949,
+    "qlora_r8_backward_ok_at_seq_len": true,
+    "qlora_r8_peak_vram_mb": 3366.93
+  },
+  "qwen3_1_7b_pretrained_eval": {
+    "executed": false,
+    "blocker": "Live WAN download speed measured at 29.4 KB/s (HF CDN) / 2.4 KB/s (GitHub) with DNS/ReadTimeout drops, preventing local download of the 4.06 GB (3.78 GiB) safetensors shards within laptop run budget; config/tokenizer/index cached locally and verified.",
+    "shard1_cached": false,
+    "shard2_cached": false
+  },
+  "qwen3_4b_cloud_feasibility": {
+    "config_summary": {
+      "model_type": "qwen3",
+      "hidden_size": 2560,
+      "intermediate_size": 9728,
+      "num_hidden_layers": 36,
+      "num_attention_heads": 32,
+      "num_key_value_heads": 8,
+      "vocab_size": 151936,
+      "tie_word_embeddings": true
+    },
+    "local_4gb_rtx3050_feasible_for_training": false,
+    "reason": "Qwen/Qwen3-4B BF16 weights total 7.492 GiB; 4-bit NF4 quantized weights + unquantized fp16 embeddings/lm_head (~0.62 GB with tie_word_embeddings, vocab 151936, h=2560) plus activations & paged_adamw_8bit states exceed the 4096 MiB RTX 3050 ceiling (1.5B already peaked at 3867.53 MiB during 80/40-step training).",
+    "recommended_authorized_cloud_gpu": "1x L4 (24 GB VRAM) or 1x A10G / RTX 4090 (24 GB VRAM) for Qwen3-4B QLoRA SFT/DPO + Linux ExecuTorch 1.5.1 XNNPACK export.",
+    "paid_cloud_provisioned_in_this_task": false
+  }
+}

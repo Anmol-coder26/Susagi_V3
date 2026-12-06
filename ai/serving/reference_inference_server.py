@@ -174,11 +174,11 @@ class InferenceRuntime:
             trace.append(rec)
             msgs.append({"role": "assistant", "content": gen["content"]})
             follow = (
-                f"Registered evidence: {reg_ev}. Output next CALL_TOOL or grounded FINAL_ASSESSMENT/REQUEST_CLARIFICATION/ABSTAIN JSON."
-                if step < max_steps - 1
-                else f"Registered evidence: {reg_ev}. Final turn: output FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON now."
+                f"Evidence: {reg_ev}. Output next CALL_TOOL or terminal JSON."
+                if step < max_steps
+                else f"Evidence: {reg_ev}. Final step: output FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON."
             )
-            msgs.append({"role": "user", "content": f"TOOL_RESPONSE (evidence_id={ev_id}, status={tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
+            msgs.append({"role": "user", "content": f"TOOL_RESPONSE({ev_id}, {tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
         return {"research_mode_only": True, "final": final_norm, "registered_evidence": reg_ev, "steps": trace}
 
 
@@ -337,7 +337,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
-    parser.add_argument("--adapter-dir", default="artifacts/checkpoints/qwen2.5-1.5b-qlora-v21-pilot")
+    parser.add_argument("--adapter-dir", default="artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2")
     parser.add_argument("--bearer-token", default=os.environ.get("SUSAGI_INFERENCE_TOKEN", ""))
     parser.add_argument("--allow-unauth-localhost", action="store_true")
     parser.add_argument("--tls-cert", default="")

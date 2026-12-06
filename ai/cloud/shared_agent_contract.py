@@ -156,6 +156,14 @@ def verify_manifests(dataset_root: Path) -> dict[str, Any]:
             if sha256_file(dataset_root / "sgi_agentic_v3" / meta["file"]) != meta["sha256"]:
                 raise ValueError(f"SHA mismatch in sgi_agentic_v3/{split}")
         out["sgi_agentic_v3"] = {"version": v3["dataset_revision"], "verified": True}
+
+    v31_manifest = dataset_root / "sgi_agentic_v3_1" / "manifest.json"
+    if v31_manifest.exists():
+        v31 = json.loads(v31_manifest.read_text(encoding="utf-8"))
+        for split, meta in v31["splits"].items():
+            if sha256_file(dataset_root / "sgi_agentic_v3_1" / meta["file"]) != meta["sha256"]:
+                raise ValueError(f"SHA mismatch in sgi_agentic_v3_1/{split}")
+        out["sgi_agentic_v3_1"] = {"version": v31["dataset_revision"], "verified": True}
     return out
 
 

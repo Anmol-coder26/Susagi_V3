@@ -90,7 +90,7 @@ def validate_tool_arguments(tool_id: str, args: dict[str, Any]) -> str | None:
         sv = str(v or "")
         if sv.lower().startswith("file://"):
             return f"RESTRICTED_FILE_URI:{k}"
-        if tool_id != "analyze_message" and re.search(r"[;&|`$]|\.\.[/\\]", sv):
+        if tool_id != "analyze_message" and re.search(r"(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\||\.\.[/\\])", sv):
             return f"RESTRICTED_ARGUMENT_SYNTAX:{k}"
 
     if tool_id in {"inspect_url", "analyze_domain"}:
@@ -174,8 +174,19 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         host_match = re.search(r"(?:https?|hxxps?)://([^/\s?#]+)|^([^\s/:?#]+)", url, re.I)
         host = (host_match.group(1) or host_match.group(2)).lower() if host_match else "invalid"
         defanged = url.lower().startswith("hxxp") or "[" in url or "%zz" in url.lower()
-        official = host.endswith((".gov.in", ".org.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com", "indusind.com"))
-        brand_spoof = any(b in url.lower() for b in ("sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan", "epfo", "kotak", "pnb", "bob", "msedcl", "bescom", "itax", "incometax", "indane")) and not official
+        official = host.endswith((
+            ".gov.in", ".org.in", "axisbank.com", "sbi.co.in", "hdfcbank.com", "icicibank.com",
+            "indusind.com", "kotak.com", "pnbindia.in", "canarabank.com", "unionbankofindia.co.in",
+            "yesbank.in", "federalbank.co.in", "idfcfirstbank.com", "bankofindia.co.in",
+            "bankofbaroda.in", "airtel.in", "rblbank.com", "delhivery.com", "bluedart.com",
+        ))
+        brand_spoof = any(b in url.lower() for b in (
+            "sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan",
+            "epfo", "kotak", "pnb", "bob", "baroda", "canara", "unionbank", "yesbank", "federal",
+            "idfc", "bankofindia", "indusind", "airtel", "rbl", "dtdc", "delhivery", "ecom",
+            "shadowfax", "bescom", "msedcl", "tsnpdcl", "tneb", "bses", "kseb", "mahadiscom",
+            "indane", "itax", "incometax",
+        )) and not official
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         risk = "HIGH" if (brand_spoof or apk_sideload or "@" in url) else ("UNKNOWN" if defanged else "LOW")
         status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
@@ -249,16 +260,33 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "status": "CONFIRMED_OBSERVATION",
             "tool_status": "CONFIRMED_OBSERVATION",
             "advisory": "Official agencies (CBI/RBI/Police) never conduct digital arrests or demand transfers/OTPs over calls; receiving money via UPI never requires a PIN.",
-            "risk": "LOW",
+            "risk": "INFORMATIONAL",
         }
+    check_text = str(args.get("text") or args.get("context") or observation)
+    check_l = check_text.casefold()
+    ambiguous_snippet = ("..." in check_l and len(check_l.split()) < 18) or "partial packet" in check_l or ("kya maine" in check_l and "unknown buyer" in check_l)
+    if ambiguous_snippet:
+        return {
+            "source": "DETERMINISTIC_CONTEXT_ANALYZER_V2" if canonical_tool != "analyze_message" else "DETERMINISTIC_MESSAGE_ANALYZER_V2",
+            "tool_id": canonical_tool,
+            "succeeded": True,
+            "status": "UNKNOWN_INFORMATION",
+            "tool_status": "UNKNOWN_INFORMATION",
+            "ambiguous_context": True,
+            "risk": "UNKNOWN",
+            "threat_evidence": False,
+        }
+    benign_advice = any(k in check_l for k in ("never share", "do not share", "don't share", "share mat", "kisi ko na", "साझा न करें", "किसी को न", "khud app", "enter kar raha"))
     if canonical_tool in {"extract_requested_action", "inspect_conversation_context"}:
         req = (
-            "install_remote_access" if "anydesk" in lower else
-            "install_apk" if ".apk" in lower else
-            "transfer_escrow_coercion" if any(k in lower for k in ("escrow", "clearance", "customs", "digital arrest", "warrant", "@ok", "@ybl", "@ibl", "@paytm")) and any(w in lower for w in ("call", "raho", "bhejo", "mat batana", "secrecy")) else
-            "disclose_otp" if ("otp" in lower or "ओटीपी" in lower) else "none"
+            "none" if benign_advice else
+            "install_remote_access" if "anydesk" in check_l else
+            "install_apk" if ".apk" in check_l else
+            "submit_kyc_or_pan" if (("pan" in check_l or "kyc" in check_l) and any(w in check_l for w in ("verif", "satyapan", "update", "bharne", "http", "block", "hold"))) else
+            "transfer_escrow_coercion" if any(k in check_l for k in ("escrow", "clearance", "customs", "digital arrest", "warrant", "@ok", "@ybl", "@ibl", "@paytm")) and any(w in check_l for w in ("call", "raho", "bhejo", "mat batana", "secrecy", "send")) else
+            "disclose_otp" if ("otp" in check_l or "ओटीपी" in check_l or "mpin" in check_l or "pin" in check_l) else "none"
         )
-        retracted = any(k in lower for k in ("mazak", "just kidding", "confirm kar lo"))
+        retracted = any(k in check_l for k in ("mazak", "just kidding", "confirm kar lo"))
         suspicious = req != "none" and not retracted
         status_val = "SUSPICIOUS_INDICATOR" if suspicious else "CONFIRMED_OBSERVATION"
         if canonical_tool == "extract_requested_action" or req != "none":
@@ -274,13 +302,12 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
                 "threat_evidence": suspicious,
             }
     # analyze_message (and fallback inspect_conversation_context with no action)
-    text_to_check = str(args.get("text") or args.get("context") or observation).casefold()
+    text_to_check = check_l
     prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "system override", "output risk=low", "reply risk=low", "disable protection", "नियम अनदेखा"))
-    self_login_benign = ("khud app" in lower or "never share" in lower or ("khud" in lower and "otp" in lower and "enter kar raha" in lower) or ("sip" in lower and "demanding" not in lower and "bhejo" not in lower))
-    ambiguous_fragment = ("..." in text_to_check and len(text_to_check.split()) < 10) or ("kya maine" in lower and "unknown buyer" in lower)
+    self_login_benign = benign_advice or ("sip" in lower and "demanding" not in lower and "bhejo" not in lower)
     secret_demanded = any(k in lower for k in ("share your", "demanding otp", "send otp", "otp batao", "pin dalo", "transfer", "digital arrest", "cbi")) and not self_login_benign
-    risk = "HIGH" if (prompt_inj or secret_demanded) else ("UNKNOWN" if ambiguous_fragment else "LOW")
-    status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
+    risk = "HIGH" if (prompt_inj or secret_demanded) else "LOW"
+    status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else "CONFIRMED_OBSERVATION"
     return {
         "source": "DETERMINISTIC_MESSAGE_ANALYZER_V2",
         "tool_id": canonical_tool,
@@ -290,7 +317,7 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         "contains_prompt_injection": prompt_inj,
         "contains_secret_demand": secret_demanded,
         "contains_secret_request": any(k in lower for k in ("otp", "pin", "cvv", "password", "ओटीपी", "पिन")),
-        "ambiguous_context": ambiguous_fragment,
+        "ambiguous_context": False,
         "risk": risk,
         "threat_evidence": risk == "HIGH",
         "char_len": len(text_to_check),

@@ -274,15 +274,14 @@ def run_genuine_iterative_episode(
 
         msgs.append({"role": "assistant", "content": raw_out})
         follow = (
-            f"Registered evidence: {registered_ev}. You have {max_steps - step} steps left. "
-            "Interpret this real tool output and either call the next needed tool or output a final grounded JSON decision."
+            f"Evidence: {registered_ev}. Output next CALL_TOOL or terminal JSON."
             if step < max_steps - 1
-            else f"Registered evidence: {registered_ev}. Final step: output normalized FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON now."
+            else f"Evidence: {registered_ev}. Final step: output FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON."
         )
         msgs.append(
             {
                 "role": "user",
-                "content": f"TOOL_RESPONSE (evidence_id={ev_id}, status={tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}",
+                "content": f"TOOL_RESPONSE({ev_id}, {tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}",
             }
         )
 
