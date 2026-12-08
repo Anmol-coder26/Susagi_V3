@@ -333,11 +333,11 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
             riskScore = 90,
             category = "phishing",
             explanation = "Phishing domain + urgency",
-            rawSnippet = "Click http://paytm-kyc.top from +919876543210"
+            rawSnippet = "Your OTP 482910 for http://paytm-kyc.top"
         )
         val report = store.exportSanitizedReport()
         assertTrue(report.contains("Paytm KYC Phishing"))
-        assertFalse(report.contains("+919876543210"))
+        assertFalse(report.contains("482910"))
         store.deleteRecord(rec.id)
         assertTrue(store.getAllRecords().isEmpty())
 
