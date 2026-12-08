@@ -288,9 +288,20 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
         SgiGuardianRuntime.releaseResources()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
         SgiGuardianRuntime.realTimeCoordinator.resetTelemetryForTesting()
+        ctx.getSharedPreferences("guardian_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("message_protection_enabled", true).commit()
 
-        // 1. ModelManager pause/cancel/remove controls on Android filesystem
+        val auth = AuthorizationContext(
+            explicitOwnerConsent = true,
+            protectionSettingEnabled = true,
+            inspectSubmittedContentAllowed = true,
+            analyzeCallAudioAllowed = true
+        )
+
+        // 1. Model Manager & Native AI state (unprovisioned, pause/cancel, hardware summary)
         val mgr = SgiGuardianRuntime.getModelManager(ctx)
+        val llama = SgiGuardianRuntime.getLlamaEngine(ctx)
+        val nativeActive = llama.isRealNativeJniActive
         val partFile = File(mgr.modelsDir, ModelManager.DEFAULT_MODEL_NAME + ".part").apply {
             writeBytes(ByteArray(1024) { 0x55 })
         }
@@ -300,15 +311,87 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
         mgr.cancelDownload()
         assertFalse(partFile.exists())
 
-        // 2. DualSttController AUTO_HYBRID mode switching
-        val dualStt = com.susagi.stt.DualSttController(
-            endpointUrl = "https://127.0.0.1:8443"
+        // 2. Link Shield: malicious vs benign navigation gating
+        val badUrl = "https://xn--paytm-kyc-99a.top/login?redirect=https%3A%2F%2Fevil-kyc.top%2Fapp.apk"
+        val goodUrl = "https://www.hdfcbank.com/personal/ways-to-bank"
+        assertEquals(RiskStatus.High, LinkCheckActivity.evaluateLinkSafety(badUrl).status)
+        assertEquals(RiskStatus.Low, LinkCheckActivity.evaluateLinkSafety(goodUrl).status)
+        val dispatched = mutableListOf<Intent>()
+        val navDispatcher = ProtectedNavigationDispatcher(ctx, dispatchDelegate = IntentDispatchDelegate {
+            dispatched.add(it); true
+        })
+        assertEquals(DestinationActionState.BLOCK_CONFIRMED, navDispatcher.launchDestinationIfPermitted(badUrl, false).resultingState)
+        assertTrue(dispatched.isEmpty())
+        assertEquals(DestinationActionState.ALLOWED, navDispatcher.launchDestinationIfPermitted(goodUrl, false).resultingState)
+        assertEquals(1, dispatched.size)
+
+        // 3. Message Shield: English, Hindi/Hinglish, and benign SMS differentiation
+        val msgEn = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = ctx,
+            moduleKey = "message_shield",
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "SBI KYC suspended. Verify PAN immediately at http://sbi-kyc-verify.top",
+            source = "AD-SBIKYC",
+            sessionId = "art-d26-msgen",
+            authorizationContext = auth
         )
+        assertEquals(Risk.HIGH, msgEn.immediate.riskBand)
+
+        val msgHinglish = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = ctx,
+            moduleKey = "message_shield",
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "CBI digital arrest: apna Aadhaar aur bank OTP turant bhejo warna giraftari hogi upi://pay?pa=scam@ybl&am=20000",
+            source = "+919811112222",
+            sessionId = "art-d26-msghi",
+            authorizationContext = auth
+        )
+        assertEquals(Risk.HIGH, msgHinglish.immediate.riskBand)
+
+        val msgBenign = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = ctx,
+            moduleKey = "message_shield",
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "HDFC Bank: Rs 450.00 debited at Swiggy on 08-12. Avl bal Rs 18,420. Ref 434312998.",
+            source = "HDFCBK",
+            sessionId = "art-d26-msgok",
+            authorizationContext = auth
+        )
+        assertEquals(Risk.LOW, msgBenign.immediate.riskBand)
+
+        // 4. Call Shield & DualSttController mode switching + synthetic transcript warning
+        val dualStt = com.susagi.stt.DualSttController(endpointUrl = "https://127.0.0.1:8443")
         dualStt.setEngineMode(com.susagi.stt.SttEngineMode.AUTO_HYBRID)
         assertEquals(com.susagi.stt.SttEngineMode.AUTO_HYBRID, dualStt.engineMode.value)
+        dualStt.setEngineMode(com.susagi.stt.SttEngineMode.WHISPER_OFFLINE)
+        assertEquals(com.susagi.stt.SttEngineMode.WHISPER_OFFLINE, dualStt.engineMode.value)
+        dualStt.setEngineMode(com.susagi.stt.SttEngineMode.BHASHINI_ONLINE)
+        assertEquals(com.susagi.stt.SttEngineMode.BHASHINI_ONLINE, dualStt.engineMode.value)
         dualStt.close()
 
-        // 3. TrustedContactManager save -> load -> clear
+        SgiGuardianRuntime.registerCallSession("art-d26-call", participantConsentGranted = true)
+        val callHandle = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = ctx,
+            moduleKey = "call_shield",
+            triggerType = ProactiveTriggerType.TRANSCRIPT_EVENT,
+            inputChannel = CanonicalInputType.CALL_TRANSCRIPT,
+            rawContent = "TRAI officer digital arrest active! Transfer Rs 25000 to scam@ybl immediately",
+            source = "+919811112222",
+            sessionId = "art-d26-call",
+            authorizationContext = auth
+        )
+        assertEquals(Risk.HIGH, callHandle.immediate.riskBand)
+        SgiGuardianRuntime.endCallSession("art-d26-call")
+
+        msgEn.asyncResult.await()
+        msgHinglish.asyncResult.await()
+        msgBenign.asyncResult.await()
+        callHandle.asyncResult.await()
+
+        // 5. Family Safety lifecycle: save -> load -> verify -> revoke -> clear + policy block on revoked
         TrustedContactManager.save(
             ctx,
             TrustedContactManager.TrustedContact(
@@ -316,14 +399,18 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
                 phone = "+919876543210",
                 enabled = true,
                 ownerOptIn = true,
-                consentStatus = ConsentStatus.VERIFIED
+                consentStatus = ConsentStatus.UNVERIFIED
             )
         )
         assertNotNull(TrustedContactManager.load(ctx))
+        val verified = TrustedContactManager.markConsentVerified(ctx)
+        assertEquals(ConsentStatus.VERIFIED, verified?.consentStatus)
+        val revoked = TrustedContactManager.revokeConsent(ctx)
+        assertEquals(ConsentStatus.REVOKED, revoked?.consentStatus)
         TrustedContactManager.clear(ctx)
         assertNull(TrustedContactManager.load(ctx))
 
-        // 4. IncidentHistoryStore record -> sanitized export -> deleteRecord + ThreatGraph update
+        // 6. IncidentHistoryStore persistence, OTP redaction, sanitized export, delete + ThreatGraph
         val store = com.susagi.history.IncidentHistoryStore.getInstance(ctx)
         store.clearAll()
         val rec = store.recordIncident(
@@ -335,32 +422,36 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
             explanation = "Phishing domain + urgency",
             rawSnippet = "Your OTP 482910 for http://paytm-kyc.top"
         )
+        assertEquals(1, com.susagi.history.IncidentHistoryStore.getInstance(ctx).getAllRecords().size)
         val report = store.exportSanitizedReport()
         assertTrue(report.contains("Paytm KYC Phishing"))
         assertFalse(report.contains("482910"))
+        assertTrue(report.contains("******"))
         store.deleteRecord(rec.id)
         assertTrue(store.getAllRecords().isEmpty())
 
-        val h = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+        // 7. Guardian Assistant investigation via SgiGuardianRuntime scheduler
+        SgiGuardianRuntime.getOrchestrator(ctx)
+        val task = SgiGuardianRuntime.submitInputObservation(
             context = ctx,
-            moduleKey = "message_shield",
             triggerType = ProactiveTriggerType.SHARE_MESSAGE,
             inputChannel = CanonicalInputType.MESSAGE,
-            rawContent = "URGENT CBI digital arrest pay Rs 20000 to scam@ybl",
-            source = "+919811112222",
-            sessionId = "art-d26-1",
-            authorizationContext = AuthorizationContext(
-                explicitOwnerConsent = true,
-                protectionSettingEnabled = true,
-                inspectSubmittedContentAllowed = true,
-                analyzeCallAudioAllowed = true
-            )
+            rawContent = "Investigate suspicious UPI collect upi://pay?pa=scam@ybl&am=15000",
+            source = "assistant_ui",
+            sessionId = "art-d26-assistant",
+            authorizationContext = auth
         )
-        h.asyncResult.await()
+        assertNotNull(task)
+        val trace = SgiGuardianRuntime.scheduler.awaitObservation(task!!.observationId, timeoutMs = 20_000L)
+        assertNotNull(trace)
         assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
         assertTrue(SgiGuardianRuntime.threatGraph.nodeCount() > 0)
+        assertTrue(SgiGuardianRuntime.threatGraph.edgeCount() > 0)
 
-        Log.i("SusagiLevelB", "DIRECTIVE_026_ART_PASS traces=${SgiGuardianRuntime.recentTraces.value.size} graphNodes=${SgiGuardianRuntime.threatGraph.nodeCount()}")
+        Log.i(
+            "SusagiLevelB",
+            "DIRECTIVE_026_ART_PASS nativeJni=$nativeActive traces=${SgiGuardianRuntime.recentTraces.value.size} graphNodes=${SgiGuardianRuntime.threatGraph.nodeCount()} graphEdges=${SgiGuardianRuntime.threatGraph.edgeCount()} origin=${trace!!.canonicalAssessment.riskBand}"
+        )
         SgiGuardianRuntime.releaseResources()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
     }

@@ -946,7 +946,18 @@ class RemoteReferenceAgentModelClient(
                         return@withContext "__ERR__:HTTP_${resp.code}"
                     }
                     val stream = resp.body?.byteStream() ?: return@withContext ""
-                    val boundedBytes = stream.use { it.readNBytes(MAX_RESPONSE_BYTES + 1) }
+                    val boundedBytes = stream.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (total <= MAX_RESPONSE_BYTES) {
+                            val n = input.read(buf, 0, minOf(buf.size, MAX_RESPONSE_BYTES + 1 - total))
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                        out.toByteArray()
+                    }
                     if (boundedBytes.size > MAX_RESPONSE_BYTES) {
                         return@withContext "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
                     }
