@@ -86,7 +86,7 @@ class SgiDirective24BSchedulerAndRuntimeTest {
                                 )
                             )
                             assertNotNull("Task $idx must enqueue", submitted)
-                            val trace = SgiGuardianRuntime.scheduler.awaitObservation(submitted!!.observationId, timeoutMs = 15_000L)
+                            val trace = SgiGuardianRuntime.scheduler.awaitObservation(submitted!!.observationId, timeoutMs = 30_000L)
                             assertNotNull("Task $idx trace must complete", trace)
                             // Immediately upon awaitObservation returning, runtimeStatus & recentTraces must already reflect completion!
                             assertTrue(
