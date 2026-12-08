@@ -374,7 +374,9 @@ class SgiProactiveScheduler(
                 cancelledCount++
                 markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
             }
-            throw c
+            if (workerJob?.isActive != true) {
+                throw c
+            }
         } catch (t: Throwable) {
             synchronized(lock) {
                 failedCount++
@@ -426,6 +428,13 @@ class SgiProactiveScheduler(
         synchronized(lock) {
             workerJob?.cancel()
             workerJob = null
+            while (queue.isNotEmpty()) {
+                val leftover = queue.removeFirst()
+                markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            }
+            cancelledObservations.clear()
+            cancelledSessions.clear()
+            recentDigestsMs.clear()
         }
     }
 
