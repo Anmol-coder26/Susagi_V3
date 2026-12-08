@@ -66,6 +66,7 @@ class SgiDirective24BSchedulerAndRuntimeTest {
         try {
             repeat(3) { wave ->
                 SgiGuardianRuntime.releaseResources()
+                delay(15)
                 SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
                 SgiGuardianRuntime.getOrchestrator(null)
 
