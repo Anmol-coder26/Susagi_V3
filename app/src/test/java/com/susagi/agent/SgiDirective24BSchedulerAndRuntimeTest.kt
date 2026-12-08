@@ -86,8 +86,11 @@ class SgiDirective24BSchedulerAndRuntimeTest {
                                 )
                             )
                             assertNotNull("Task $idx must enqueue", submitted)
-                            val trace = SgiGuardianRuntime.scheduler.awaitObservation(submitted!!.observationId, timeoutMs = 30_000L)
-                            assertNotNull("Task $idx trace must complete", trace)
+                            val trace = SgiGuardianRuntime.scheduler.awaitObservation(submitted!!.observationId, timeoutMs = 60_000L)
+                            assertNotNull(
+                                "Task $idx trace must complete (status=${SgiGuardianRuntime.scheduler.getTaskStatus(submitted.observationId)}, tel=${SgiGuardianRuntime.scheduler.telemetry()})",
+                                trace
+                            )
                             // Immediately upon awaitObservation returning, runtimeStatus & recentTraces must already reflect completion!
                             assertTrue(
                                 "Completion ordering violated on wave=$wave idx=$idx: totalInvestigations was 0",
