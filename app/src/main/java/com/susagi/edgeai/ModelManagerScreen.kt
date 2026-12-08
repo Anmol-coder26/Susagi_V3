@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +87,7 @@ import com.guardian.app.ui.theme.GxTextLo
 import com.guardian.app.ui.theme.GxTextMid
 import com.guardian.app.ui.theme.GxWarning
 import com.guardian.app.ui.theme.GxWarningSoft
+import com.susagi.agent.orchestration.SgiGuardianRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -144,7 +146,13 @@ fun ModelManagerScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val modelManager = remember { ModelManager(ctx) }
+    val modelManager = remember { SgiGuardianRuntime.getModelManager(ctx) }
+    val llamaEngine = remember { SgiGuardianRuntime.getLlamaEngine(ctx) }
+    val runtimeStatus by SgiGuardianRuntime.runtimeStatus.collectAsState()
+    var llamaRuntimeVerified by remember { mutableStateOf(llamaEngine.isRealNativeJniActive) }
+    var pack4Paused by remember { mutableStateOf(modelManager.hasPartialDownload()) }
+    var hasRollback by remember { mutableStateOf(modelManager.hasRollbackBaseline()) }
+    var handoverStatusNote by remember { mutableStateOf<String?>(null) }
 
     val hardwareSummary = remember { modelManager.getHardwareSummary() }
     val cpuAbi = hardwareSummary["cpu_abi"] ?: Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
@@ -242,10 +250,48 @@ fun ModelManagerScreen(
         }
     }
 
+    val handoverManifestPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val jsonText = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }
+                if (jsonText.isNullOrBlank()) {
+                    handoverStatusNote = "Manifest import failed: empty file."
+                    Toast.makeText(ctx, handoverStatusNote, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val parsed = ModelHandoverVerifier.parseManifestJson(jsonText)
+                if (parsed.isFailure) {
+                    handoverStatusNote = "Invalid handover manifest JSON: ${parsed.exceptionOrNull()?.message}"
+                    Toast.makeText(ctx, handoverStatusNote, Toast.LENGTH_LONG).show()
+                } else {
+                    val m = parsed.getOrThrow()
+                    val report = ModelHandoverVerifier.verifyCandidate(
+                        manifest = m,
+                        artifactFile = modelManager.modelFile.takeIf { it.exists() },
+                        supportedDeviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
+                        tokenizerFile = modelManager.tokenizerFile.takeIf { it.exists() }
+                    )
+                    handoverStatusNote = "${m.modelIdentifier} -> ${report.status.name}: ${report.reasons.joinToString("; ")}"
+                    Toast.makeText(ctx, handoverStatusNote, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     var packToDownload by remember { mutableStateOf<CapabilityPack?>(null) }
     var selectedComparisonScenario by remember { mutableIntStateOf(0) }
 
-    val packs = remember(pack2Installed, pack4Ready) {
+    val packs = remember(pack2Installed, pack4Ready, pack4Downloading, llamaRuntimeVerified, handoverStatusNote) {
+        val llamaState = when {
+            pack4Downloading -> PackState.DOWNLOADING
+            pack4Ready && llamaRuntimeVerified -> PackState.READY
+            pack4Ready -> PackState.INSTALLED
+            else -> PackState.NOT_INSTALLED
+        }
         listOf(
             CapabilityPack(
                 id = "pack_core_security",
@@ -269,7 +315,7 @@ fun ModelManagerScreen(
                 downloadSize = "1,082.48 MB",
                 installedSize = "~1.15 GB",
                 isBundled = false,
-                state = if (pack4Ready) PackState.READY else PackState.NOT_INSTALLED,
+                state = llamaState,
                 description = "Full Meta Llama 3.2 1B parameter reasoning model running via ExecuTorch Arm runtime for deep threat deconstruction, cyber forensics, general conversation, and incident summarization.",
                 sha256 = ModelManifest.LLAMA_3_2_1B_SPINQUANT.modelSha256,
                 requirements = "Arm64-v8a hardware, >= 3.0GB RAM, 1.8GB free storage.",
@@ -288,6 +334,21 @@ fun ModelManagerScreen(
                 sha256 = ModelManifest.WHISPER_TINY_ARM.modelSha256,
                 requirements = "Arm64 Cortex CPU, >= 3GB RAM recommended.",
                 estimatedRam = "~450 MB"
+            ),
+            CapabilityPack(
+                id = "pack_harsh_qwen_handover",
+                packNumber = 4,
+                title = "Tier 4: SGI Fine-Tuned Qwen 2.5 1.5B (Handover)",
+                subtitle = "sgi_model_handover_v1.1 • EXPORT_INCOMPLETE",
+                downloadSize = "Pending Linux .pte Export",
+                installedSize = "~1.05 GB (Q4/SpinQuant Target)",
+                isBundled = false,
+                state = PackState.INCOMPATIBLE,
+                description = handoverStatusNote
+                    ?: "Harsh Qwen/Qwen2.5-1.5B-Instruct SGI v3.1 candidate. Manifest status is REJECTED_OR_EXPORT_INCOMPLETE_NO_CANDIDATE_APPROVED (artifact_sha256: PENDING_ACTUAL_LINUX_PTE_EXPORT). Baseline Llama 3.2 1B & Deterministic SafetyBarrier remain active.",
+                sha256 = "PENDING_ACTUAL_LINUX_PTE_EXPORT",
+                requirements = "ExecuTorch XNNPACK Arm64 Linux .pte export + SHA-256 verification.",
+                estimatedRam = "~1.1 GB"
             )
         )
     }
@@ -559,6 +620,8 @@ fun ModelManagerScreen(
         // Pack Cards
         items(packs.size) { index ->
             val pack = packs[index]
+            val isLlamaPack = pack.id == "pack_enhanced_llama"
+            val isHandoverPack = pack.id == "pack_harsh_qwen_handover"
             CapabilityPackCard(
                 pack = pack,
                 isDownloading = when (pack.id) {
@@ -566,19 +629,77 @@ fun ModelManagerScreen(
                     "pack_offline_voice" -> pack2Downloading
                     else -> false
                 },
+                isPaused = isLlamaPack && pack4Paused && !pack4Downloading,
                 progress = when (pack.id) {
                     "pack_enhanced_llama" -> pack4Progress
                     "pack_offline_voice" -> pack2Progress
                     else -> 0f
                 },
+                onPauseResume = if (isLlamaPack && (pack4Downloading || pack4Paused)) {
+                    {
+                        if (pack4Downloading) {
+                            modelManager.pauseDownload()
+                            pack4Downloading = false
+                            pack4Paused = true
+                            Toast.makeText(ctx, "Download paused. Partial file kept for resume.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            packToDownload = pack
+                        }
+                    }
+                } else null,
+                onCancelDownload = if (isLlamaPack && (pack4Downloading || pack4Paused)) {
+                    {
+                        modelManager.cancelDownload()
+                        pack4Downloading = false
+                        pack4Paused = false
+                        pack4Progress = 0f
+                        Toast.makeText(ctx, "Download cancelled and partial file removed.", Toast.LENGTH_SHORT).show()
+                    }
+                } else null,
+                onVerifyActivate = if (isLlamaPack && pack.state == PackState.INSTALLED) {
+                    {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { llamaEngine.tryInitialize() }
+                            llamaRuntimeVerified = llamaEngine.isRealNativeJniActive
+                            val msg = if (ok && llamaRuntimeVerified) {
+                                "Native ExecuTorch Llama verified & READY!"
+                            } else if (ok) {
+                                "Asset loaded in JVM/fallback mode (hardware JNI not active on this host)."
+                            } else {
+                                "Native verification failed — deterministic protection remains active."
+                            }
+                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else null,
+                onRollback = if (isLlamaPack && hasRollback) {
+                    {
+                        val ok = modelManager.rollbackToBaseline()
+                        pack4Ready = modelManager.isReady()
+                        llamaRuntimeVerified = llamaEngine.isRealNativeJniActive
+                        hasRollback = modelManager.hasRollbackBaseline()
+                        Toast.makeText(
+                            ctx,
+                            if (ok) "Rolled back to baseline Llama 3.2 1B." else "No rollback snapshot found.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else null,
+                onImportManifest = if (isHandoverPack) {
+                    { handoverManifestPicker.launch("application/json") }
+                } else null,
                 onAction = {
                     if (pack.isBundled) {
                         Toast.makeText(ctx, "Core Security is integrated into the APK base.", Toast.LENGTH_SHORT).show()
+                    } else if (isHandoverPack) {
+                        handoverManifestPicker.launch("application/json")
                     } else if (pack.state == PackState.READY || pack.state == PackState.INSTALLED) {
-                        if (pack.id == "pack_enhanced_llama") {
-                            if (modelManager.modelFile.exists()) modelManager.modelFile.delete()
-                            if (modelManager.tokenizerFile.exists()) modelManager.tokenizerFile.delete()
+                        if (isLlamaPack) {
+                            modelManager.removeActiveModelAndReset()
                             pack4Ready = modelManager.isReady()
+                            llamaRuntimeVerified = false
+                            pack4Paused = false
+                            hasRollback = modelManager.hasRollbackBaseline()
                             Toast.makeText(ctx, "Llama 3.2 1B removed from device storage.", Toast.LENGTH_SHORT).show()
                         } else if (pack.id == "pack_offline_voice") {
                             if (whisperMgr.modelFile.exists()) whisperMgr.modelFile.delete()
@@ -681,15 +802,20 @@ fun ModelManagerScreen(
                                     }
                                     if (success) {
                                         pack4Ready = modelManager.isReady()
-                                        Toast.makeText(ctx, "Llama 3.2 1B downloaded & verified! Opening AI Diagnostics...", Toast.LENGTH_LONG).show()
+                                        pack4Paused = false
+                                        llamaRuntimeVerified = llamaEngine.isRealNativeJniActive
+                                        Toast.makeText(ctx, "Llama 3.2 1B downloaded & verified! Tap Verify & Activate Native AI or open Diagnostics.", Toast.LENGTH_LONG).show()
                                         showDiagnostics = true
                                     } else {
-                                        Toast.makeText(ctx, "Download failed or storage insufficient. Check available space.", Toast.LENGTH_LONG).show()
+                                        pack4Paused = modelManager.hasPartialDownload()
+                                        val msg = if (pack4Paused) "Download paused — partial progress saved." else "Download failed or storage insufficient. Check available space."
+                                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                                     }
                                 } catch (e: Exception) {
                                     Toast.makeText(ctx, "Download error: ${e.message}", Toast.LENGTH_LONG).show()
                                 } finally {
                                     pack4Downloading = false
+                                    pack4Paused = modelManager.hasPartialDownload()
                                 }
                             }
                         } else if (pack.id == "pack_offline_voice") {
@@ -944,7 +1070,13 @@ private fun ComparisonTierRow(
 private fun CapabilityPackCard(
     pack: CapabilityPack,
     isDownloading: Boolean,
+    isPaused: Boolean = false,
     progress: Float,
+    onPauseResume: (() -> Unit)? = null,
+    onCancelDownload: (() -> Unit)? = null,
+    onVerifyActivate: (() -> Unit)? = null,
+    onRollback: (() -> Unit)? = null,
+    onImportManifest: (() -> Unit)? = null,
     onAction: () -> Unit
 ) {
     val state = pack.state
@@ -1053,7 +1185,8 @@ private fun CapabilityPackCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (pack.isBundled) {
                     Surface(
@@ -1069,7 +1202,55 @@ private fun CapabilityPackCard(
                             Text("Active in Current Build", color = GxSafe, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                } else if (isDownloading || isPaused) {
+                    if (onPauseResume != null) {
+                        OutlinedButton(
+                            onClick = onPauseResume,
+                            shape = GxShapeSm,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text(if (isDownloading) "Pause" else "Resume", fontSize = 11.sp)
+                        }
+                    }
+                    if (onCancelDownload != null) {
+                        OutlinedButton(
+                            onClick = onCancelDownload,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GxDanger),
+                            border = BorderStroke(1.dp, GxDanger.copy(alpha = 0.5f)),
+                            shape = GxShapeSm,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Cancel", fontSize = 11.sp)
+                        }
+                    }
+                } else if (onImportManifest != null) {
+                    OutlinedButton(
+                        onClick = onImportManifest,
+                        shape = GxShapeSm,
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Text("Import Handover Manifest (.json)", fontSize = 11.sp)
+                    }
                 } else {
+                    if (onRollback != null) {
+                        OutlinedButton(
+                            onClick = onRollback,
+                            shape = GxShapeSm,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Rollback", fontSize = 11.sp)
+                        }
+                    }
+                    if (onVerifyActivate != null && state == PackState.INSTALLED) {
+                        Button(
+                            onClick = onVerifyActivate,
+                            colors = ButtonDefaults.buttonColors(containerColor = GxPrimary),
+                            shape = GxShapeSm,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Verify & Activate", fontSize = 11.sp)
+                        }
+                    }
                     if (state == PackState.READY || state == PackState.INSTALLED) {
                         OutlinedButton(
                             onClick = onAction,

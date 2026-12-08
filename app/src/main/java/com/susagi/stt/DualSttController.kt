@@ -122,7 +122,10 @@ class DualSttController(
         CallDiagnostics.log("STT-DUAL", "STT engine mode switched to: $mode")
         updateActiveEngineLabel()
 
-        if (mode == SttEngineMode.WHISPER_OFFLINE && whisperEngine != null && !whisperEngine.isReady) {
+        if ((mode == SttEngineMode.WHISPER_OFFLINE || mode == SttEngineMode.AUTO_HYBRID) &&
+            whisperEngine != null &&
+            !whisperEngine.isReady
+        ) {
             scope.launch {
                 whisperEngine.load()
                 updateActiveEngineLabel()

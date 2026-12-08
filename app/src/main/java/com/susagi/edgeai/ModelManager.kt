@@ -73,6 +73,52 @@ class ModelManager(
         data class Valid(val isJson: Boolean) : TokenizerValidationResult()
     }
 
+    enum class DownloadControlState {
+        IDLE,
+        ACTIVE,
+        PAUSED,
+        CANCELLED
+    }
+
+    @Volatile
+    var downloadControlState: DownloadControlState = DownloadControlState.IDLE
+        private set
+
+    fun pauseDownload() {
+        downloadControlState = DownloadControlState.PAUSED
+    }
+
+    fun cancelDownload() {
+        downloadControlState = DownloadControlState.CANCELLED
+        runCatching {
+            modelsDir.listFiles { _, name -> name.endsWith(".part") }?.forEach { it.delete() }
+        }
+    }
+
+    fun hasPartialDownload(fileName: String = DEFAULT_MODEL_NAME): Boolean {
+        val partFile = File(modelsDir, "$fileName.part")
+        return partFile.exists() && partFile.length() > 0L
+    }
+
+    fun hasRollbackBaseline(): Boolean {
+        return modelsDir.listFiles { _, name -> name.endsWith(".rollback") }?.isNotEmpty() == true
+    }
+
+    fun removeActiveModelAndReset(): Boolean {
+        return try {
+            var deleted = false
+            if (modelFile.exists() && modelFile.delete()) deleted = true
+            if (tokenizerFile.exists() && tokenizerFile.delete()) deleted = true
+            File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).takeIf { it.exists() }?.delete()
+            modelsDir.listFiles { _, name -> name.endsWith(".part") }?.forEach { it.delete() }
+            downloadControlState = DownloadControlState.IDLE
+            deleted || !modelFile.exists()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove active model: ${e.message}", e)
+            false
+        }
+    }
+
     data class DownloadProgress(
         val bytesDownloaded: Long,
         val totalBytes: Long,
@@ -541,6 +587,7 @@ class ModelManager(
         expectedTokenizerSha256: String = "",
         onProgress: (DownloadProgress) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
+        downloadControlState = DownloadControlState.ACTIVE
         val freeSpace = getAvailableStorageBytes()
         val minRequiredSpace = (expectedModelSizeBytes + 250_000_000L).coerceAtLeast(128_000_000L)
         if (freeSpace in 0 until minRequiredSpace) {
@@ -591,11 +638,17 @@ class ModelManager(
                 onProgress(DownloadProgress(bytes, total, pct, modelDestName, speed))
             }
             if (!modelSuccess) {
-                onProgress(DownloadProgress(0, 0, 0f, modelDestName, 0f, error = "Failed to download valid model weights (checksum or transport error)"))
+                val errMsg = when (downloadControlState) {
+                    DownloadControlState.PAUSED -> "Download paused — partial progress saved for resume"
+                    DownloadControlState.CANCELLED -> "Download cancelled"
+                    else -> "Failed to download valid model weights (checksum or transport error)"
+                }
+                onProgress(DownloadProgress(0, 0, 0f, modelDestName, 0f, error = errMsg))
                 return@withContext false
             }
         }
 
+        downloadControlState = DownloadControlState.IDLE
         onProgress(DownloadProgress(modelDest.length(), modelDest.length(), 100f, modelDestName, 0f, isComplete = true))
         return@withContext true
     }
@@ -608,9 +661,15 @@ class ModelManager(
         progress: (bytes: Long, total: Long, pct: Float, speed: Float) -> Unit
     ): Boolean {
         for (urlStr in urls) {
+            if (downloadControlState == DownloadControlState.PAUSED || downloadControlState == DownloadControlState.CANCELLED) {
+                return false
+            }
             try {
                 Log.i(TAG, "Attempting download from: $urlStr")
                 val success = downloadSingleFile(urlStr, dest, expectedSha256, expectedSizeBytes, progress)
+                if (downloadControlState == DownloadControlState.PAUSED || downloadControlState == DownloadControlState.CANCELLED) {
+                    return false
+                }
                 if (success && dest.exists() && dest.length() > 1024L) {
                     Log.i(TAG, "Download succeeded from $urlStr: ${dest.length()} bytes")
                     return true
@@ -709,6 +768,17 @@ class ModelManager(
                 conn.inputStream.use { input ->
                     fos.use { output ->
                         while (input.read(buffer).also { bytesRead = it } != -1) {
+                            when (downloadControlState) {
+                                DownloadControlState.PAUSED -> {
+                                    output.flush()
+                                    return false
+                                }
+                                DownloadControlState.CANCELLED -> {
+                                    partFile.delete()
+                                    return false
+                                }
+                                else -> Unit
+                            }
                             output.write(buffer, 0, bytesRead)
                             downloaded += bytesRead
 

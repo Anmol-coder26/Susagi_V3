@@ -282,4 +282,86 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
         SgiGuardianRuntime.releaseResources()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
     }
+
+    fun testDirective26AcceptanceMatrixOnAndroidArt() = runBlocking {
+        val ctx = instrumentation.targetContext
+        SgiGuardianRuntime.releaseResources()
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
+        SgiGuardianRuntime.realTimeCoordinator.resetTelemetryForTesting()
+
+        // 1. ModelManager pause/cancel/remove controls on Android filesystem
+        val mgr = SgiGuardianRuntime.getModelManager(ctx)
+        val partFile = File(mgr.modelsDir, ModelManager.DEFAULT_MODEL_NAME + ".part").apply {
+            writeBytes(ByteArray(1024) { 0x55 })
+        }
+        assertTrue(mgr.hasPartialDownload())
+        mgr.pauseDownload()
+        assertEquals(ModelManager.DownloadControlState.PAUSED, mgr.downloadControlState)
+        mgr.cancelDownload()
+        assertFalse(partFile.exists())
+
+        // 2. DualSttController AUTO_HYBRID mode switching
+        val dualStt = com.susagi.stt.DualSttController(
+            endpointUrl = "https://127.0.0.1:8443"
+        )
+        dualStt.setEngineMode(com.susagi.stt.SttEngineMode.AUTO_HYBRID)
+        assertEquals(com.susagi.stt.SttEngineMode.AUTO_HYBRID, dualStt.engineMode.value)
+        dualStt.close()
+
+        // 3. TrustedContactManager save -> load -> clear
+        TrustedContactManager.save(
+            ctx,
+            TrustedContactManager.TrustedContact(
+                name = "Parent Guard",
+                phone = "+919876543210",
+                enabled = true,
+                ownerOptIn = true,
+                consentStatus = ConsentStatus.VERIFIED
+            )
+        )
+        assertNotNull(TrustedContactManager.load(ctx))
+        TrustedContactManager.clear(ctx)
+        assertNull(TrustedContactManager.load(ctx))
+
+        // 4. IncidentHistoryStore record -> sanitized export -> deleteRecord + ThreatGraph update
+        val store = com.susagi.history.IncidentHistoryStore.getInstance(ctx)
+        store.clearAll()
+        val rec = store.recordIncident(
+            channel = "MESSAGE",
+            title = "Paytm KYC Phishing",
+            severity = "HIGH",
+            riskScore = 90,
+            category = "phishing",
+            explanation = "Phishing domain + urgency",
+            rawSnippet = "Click http://paytm-kyc.top from +919876543210"
+        )
+        val report = store.exportSanitizedReport()
+        assertTrue(report.contains("Paytm KYC Phishing"))
+        assertFalse(report.contains("+919876543210"))
+        store.deleteRecord(rec.id)
+        assertTrue(store.getAllRecords().isEmpty())
+
+        val h = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = ctx,
+            moduleKey = "message_shield",
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "URGENT CBI digital arrest pay Rs 20000 to scam@ybl",
+            source = "+919811112222",
+            sessionId = "art-d26-1",
+            authorizationContext = AuthorizationContext(
+                explicitOwnerConsent = true,
+                protectionSettingEnabled = true,
+                inspectSubmittedContentAllowed = true,
+                analyzeCallAudioAllowed = true
+            )
+        )
+        h.asyncResult.await()
+        assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
+        assertTrue(SgiGuardianRuntime.threatGraph.nodeCount() > 0)
+
+        Log.i("SusagiLevelB", "DIRECTIVE_026_ART_PASS traces=${SgiGuardianRuntime.recentTraces.value.size} graphNodes=${SgiGuardianRuntime.threatGraph.nodeCount()}")
+        SgiGuardianRuntime.releaseResources()
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
+    }
 }

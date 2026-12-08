@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
@@ -71,6 +72,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +83,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1434,6 +1437,16 @@ fun IncidentsScreen(
     val context = LocalContext.current
     val store = remember { com.susagi.history.IncidentHistoryStore.getInstance(context) }
     var storedRecords by remember { mutableStateOf(store.getAllRecords()) }
+    val recentTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
+    LaunchedEffect(recentTraces) {
+        storedRecords = store.getAllRecords()
+    }
+    val graphNodes = remember(recentTraces) {
+        com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph.nodeCount()
+    }
+    val graphEdges = remember(recentTraces) {
+        com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph.edgeCount()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1450,6 +1463,11 @@ fun IncidentsScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Threat Log", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GxTextHi)
                     Text("Persistent cross-channel scam detection logs.", color = GxTextMid, fontSize = 13.sp)
+                    Text(
+                        "Threat Graph: $graphNodes entities • $graphEdges cross-channel links",
+                        color = GxTextLo,
+                        fontSize = 11.sp
+                    )
                 }
                 if (storedRecords.isNotEmpty()) {
                     OutlinedButton(
@@ -1553,6 +1571,20 @@ fun IncidentsScreen(
                                 variant = if (record.severity == "HIGH") GxChipVariant.Danger else GxChipVariant.Neutral,
                                 height = 22.dp
                             )
+                            IconButton(
+                                onClick = {
+                                    store.deleteRecord(record.id)
+                                    storedRecords = store.getAllRecords()
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete Incident",
+                                    tint = GxTextLo,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
 
                         if (record.sanitizedSnippet.isNotBlank()) {

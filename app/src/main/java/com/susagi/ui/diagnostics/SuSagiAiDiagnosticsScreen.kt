@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.susagi.agent.orchestration.SgiGuardianRuntime
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
 import com.guardian.app.ui.theme.GxDanger
@@ -101,8 +103,10 @@ fun SuSagiAiDiagnosticsScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val modelManager = remember { ModelManager(ctx) }
-    val llamaEngine = remember { ExecuTorchLlamaEngine(ctx, modelManager) }
+    val modelManager = remember { SgiGuardianRuntime.getModelManager(ctx) }
+    val llamaEngine = remember { SgiGuardianRuntime.getLlamaEngine(ctx) }
+    val runtimeStatus by SgiGuardianRuntime.runtimeStatus.collectAsState()
+    val layeredTelemetry by SgiGuardianRuntime.layeredTelemetry.collectAsState()
     val conversationManager = remember { ConversationManager() }
     val runner = remember { SuSagiAiDiagnosticsRunner(ctx, modelManager, llamaEngine, conversationManager) }
 
@@ -184,6 +188,36 @@ fun SuSagiAiDiagnosticsScreen(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Shared SGI Guardian Runtime Telemetry
+        item {
+            Surface(
+                color = GxSurface,
+                shape = GxShapeMd,
+                border = BorderStroke(1.dp, GxBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Shared SGI Runtime • ${runtimeStatus.readinessStage.name}",
+                        color = GxTextHi,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Model: ${runtimeStatus.modelId} (${runtimeStatus.modelOrigin.name}) | Native JNI: ${llamaEngine.isRealNativeJniActive}",
+                        color = GxTextMid,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        "Latency L1=${layeredTelemetry.layer1Deterministic.medianMs}ms | L2=${layeredTelemetry.layer2ContextualClassifier.medianMs}ms | L3=${layeredTelemetry.layer3DeepAgentic.medianMs}ms | Late Ignored=${layeredTelemetry.lateResponsesIgnored}",
+                        color = GxTextLo,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
                     )
                 }
             }
