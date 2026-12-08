@@ -384,12 +384,31 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
             authorizationContext = auth
         )
         assertEquals(Risk.HIGH, callHandle.immediate.riskBand)
-        SgiGuardianRuntime.endCallSession("art-d26-call")
 
         msgEn.asyncResult.await()
         msgHinglish.asyncResult.await()
         msgBenign.asyncResult.await()
         callHandle.asyncResult.await()
+
+        // 7. Guardian Assistant investigation via SgiGuardianRuntime scheduler (while worker epoch is active)
+        SgiGuardianRuntime.getOrchestrator(ctx)
+        val task = SgiGuardianRuntime.submitInputObservation(
+            context = ctx,
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "Investigate suspicious UPI collect upi://pay?pa=scam@ybl&am=15000",
+            source = "assistant_ui",
+            sessionId = "art-d26-assistant",
+            authorizationContext = auth
+        )
+        assertNotNull(task)
+        val trace = SgiGuardianRuntime.scheduler.awaitObservation(task!!.observationId, timeoutMs = 20_000L)
+        assertNotNull(trace)
+        assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
+        assertTrue(SgiGuardianRuntime.threatGraph.nodeCount() > 0)
+        assertTrue(SgiGuardianRuntime.threatGraph.edgeCount() > 0)
+
+        SgiGuardianRuntime.endCallSession("art-d26-call")
 
         // 5. Family Safety lifecycle: save -> load -> verify -> revoke -> clear + policy block on revoked
         TrustedContactManager.save(
@@ -429,24 +448,6 @@ class Directive25GuardianWorkflowDeviceTest : InstrumentationTestCase() {
         assertTrue(report.contains("******"))
         store.deleteRecord(rec.id)
         assertTrue(store.getAllRecords().isEmpty())
-
-        // 7. Guardian Assistant investigation via SgiGuardianRuntime scheduler
-        SgiGuardianRuntime.getOrchestrator(ctx)
-        val task = SgiGuardianRuntime.submitInputObservation(
-            context = ctx,
-            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
-            inputChannel = CanonicalInputType.MESSAGE,
-            rawContent = "Investigate suspicious UPI collect upi://pay?pa=scam@ybl&am=15000",
-            source = "assistant_ui",
-            sessionId = "art-d26-assistant",
-            authorizationContext = auth
-        )
-        assertNotNull(task)
-        val trace = SgiGuardianRuntime.scheduler.awaitObservation(task!!.observationId, timeoutMs = 20_000L)
-        assertNotNull(trace)
-        assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
-        assertTrue(SgiGuardianRuntime.threatGraph.nodeCount() > 0)
-        assertTrue(SgiGuardianRuntime.threatGraph.edgeCount() > 0)
 
         Log.i(
             "SusagiLevelB",
