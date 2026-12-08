@@ -435,6 +435,7 @@ class SgiProactiveScheduler(
             cancelledObservations.clear()
             cancelledSessions.clear()
             recentDigestsMs.clear()
+            wakeSignal.tryReceive()
         }
     }
 
