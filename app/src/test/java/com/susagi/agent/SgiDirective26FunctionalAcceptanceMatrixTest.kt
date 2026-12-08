@@ -308,6 +308,8 @@ class SgiDirective26FunctionalAcceptanceMatrixTest {
         assertTrue(callCoercion.immediate.layer1DeterministicMs < 1500L)
 
         phishSms.asyncResult.await()
+        benignSms.asyncResult.await()
+        upiTrap.asyncResult.await()
         callCoercion.asyncResult.await()
         SgiGuardianRuntime.releaseResources()
     }
