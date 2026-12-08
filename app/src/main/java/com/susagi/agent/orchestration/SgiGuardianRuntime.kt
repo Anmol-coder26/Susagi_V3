@@ -236,7 +236,6 @@ object SgiGuardianRuntime {
             revokedSubjects.add(sessionId)
             activeSessions[sessionId] = activeSessions[sessionId]?.copy(active = false, revoked = true)
                 ?: TrustedSessionRecord(sessionId, participantConsentGranted = false, isCallSession = false, active = false, revoked = true)
-            generationEpoch.incrementAndGet()
         }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)
@@ -827,7 +826,6 @@ object SgiGuardianRuntime {
             activeSessions[sessionId]?.let {
                 activeSessions[sessionId] = it.copy(active = false, revoked = true)
             }
-            generationEpoch.incrementAndGet()
         }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)

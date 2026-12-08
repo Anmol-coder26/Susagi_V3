@@ -209,12 +209,12 @@ fun SuSagiAiDiagnosticsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Model: ${runtimeStatus.modelId} (${runtimeStatus.modelOrigin.name}) | Native JNI: ${llamaEngine.isRealNativeJniActive}",
+                        "Model: ${runtimeStatus.modelId} (${runtimeStatus.modelOrigin.name}) | Native JNI: ${llamaEngine.isRealNativeJniActive} | Whisper Ready: ${com.susagi.stt.whisper.WhisperSttEngine.getInstance(ctx).isReady}",
                         color = GxTextMid,
                         fontSize = 11.sp
                     )
                     Text(
-                        "Latency L1=${layeredTelemetry.layer1Deterministic.medianMs}ms | L2=${layeredTelemetry.layer2ContextualClassifier.medianMs}ms | L3=${layeredTelemetry.layer3DeepAgentic.medianMs}ms | Late Ignored=${layeredTelemetry.lateResponsesIgnored}",
+                        "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | L1=${layeredTelemetry.layer1Deterministic.medianMs}ms | L2=${layeredTelemetry.layer2ContextualClassifier.medianMs}ms | L3=${layeredTelemetry.layer3DeepAgentic.medianMs}ms | Late Ignored=${layeredTelemetry.lateResponsesIgnored}",
                         color = GxTextLo,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace

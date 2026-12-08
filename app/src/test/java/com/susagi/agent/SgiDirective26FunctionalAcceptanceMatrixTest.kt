@@ -439,4 +439,29 @@ class SgiDirective26FunctionalAcceptanceMatrixTest {
         assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
         SgiGuardianRuntime.releaseResources()
     }
+
+    @Test
+    fun scenario16_endCallSessionDoesNotInvalidateUnrelatedInvestigations() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
+        SgiGuardianRuntime.getOrchestrator(null)
+
+        SgiGuardianRuntime.registerCallSession("d27-call-1", participantConsentGranted = true)
+        SgiGuardianRuntime.endCallSession("d27-call-1")
+
+        val task = SgiGuardianRuntime.submitInputObservation(
+            context = null,
+            triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+            inputChannel = CanonicalInputType.MESSAGE,
+            rawContent = "URGENT: Paytm KYC suspended, click http://paytm-kyc-update.top",
+            source = "VK-PAYTMK",
+            sessionId = "d27-unrelated-msg",
+            authorizationContext = defaultAuth
+        )
+        assertTrue(task != null)
+        val trace = SgiGuardianRuntime.scheduler.awaitObservation(task!!.observationId, timeoutMs = 20_000L)
+        assertTrue(trace != null)
+        assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
+        SgiGuardianRuntime.releaseResources()
+    }
 }
