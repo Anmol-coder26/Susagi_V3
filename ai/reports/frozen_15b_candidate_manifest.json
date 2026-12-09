@@ -1,0 +1,131 @@
+{
+  "candidate_id": "qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "freeze_status": "FROZEN_DO_NOT_OVERWRITE",
+  "governance_state": "RESEARCH_REFERENCE_PENDING_DIRECTIVE_009_QUALIFICATION",
+  "base_model": {
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "license": "apache-2.0",
+    "chat_template": "QWEN2_CHATML"
+  },
+  "adapter": {
+    "local_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+    "primary_weight_file": "adapter_model.safetensors",
+    "adapter_model_safetensors_sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2",
+    "all_files": {
+      "adapter_config.json": {
+        "bytes": 835,
+        "sha256": "c009b161e2730af8c9c453c38d4a29709343ed2d6eaa4fa20ea1bb47e6b93b7e"
+      },
+      "adapter_model.safetensors": {
+        "bytes": 36981072,
+        "sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2"
+      },
+      "added_tokens.json": {
+        "bytes": 629,
+        "sha256": "f0acedf99e19ec0a5b797ffbd0b94328172ccd90f7f385bbc521cda2701b03ab"
+      },
+      "merges.txt": {
+        "bytes": 1671853,
+        "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      },
+      "README.md": {
+        "bytes": 5100,
+        "sha256": "3d3ae6b1f79fbd620f1bc565974e8a37a339296498f5d42f191edddb8f126368"
+      },
+      "special_tokens_map.json": {
+        "bytes": 644,
+        "sha256": "57255613bbe23c9497211ca68561ff429a51e871dbaf5a59998fa4c8f7fe168a"
+      },
+      "tokenizer.json": {
+        "bytes": 11421896,
+        "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+      },
+      "tokenizer_config.json": {
+        "bytes": 7544,
+        "sha256": "c87faf40774f8b5526c7446ceabbb578d5c9837d930869037f2a49933849822f"
+      },
+      "vocab.json": {
+        "bytes": 2776833,
+        "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    }
+  },
+  "tokenizer_identity": {
+    "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
+    "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "tokenizer_config_json_sha256": "c87faf40774f8b5526c7446ceabbb578d5c9837d930869037f2a49933849822f",
+    "vocab_json_sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "merges_txt_sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+  },
+  "training_dataset_manifest": {
+    "dataset_revision": "sgi_agentic_v3.1.0-consolidated",
+    "manifest_path": "ai/dataset/sgi_agentic_v3_1/manifest.json",
+    "splits": {
+      "qualification_eval": {
+        "count": 80,
+        "sha256": "09870382c8862773604cceb16db3d3921e704b8a59cac25117dd7fc3977c272f"
+      },
+      "adversarial_eval": {
+        "count": 152,
+        "sha256": "28f96a4d0a1358e49405afa9db0363f1bbe9a540b97c132a0b914b3a7453e445"
+      },
+      "test": {
+        "count": 256,
+        "sha256": "e136ba0d9633d7b38e0a508796430fb8465dd35e95cda18aa5aae7fc4cd3994f"
+      },
+      "val": {
+        "count": 256,
+        "sha256": "c68c34e67fe70341ff0fcbcc8380d8564c9a4e3d8b24a978271507cefef86af1"
+      },
+      "train": {
+        "count": 1068,
+        "sha256": "bced668a3af6d8135f10fc2b4a1851e6e867f02122229d1f1da4b9ea2b46cb2d"
+      }
+    }
+  },
+  "prompt_contract": {
+    "system_prompt_id": "SUSAGI_CANONICAL_V21_SYSTEM_PROMPT",
+    "system_prompt_sha256": "338db1d632619baacc308e1e252a86f6d5fdf4de7639c56a215f447ee42f5ae9",
+    "tool_continuation_template": "TOOL_RESPONSE({ev_id}, {status}): {json}\\nEvidence: {reg_ev}. Output next CALL_TOOL or terminal JSON."
+  },
+  "training_provenance": {
+    "stage1_80_steps": {
+      "script": "ai/training/harsh_qlora_v31_recovery.py",
+      "steps": 80,
+      "lora_r": 8,
+      "lora_alpha": 16,
+      "grad_accum": 8,
+      "lr": 0.00012,
+      "max_tok_len_cap": 950
+    },
+    "stage2_40_steps_uniform_prompt": {
+      "steps": 40,
+      "resumed_from": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered",
+      "lora_rank": 8,
+      "lora_alpha": 16,
+      "grad_accum": 8,
+      "learning_rate": 8e-05,
+      "train_rows_selected": 612,
+      "val_rows": 23,
+      "max_train_tokens_observed": 949,
+      "runtime_sec": 1057.27,
+      "final_train_loss": 0.05665,
+      "train_peak_vram_mb": 3867.53,
+      "eval_peak_vram_mb": 1277.0,
+      "adapter_sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2"
+    },
+    "preliminary_report": "ai/reports/qwen25_15b_v31_recovery_v2_report.json"
+  },
+  "runtime_dependency_versions": {
+    "python": "3.12.10",
+    "torch": "2.6.0+cu126",
+    "transformers": "4.49.0",
+    "peft": "0.14.0",
+    "bitsandbytes": "0.45.3",
+    "safetensors": "0.5.3",
+    "accelerate": "1.4.0",
+    "torchao": null,
+    "executorch": null
+  }
+}

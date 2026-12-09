@@ -119,8 +119,54 @@ data class IterationDecisionRecord(
     val proposedAction: String? = null,
     val note: String? = null,
     val rawModelOutput: String? = null,
-    val latencyMs: Long = 0L
+    val latencyMs: Long = 0L,
+    val inferenceExecutionId: String? = null,
+    val backendUsed: String? = null,
+    val generatedTokenCount: Int = 0,
+    val startedAtMs: Long = 0L,
+    val completedAtMs: Long = 0L,
+    val isRealNativeJni: Boolean = false
 )
+
+enum class FinalAssessmentProvenance {
+    NATIVE_MODEL_AND_VERIFIED_EVIDENCE,
+    HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE,
+    DETERMINISTIC_SAFETY_FLOOR,
+    LIGHTWEIGHT_CLASSIFIER_ONLY,
+    MODEL_ABSTAINED_OR_CLARIFICATION
+}
+
+/**
+ * Per-investigation inference verification telemetry (Directive 029 Workstream 1).
+ * Proves per-request whether real native token generation occurred, rather than inferring from global readiness.
+ */
+data class PerRequestInferenceTelemetry(
+    val investigationId: String,
+    val observationId: String,
+    val inferenceExecutionIds: List<String> = emptyList(),
+    val actualBackendUsed: String = "Deterministic-SafetyBarrier-Fallback",
+    val modelArtifactId: String = "none",
+    val generatedTokenCount: Int = 0,
+    val generationStartedAtMs: Long = 0L,
+    val generationCompletedAtMs: Long = 0L,
+    val rawStructuredResponseRedacted: String = "",
+    val schemaValidationOutcome: String = "NOT_INVOKED",
+    val toolExecutionOutcome: String = "NO_TOOLS",
+    val evidenceValidationOutcome: String = "NO_CLAIMS",
+    val finalAssessmentProvenance: FinalAssessmentProvenance = FinalAssessmentProvenance.DETERMINISTIC_SAFETY_FLOOR,
+    val fallbackInvoked: Boolean = true,
+    val fallbackReason: String? = null,
+    val realNativeJniExecuted: Boolean = false
+) {
+    fun isNativeExecutionVerifiedForRequest(): Boolean =
+        realNativeJniExecuted &&
+            inferenceExecutionIds.isNotEmpty() &&
+            generatedTokenCount > 0 &&
+            generationStartedAtMs > 0L &&
+            generationCompletedAtMs >= generationStartedAtMs &&
+            !fallbackInvoked &&
+            finalAssessmentProvenance == FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE
+}
 
 data class AgentExecutionTrace(
     val incidentId: String,
@@ -153,7 +199,8 @@ data class AgentExecutionTrace(
     val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
     val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
     val researchModeExperimental: Boolean = false,
-    val modelInfluencedOutcome: Boolean = false
+    val modelInfluencedOutcome: Boolean = false,
+    val inferenceTelemetry: PerRequestInferenceTelemetry? = null
 ) {
     /**
      * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
@@ -242,6 +289,27 @@ data class AgentExecutionTrace(
             "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}:${it.failureReason ?: "OK"}"
         } ?: destinationRecords.firstOrNull()?.state?.name ?: "NONE")
         root.put("memoryHintsUsed", org.json.JSONArray(memoryHintsUsed))
+        inferenceTelemetry?.let { tel ->
+            root.put("perRequestInferenceTelemetry", org.json.JSONObject().apply {
+                put("investigationId", tel.investigationId)
+                put("observationId", tel.observationId)
+                put("inferenceExecutionIds", org.json.JSONArray(tel.inferenceExecutionIds))
+                put("actualBackendUsed", tel.actualBackendUsed)
+                put("modelArtifactId", tel.modelArtifactId)
+                put("generatedTokenCount", tel.generatedTokenCount)
+                put("generationStartedAtMs", tel.generationStartedAtMs)
+                put("generationCompletedAtMs", tel.generationCompletedAtMs)
+                put("rawStructuredResponseRedacted", tel.rawStructuredResponseRedacted)
+                put("schemaValidationOutcome", tel.schemaValidationOutcome)
+                put("toolExecutionOutcome", tel.toolExecutionOutcome)
+                put("evidenceValidationOutcome", tel.evidenceValidationOutcome)
+                put("finalAssessmentProvenance", tel.finalAssessmentProvenance.name)
+                put("fallbackInvoked", tel.fallbackInvoked)
+                if (tel.fallbackReason != null) put("fallbackReason", tel.fallbackReason)
+                put("realNativeJniExecuted", tel.realNativeJniExecuted)
+                put("nativeExecutionVerifiedForRequest", tel.isNativeExecutionVerifiedForRequest())
+            })
+        }
         return root.toString(2)
     }
 }
@@ -431,12 +499,51 @@ class GuardianAgentOrchestrator(
         var lastFailedReflection: ReflectionOutcome? = null
         val rawRejectedFromFinalDecision = mutableListOf<String>()
         val iterationDecisions = mutableListOf<IterationDecisionRecord>()
+        val inferenceExecutionIds = mutableListOf<String>()
+        var totalGeneratedTokens = 0
+        var firstGenStartedAtMs = 0L
+        var lastGenCompletedAtMs = 0L
+        var lastBackendUsed = "Deterministic-SafetyBarrier-Fallback"
+        var lastModelArtifactUsed = "none"
+        var anyRealNativeJniExecuted = false
+        var lastRawModelOutput = ""
         var lastInferStatus = modelClient.currentStatus()
         val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
             val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
             "${modelClient.capability.modelId} ($tag)"
         } else {
             "DETERMINISTIC_FALLBACK (MODEL_${lastInferStatus.name})"
+        }
+
+        fun recordIterationTelemetry(
+            iteration: Int,
+            decisionType: AgentDecisionType,
+            resp: com.susagi.agent.contracts.AgentModelResponse,
+            toolId: String? = null,
+            arguments: Map<String, String> = emptyMap(),
+            toolStatus: String? = null,
+            proposedAction: String? = null,
+            note: String? = null
+        ) {
+            iterationDecisions.add(
+                IterationDecisionRecord(
+                    iteration = iteration,
+                    decisionType = decisionType,
+                    toolId = toolId,
+                    arguments = arguments,
+                    toolStatus = toolStatus,
+                    proposedAction = proposedAction,
+                    note = note,
+                    rawModelOutput = resp.rawOutput.take(1024),
+                    latencyMs = resp.latencyMs,
+                    inferenceExecutionId = resp.inferenceExecutionId,
+                    backendUsed = resp.backendUsed,
+                    generatedTokenCount = resp.generatedTokenCount,
+                    startedAtMs = resp.generationStartedAtMs,
+                    completedAtMs = resp.generationCompletedAtMs,
+                    isRealNativeJni = resp.isRealNativeJni
+                )
+            )
         }
 
         if (lastInferStatus == InferenceStatus.READY) {
@@ -483,6 +590,22 @@ class GuardianAgentOrchestrator(
                     break
                 }
                 lastInferStatus = modelResp.status
+                inferenceExecutionIds.add(modelResp.inferenceExecutionId)
+                totalGeneratedTokens += modelResp.generatedTokenCount.coerceAtLeast(0)
+                if (firstGenStartedAtMs == 0L && modelResp.generationStartedAtMs > 0L) {
+                    firstGenStartedAtMs = modelResp.generationStartedAtMs
+                }
+                if (modelResp.generationCompletedAtMs > 0L) {
+                    lastGenCompletedAtMs = modelResp.generationCompletedAtMs
+                }
+                lastBackendUsed = modelResp.backendUsed
+                lastModelArtifactUsed = "${modelResp.capability.modelId}@${modelResp.capability.revision}"
+                if (modelResp.isRealNativeJni && modelResp.generatedTokenCount > 0) {
+                    anyRealNativeJniExecuted = true
+                }
+                if (modelResp.rawOutput.isNotBlank()) {
+                    lastRawModelOutput = modelResp.rawOutput
+                }
 
                 if (modelResp.status == InferenceStatus.MALFORMED_OUTPUT || modelResp.decision == null) {
                     if (malformedRetries < config.maxMalformedRetries) {
@@ -554,29 +677,23 @@ class GuardianAgentOrchestrator(
 
                         callsExecuted.add(tc)
                         recordToolResult(execOut)
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                toolId = tc.toolId,
-                                arguments = tc.arguments,
-                                toolStatus = execOut.status.name,
-                                rawModelOutput = modelResp.rawOutput.take(1024),
-                                latencyMs = modelResp.latencyMs
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            toolId = tc.toolId,
+                            arguments = tc.arguments,
+                            toolStatus = execOut.status.name
                         )
                     }
 
                     AgentDecisionType.REQUEST_CLARIFICATION -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                note = dec.clarificationQuestion,
-                                rawModelOutput = modelResp.rawOutput.take(1024),
-                                latencyMs = modelResp.latencyMs
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            note = dec.clarificationQuestion
                         )
                         completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
                         break
@@ -584,14 +701,11 @@ class GuardianAgentOrchestrator(
 
                     AgentDecisionType.ABSTAIN -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                note = dec.abstainReason,
-                                rawModelOutput = modelResp.rawOutput.take(1024),
-                                latencyMs = modelResp.latencyMs
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            note = dec.abstainReason
                         )
                         completionStatus = LoopCompletionStatus.ABSTAINED
                         break
@@ -599,13 +713,10 @@ class GuardianAgentOrchestrator(
 
                     AgentDecisionType.STOP_INVESTIGATION -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                rawModelOutput = modelResp.rawOutput.take(1024),
-                                latencyMs = modelResp.latencyMs
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp
                         )
                         completionStatus = LoopCompletionStatus.STOPPED_BY_PLANNER
                         break
@@ -621,15 +732,12 @@ class GuardianAgentOrchestrator(
                         ) {
                             reflectionRetries++
                             retryFeedback = "Embedded URL (${uninspectedHttpUrls.first()}) has not been inspected yet. Return CALL_TOOL with tool_id=\"inspect_url\" before FINAL_ASSESSMENT."
-                            iterationDecisions.add(
-                                IterationDecisionRecord(
-                                    iteration = iteration,
-                                    decisionType = dec.decisionType,
-                                    proposedAction = dec.proposedProtectiveAction,
-                                    note = "DEFERRED_FOR_URL_INSPECTION",
-                                    rawModelOutput = modelResp.rawOutput.take(1024),
-                                    latencyMs = modelResp.latencyMs
-                                )
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                proposedAction = dec.proposedProtectiveAction,
+                                note = "DEFERRED_FOR_URL_INSPECTION"
                             )
                             continue
                         }
@@ -656,15 +764,12 @@ class GuardianAgentOrchestrator(
                             if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
                                 reflectionRetries++
                                 retryFeedback = refl.correctionPromptFeedback
-                                iterationDecisions.add(
-                                    IterationDecisionRecord(
-                                        iteration = iteration,
-                                        decisionType = dec.decisionType,
-                                        proposedAction = dec.proposedProtectiveAction,
-                                        note = "REFLECTION_RETRY:${refl.correctionPromptFeedback?.take(120)}",
-                                        rawModelOutput = modelResp.rawOutput.take(1024),
-                                        latencyMs = modelResp.latencyMs
-                                    )
+                                recordIterationTelemetry(
+                                    iteration = iteration,
+                                    decisionType = dec.decisionType,
+                                    resp = modelResp,
+                                    proposedAction = dec.proposedProtectiveAction,
+                                    note = "REFLECTION_RETRY:${refl.correctionPromptFeedback?.take(120)}"
                                 )
                                 continue
                             }
@@ -679,15 +784,12 @@ class GuardianAgentOrchestrator(
                                 refl.unsupportedEscalationBlocked ||
                                 (refl.forgedOrStaleEvidenceBlocked && detail.validRecords.isEmpty()) ||
                                 (claimedRisk != Risk.LOW && !validThreatSupport)
-                            iterationDecisions.add(
-                                IterationDecisionRecord(
-                                    iteration = iteration,
-                                    decisionType = dec.decisionType,
-                                    proposedAction = dec.proposedProtectiveAction,
-                                    note = if (verdictItselfUnsupported) "DISCARDED_BY_REFLECTOR" else "STRIPPED_UNREGISTERED_IDS",
-                                    rawModelOutput = modelResp.rawOutput.take(1024),
-                                    latencyMs = modelResp.latencyMs
-                                )
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                proposedAction = dec.proposedProtectiveAction,
+                                note = if (verdictItselfUnsupported) "DISCARDED_BY_REFLECTOR" else "STRIPPED_UNREGISTERED_IDS"
                             )
                             if (verdictItselfUnsupported) {
                                 // Reflection still rejected the core verdict: discard model conclusion onto deterministic fallback
@@ -704,14 +806,11 @@ class GuardianAgentOrchestrator(
                             break
                         }
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                proposedAction = dec.proposedProtectiveAction,
-                                rawModelOutput = modelResp.rawOutput.take(1024),
-                                latencyMs = modelResp.latencyMs
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            proposedAction = dec.proposedProtectiveAction
                         )
                         completionStatus = LoopCompletionStatus.COMPLETED
                         break
@@ -1145,6 +1244,51 @@ class GuardianAgentOrchestrator(
             modelOutputDiscarded = modelOutputDiscarded
         )
 
+        val fallbackInvoked = finalModelDecision == null || modelOutputDiscarded || lastInferStatus != InferenceStatus.READY
+        val resolvedProvenance = when {
+            !fallbackInvoked && anyRealNativeJniExecuted && totalGeneratedTokens > 0 &&
+                completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED) ->
+                FinalAssessmentProvenance.MODEL_ABSTAINED_OR_CLARIFICATION
+            !fallbackInvoked && anyRealNativeJniExecuted && totalGeneratedTokens > 0 ->
+                FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE
+            !fallbackInvoked && modelClient.capability.originClassification == com.susagi.agent.contracts.ModelOriginClassification.REMOTE_REFERENCE ->
+                FinalAssessmentProvenance.HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE
+            !fallbackInvoked && modelClient.capability.runtimeBackend.contains("classifier", ignoreCase = true) ->
+                FinalAssessmentProvenance.LIGHTWEIGHT_CLASSIFIER_ONLY
+            else -> FinalAssessmentProvenance.DETERMINISTIC_SAFETY_FLOOR
+        }
+        val schemaOutcome = when {
+            modelOutputDiscarded -> "REFLECTOR_DISCARDED"
+            lastInferStatus == InferenceStatus.MALFORMED_OUTPUT || completionStatus == LoopCompletionStatus.ABORTED_MALFORMED -> "MALFORMED_REJECTED"
+            finalModelDecision != null && lastInferStatus == InferenceStatus.READY -> "VALID_SCHEMA"
+            else -> "NOT_INVOKED_DETERMINISTIC_ONLY"
+        }
+        val toolOutcomeSummary = "${callsExecuted.size} executed (${results.count { it.succeeded }} succeeded, ${results.count { !it.succeeded }} failed)"
+        val evOutcomeSummary = "verified=${validationDetail.validRecords.size}, rejected=${rejectedIds.size}"
+        val fallbackReason = if (fallbackInvoked) {
+            discardReason ?: if (inferenceExecutionIds.isEmpty()) "MODEL_UNAVAILABLE_OR_UNPROVISIONED" else "MODEL_DID_NOT_PRODUCE_VALID_VERDICT:${lastInferStatus.name}"
+        } else {
+            null
+        }
+        val telemetry = PerRequestInferenceTelemetry(
+            investigationId = incidentId,
+            observationId = observation.observationId,
+            inferenceExecutionIds = inferenceExecutionIds.toList(),
+            actualBackendUsed = lastBackendUsed,
+            modelArtifactId = lastModelArtifactUsed,
+            generatedTokenCount = totalGeneratedTokens,
+            generationStartedAtMs = firstGenStartedAtMs,
+            generationCompletedAtMs = lastGenCompletedAtMs,
+            rawStructuredResponseRedacted = com.susagi.agent.contracts.AgentModelResponse.redactStructuredResponse(lastRawModelOutput),
+            schemaValidationOutcome = schemaOutcome,
+            toolExecutionOutcome = toolOutcomeSummary,
+            evidenceValidationOutcome = evOutcomeSummary,
+            finalAssessmentProvenance = resolvedProvenance,
+            fallbackInvoked = fallbackInvoked,
+            fallbackReason = fallbackReason,
+            realNativeJniExecuted = anyRealNativeJniExecuted
+        )
+
         AgentExecutionTrace(
             incidentId = incidentId,
             observation = observation,
@@ -1176,7 +1320,8 @@ class GuardianAgentOrchestrator(
             communicationExecutionOutcome = commOutcome,
             iterationDecisions = iterationDecisions.toList(),
             researchModeExperimental = observation.authorizationContext.researchModeExperimental,
-            modelInfluencedOutcome = modelInfluenced
+            modelInfluencedOutcome = modelInfluenced,
+            inferenceTelemetry = telemetry
         )
     }
 

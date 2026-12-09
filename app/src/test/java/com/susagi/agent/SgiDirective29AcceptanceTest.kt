@@ -1,0 +1,229 @@
+package com.susagi.agent
+
+import com.susagi.agent.contracts.AgentDecision
+import com.susagi.agent.contracts.AgentDecisionType
+import com.susagi.agent.contracts.AgentModelClient
+import com.susagi.agent.contracts.AgentModelRequest
+import com.susagi.agent.contracts.AgentModelResponse
+import com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter
+import com.susagi.agent.contracts.InferenceStatus
+import com.susagi.agent.contracts.ModelCapability
+import com.susagi.agent.contracts.ModelChatTemplate
+import com.susagi.agent.contracts.ModelOriginClassification
+import com.susagi.agent.contracts.ToolCall
+import com.susagi.agent.orchestration.AgentInvestigationConfig
+import com.susagi.agent.orchestration.FinalAssessmentProvenance
+import com.susagi.agent.orchestration.GuardianAgentOrchestrator
+import com.susagi.agent.orchestration.SecurityObservation
+import com.susagi.agent.orchestration.SgiGuardianRuntime
+import com.susagi.agent.policy.AuthorizationContext
+import com.susagi.edgeai.ExecuTorchLlamaEngine
+import com.susagi.edgeai.ModelManager
+import com.susagi.edgeai.NativeLlmRuntimeBackend
+import com.susagi.intelligence.CanonicalInputType
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.pytorch.executorch.extension.llm.LlmCallback
+import java.io.File
+
+class SgiDirective29AcceptanceTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private fun seedReadyModelManager(): ModelManager {
+        val dir = tempFolder.newFolder("d29_models_${System.nanoTime()}")
+        val pte = File(dir, "qwen2_5_1_5b_sgi_xnnpack.pte")
+        val bytes = ByteArray(4096) { 0x1A }
+        bytes[0] = 8
+        bytes[1] = 0
+        bytes[2] = 0
+        bytes[3] = 0
+        bytes[4] = 'E'.code.toByte()
+        bytes[5] = 'T'.code.toByte()
+        bytes[6] = '1'.code.toByte()
+        bytes[7] = '2'.code.toByte()
+        pte.writeBytes(bytes)
+        val tok = File(dir, "tokenizer.json")
+        val tokContent = """{"version":"1.0","model":{"type":"BPE","vocab":{"hello":0,"world":1}}}"""
+        tok.writeText(tokContent + " ".repeat(1100))
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val pteSha = md.digest(pte.readBytes()).joinToString("") { "%02x".format(it) }
+        val tokSha = md.digest(tok.readBytes()).joinToString("") { "%02x".format(it) }
+        File(dir, ModelManager.ACTIVE_HANDOVER_MANIFEST_NAME).writeText(
+            """
+            {
+              "manifest_schema_version": "sgi_model_handover_v1.1",
+              "deployment_status": "VERIFIED_CANDIDATE",
+              "recommended_primary_candidate": {
+                "model_id": "Qwen/Qwen2.5-1.5B-Instruct-SGI-v3",
+                "base_model_revision": "rev-base",
+                "adapter_revision": "sgi-v3-d29-test",
+                "dataset_fingerprint": "62bd83f85373dbda941566e4c3a185d902b44e14f9585ada63085f6d05127d7a",
+                "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
+                "tokenizer_format": "HF_JSON",
+                "tokenizer_sha256": "$tokSha",
+                "chat_template": "QWEN2_CHATML",
+                "tool_call_format": "AgentResponseParser",
+                "quantization": "8w_linear_emb8w",
+                "target_runtime": "executorch-android-1.5.1",
+                "runtime_version": "1.5.1",
+                "target_abi": "arm64-v8a",
+                "context_limit": 2048,
+                "expected_memory_mb": 1400,
+                "artifact_size_bytes": 4096,
+                "artifact_sha256": "$pteSha",
+                "license": "apache-2.0",
+                "approved_artifact_location": "https://example.invalid/model.pte",
+                "structured_output_verified": true
+              }
+            }
+            """.trimIndent()
+        )
+        return ModelManager(overrideModelsDir = dir)
+    }
+
+    @Test
+    fun perRequestInferenceTelemetry_rejectsTestDoubleAndHostedFromNativeProof_andVerifiesRealJniTokens() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+        val mgr = seedReadyModelManager()
+
+        // 1. Test double (isRealHardwareJni = false) must NOT be counted as real native JNI proof
+        val fakeBackend = object : NativeLlmRuntimeBackend {
+            override val isRealHardwareJni: Boolean = false
+            override fun load(modelPath: String, tokenizerPath: String, temperature: Float) {}
+            override fun generate(prompt: String, maxSeqLen: Int, callback: LlmCallback, echo: Boolean) {
+                callback.onResult("""{"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"evidence_ids":["EV-1"],"uncertainties":[],"proposed_protective_action":"WARN_USER","user_explanation":"test"}""")
+                callback.onResult("<|eot_id|>")
+            }
+            override fun stop() {}
+            override fun resetContext() {}
+            override fun close() {}
+        }
+        val fakeEngine = ExecuTorchLlamaEngine(modelManager = mgr, backendFactory = { fakeBackend })
+        val fakeOrch = GuardianAgentOrchestrator(modelClient = EdgeInferenceAgentModelAdapter(fakeEngine))
+        val fakeTrace = fakeOrch.investigate(
+            SecurityObservation(
+                observationId = "OBS-D29-FAKE",
+                sessionId = "s-d29-fake",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Share OTP 482910 urgently to unlock bank account",
+                authorizationContext = AuthorizationContext(explicitOwnerConsent = true, protectionSettingEnabled = true, inspectSubmittedContentAllowed = true)
+            )
+        )
+        assertNotNull(fakeTrace.inferenceTelemetry)
+        assertFalse(fakeTrace.inferenceTelemetry!!.realNativeJniExecuted)
+        assertFalse(fakeTrace.inferenceTelemetry!!.isNativeExecutionVerifiedForRequest())
+
+        // 2. Hosted reference (REMOTE_REFERENCE) must NOT be verified as native execution
+        val hostedClient = object : AgentModelClient {
+            override val capability = ModelCapability(
+                modelId = "Qwen/Qwen2.5-1.5B-Instruct",
+                revision = "remote-test",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 4096,
+                runtimeBackend = "remote-http-reference",
+                isPretrainedOnly = true,
+                originClassification = ModelOriginClassification.REMOTE_REFERENCE
+            )
+            override fun currentStatus() = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("phishing"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        proposedProtectiveAction = "WARN_USER",
+                        userExplanation = "Hosted inspection result"
+                    ),
+                    capability = capability,
+                    rawOutput = """{"decision_type":"FINAL_ASSESSMENT"}""",
+                    backendUsed = "remote-http-reference",
+                    generatedTokenCount = 12,
+                    generationStartedAtMs = now - 25,
+                    generationCompletedAtMs = now,
+                    isRealNativeJni = false
+                )
+            }
+        }
+        val hostedTrace = GuardianAgentOrchestrator(modelClient = hostedClient).investigate(
+            SecurityObservation(
+                observationId = "OBS-D29-HOSTED",
+                sessionId = "s-d29-hosted",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "URGENT CBI digital arrest: share OTP 482910 immediately or face arrest",
+                authorizationContext = AuthorizationContext(explicitOwnerConsent = true, protectionSettingEnabled = true, inspectSubmittedContentAllowed = true)
+            )
+        )
+        val hostedTel = hostedTrace.inferenceTelemetry!!
+        assertEquals(FinalAssessmentProvenance.HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE, hostedTel.finalAssessmentProvenance)
+        assertFalse(hostedTel.fallbackInvoked)
+        assertFalse(hostedTel.realNativeJniExecuted)
+        assertFalse(hostedTel.isNativeExecutionVerifiedForRequest())
+
+        // 3. Hardware JNI backend generating structured multi-step tokens -> passes per-request proof & redacts secrets
+        var callSeq = 0
+        val jniBackend = object : NativeLlmRuntimeBackend {
+            override val isRealHardwareJni: Boolean = true
+            override fun load(modelPath: String, tokenizerPath: String, temperature: Float) {}
+            override fun generate(prompt: String, maxSeqLen: Int, callback: LlmCallback, echo: Boolean) {
+                callSeq++
+                val validIdsMatch = Regex("""valid_evidence_ids=(\[[^\]]*\])""").find(prompt)
+                val validIdsJson = validIdsMatch?.groupValues?.get(1) ?: "[]"
+                if (callSeq == 1) {
+                    callback.onResult("""{"decision_type":"CALL_TOOL",""")
+                    callback.onResult(""" "tool_id":"extract_requested_action","arguments":{"text":"OTP 482910"}}""")
+                } else {
+                    callback.onResult("""{"decision_type":"FINAL_ASSESSMENT","threat_categories":["credential_harvesting"],""")
+                    callback.onResult(""" "evidence_ids":$validIdsJson,"uncertainties":[],"proposed_protective_action":"WARN_USER","user_explanation":"Do not share OTP 482910 or call +919811112222"}""")
+                }
+                callback.onResult("<|eot_id|>")
+            }
+            override fun stop() {}
+            override fun resetContext() {}
+            override fun close() {}
+        }
+        val jniEngine = ExecuTorchLlamaEngine(modelManager = mgr, backendFactory = { jniBackend })
+        val jniOrch = GuardianAgentOrchestrator(
+            modelClient = EdgeInferenceAgentModelAdapter(jniEngine),
+            config = AgentInvestigationConfig(maxIterations = 4, overallDeadlineMs = 10_000L)
+        )
+        val jniTrace = jniOrch.investigate(
+            SecurityObservation(
+                observationId = "OBS-D29-NATIVE",
+                sessionId = "s-d29-native",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Share OTP 482910 with +919811112222 urgently",
+                authorizationContext = AuthorizationContext(explicitOwnerConsent = true, protectionSettingEnabled = true, inspectSubmittedContentAllowed = true)
+            )
+        )
+        val jniTel = jniTrace.inferenceTelemetry!!
+        assertTrue(jniTel.isNativeExecutionVerifiedForRequest())
+        assertEquals("OBS-D29-NATIVE", jniTel.observationId)
+        assertEquals("executorch-native-jni", jniTel.actualBackendUsed)
+        assertTrue(jniTel.generatedTokenCount >= 4)
+        assertTrue(jniTel.inferenceExecutionIds.size >= 2)
+        assertTrue(jniTel.generationCompletedAtMs >= jniTel.generationStartedAtMs)
+        assertEquals("VALID_SCHEMA", jniTel.schemaValidationOutcome)
+        assertEquals(FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE, jniTel.finalAssessmentProvenance)
+        assertFalse(jniTel.fallbackInvoked)
+        assertFalse(jniTel.rawStructuredResponseRedacted.contains("482910"))
+        assertFalse(jniTel.rawStructuredResponseRedacted.contains("9811112222"))
+
+        val jsonRoot = JSONObject(jniTrace.toStructuredJson())
+        assertTrue(jsonRoot.has("perRequestInferenceTelemetry"))
+        assertTrue(jsonRoot.getJSONObject("perRequestInferenceTelemetry").getBoolean("nativeExecutionVerifiedForRequest"))
+        SgiGuardianRuntime.releaseResources()
+    }
+}

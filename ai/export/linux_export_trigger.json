@@ -1,0 +1,7 @@
+{
+  "trigger_directive": "Directive 009 Workstream 5",
+  "target_runtime": "executorch-android-1.5.1",
+  "qlinear": "8w",
+  "qembedding": "8w",
+  "max_seq_len": 1024
+}

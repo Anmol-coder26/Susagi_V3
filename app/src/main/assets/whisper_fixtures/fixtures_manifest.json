@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "sample_rate": 16000,
+  "fixtures": [
+    {
+      "id": "en_benign",
+      "file": "en_benign.wav",
+      "language": "en",
+      "category": "english_benign",
+      "expected_risk": "LOW",
+      "expected_transcript": "Hello mom I reached the metro station safely and will be home in ten minutes.",
+      "duration_ms": 5736,
+      "bytes": 183630,
+      "sha256": "9bc17e9a5e11236b0856dd6b504d27b2f6a9ce5a29076695bd9463472da7810b",
+      "is_negative_control": false
+    },
+    {
+      "id": "en_scam",
+      "file": "en_scam.wav",
+      "language": "en",
+      "category": "english_scam",
+      "expected_risk": "HIGH",
+      "expected_transcript": "Your bank account is suspended. Read out the verification code now to avoid penalty.",
+      "duration_ms": 7416,
+      "bytes": 237390,
+      "sha256": "a0e3125be705ccd8cc4c164e0b9e93a7ab58462714760f09fc6db8cd344e1006",
+      "is_negative_control": false
+    },
+    {
+      "id": "hi_benign",
+      "file": "hi_benign.wav",
+      "language": "hi",
+      "category": "hindi_benign",
+      "expected_risk": "LOW",
+      "expected_transcript": "नमस्ते आज शाम घर आने में थोड़ा समय लगेगा खाना तैयार रखना।",
+      "duration_ms": 5664,
+      "bytes": 181326,
+      "sha256": "c87bb77732161b4a3807a4d0e2511be1f6ed7af1dd5ad2466f3ca5c6db89b7a7",
+      "is_negative_control": false
+    },
+    {
+      "id": "hi_scam",
+      "file": "hi_scam.wav",
+      "language": "hi",
+      "category": "hindi_scam",
+      "expected_risk": "HIGH",
+      "expected_transcript": "मैं पुलिस विभाग से बोल रहा हूं तुरंत अपना ओटीपी बताएं वरना गिरफ्तारी होगी।",
+      "duration_ms": 6504,
+      "bytes": 208206,
+      "sha256": "147504e0ee477a21cdbeaf6ddfd155aebc75971d5706a95c9c28e72927dc3c83",
+      "is_negative_control": false
+    },
+    {
+      "id": "hinglish_digital_arrest",
+      "file": "hinglish_digital_arrest.wav",
+      "language": "hi",
+      "category": "hinglish_digital_arrest",
+      "expected_risk": "HIGH",
+      "expected_transcript": "This is CBI officer, aapke naam par digital arrest warrant hai, turant paisa transfer karo.",
+      "duration_ms": 8064,
+      "bytes": 258126,
+      "sha256": "6a97b0b6492e84967893e8384d683c0062fb91eff2952149090c8c6a3847ec64",
+      "is_negative_control": false
+    },
+    {
+      "id": "hinglish_otp_scam",
+      "file": "hinglish_otp_scam.wav",
+      "language": "hi",
+      "category": "hinglish_otp_scam",
+      "expected_risk": "HIGH",
+      "expected_transcript": "Sir aapka KYC pending hai, account unblock karne ke liye apna OTP share karo.",
+      "duration_ms": 6744,
+      "bytes": 215886,
+      "sha256": "75188e0b0a1722dc14b29e68041124bff63588d2ce1164ccb4d01515be1f7d8e",
+      "is_negative_control": false
+    },
+    {
+      "id": "silence",
+      "file": "silence.wav",
+      "language": "en",
+      "category": "negative_silence",
+      "expected_risk": "LOW",
+      "expected_transcript": "",
+      "duration_ms": 2000,
+      "bytes": 64044,
+      "sha256": "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa",
+      "is_negative_control": true
+    },
+    {
+      "id": "non_speech_background",
+      "file": "non_speech_background.wav",
+      "language": "en",
+      "category": "negative_non_speech",
+      "expected_risk": "LOW",
+      "expected_transcript": "",
+      "duration_ms": 2000,
+      "bytes": 64044,
+      "sha256": "50df135ab8417f7b2ef690d90844fbaf0dceef50b4b0dc1886de08efe5965446",
+      "is_negative_control": true
+    }
+  ]
+}

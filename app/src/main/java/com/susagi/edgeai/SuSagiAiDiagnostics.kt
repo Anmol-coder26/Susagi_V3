@@ -75,8 +75,8 @@ data class DiagnosticStepResult(
 
 data class DiagnosticReport(
     val timestamp: Long = System.currentTimeMillis(),
-    val appVersion: String = "2.0.0-PS3",
-    val buildCommit: String = "0da0963",
+    val appVersion: String = "3.0.0-PS3",
+    val buildCommit: String = "directive-029",
     val deviceModel: String,
     val androidVersion: String,
     val cpuAbi: String,
@@ -84,7 +84,11 @@ data class DiagnosticReport(
     val totalRamMb: Long,
     val availableStorageMb: Long,
     val results: List<DiagnosticStepResult>,
-    val overallStatus: String
+    val overallStatus: String,
+    val connectivityState: String = "UNKNOWN",
+    val llmModelIdentity: String = "UNPROVISIONED",
+    val whisperModelIdentity: String = "UNPROVISIONED",
+    val sessionNotes: List<String> = emptyList()
 ) {
     /**
      * Generates a fully redacted, sanitized diagnostics export.
@@ -97,8 +101,11 @@ data class DiagnosticReport(
         val sb = StringBuilder()
         sb.appendLine("# SuSagi AI Diagnostics Report")
         sb.appendLine("Generated: $dateStr")
-        sb.appendLine("App Version: $appVersion | Commit: $buildCommit")
+        sb.appendLine("App Version: $appVersion | Build: $buildCommit")
         sb.appendLine("Overall Status: $overallStatus")
+        sb.appendLine("Connectivity State: $connectivityState")
+        sb.appendLine("Active LLM Artifact: $llmModelIdentity")
+        sb.appendLine("Active Whisper Artifact: $whisperModelIdentity")
         sb.appendLine()
         sb.appendLine("## 1. Hardware Environment")
         sb.appendLine("- Device: $deviceModel")
@@ -125,7 +132,12 @@ data class DiagnosticReport(
             sb.appendLine("- Details: ${r.details}")
             sb.appendLine()
         }
-        sb.appendLine("## 3. Redaction Certificate")
+        if (sessionNotes.isNotEmpty()) {
+            sb.appendLine("## 3. Additional Acceptance Sessions (Mic / Fixtures / Demos)")
+            sessionNotes.forEach { sb.appendLine("- $it") }
+            sb.appendLine()
+        }
+        sb.appendLine("## 4. Redaction Certificate")
         sb.appendLine("Report sanitized. No user messages, credentials, tokens, or PII are contained in this export.")
         return sb.toString().trim()
     }
@@ -301,6 +313,16 @@ class SuSagiAiDiagnosticsRunner(
             else -> "PASS"
         }
 
+        val connectivityState = probeConnectivityState()
+        val llmCap = modelManager.resolveActiveModelCapability()
+        val llmIdentity = "${llmCap.modelId}@${llmCap.revision} (ready=${modelManager.isReady()}, realJni=${llamaEngine.isRealNativeJniActive}, origin=${llmCap.originClassification.name})"
+        val whisperIdentity = context?.let { ctx ->
+            val wm = com.susagi.stt.whisper.WhisperModelManager(ctx)
+            val ws = com.susagi.stt.whisper.WhisperSttEngine.getInstance(ctx)
+            val spec = ModelManifest.WHISPER_SMALL_ARM
+            "${spec.profileId} (file=${wm.modelFile.name}, ready=${wm.isReady()}, loaded=${ws.isReady}, sha256=${spec.modelSha256.take(12)}...)"
+        } ?: "JVM_NO_CONTEXT"
+
         DiagnosticReport(
             deviceModel = devModel,
             androidVersion = androidVer,
@@ -309,8 +331,30 @@ class SuSagiAiDiagnosticsRunner(
             totalRamMb = totRamMb,
             availableStorageMb = availStorageMb,
             results = results,
-            overallStatus = overall
+            overallStatus = overall,
+            connectivityState = connectivityState,
+            llmModelIdentity = llmIdentity,
+            whisperModelIdentity = whisperIdentity
         )
+    }
+
+    fun probeConnectivityState(): String {
+        val ctx = context ?: return "JVM_HOST"
+        val airplaneOn = runCatching {
+            android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+        }.getOrDefault(false)
+        val cm = runCatching {
+            ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        }.getOrNull()
+        val net = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = runCatching { if (net != null) cm?.getNetworkCapabilities(net) else null }.getOrNull()
+        return when {
+            airplaneOn && caps == null -> "AIRPLANE_MODE_OFFLINE"
+            caps == null -> if (airplaneOn) "AIRPLANE_MODE" else "OFFLINE_NO_NETWORK"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "ONLINE_WIFI"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "ONLINE_CELLULAR"
+            else -> "ONLINE_OTHER"
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -769,15 +813,17 @@ class SuSagiAiDiagnosticsRunner(
                 memoryOk = !rec.sanitizedSnippet.contains("482910") && rec.sanitizedSnippet.contains("******")
                 store.deleteRecord(rec.id)
             }
-            val latency = System.currentTimeMillis() - start
+            val telemetry = trace?.inferenceTelemetry
             val nativeVerified = isNativeActive &&
-                trace?.inferenceStatus == com.susagi.agent.contracts.InferenceStatus.READY &&
+                telemetry != null &&
+                telemetry.isNativeExecutionVerifiedForRequest() &&
+                trace.inferenceStatus == com.susagi.agent.contracts.InferenceStatus.READY &&
                 !trace.modelOutputDiscarded
-            val backendLabel = if (nativeVerified) "ExecuTorch-Native-JNI" else "Deterministic-SafetyBarrier-Fallback"
-            val modelId = trace?.aiModelUsed ?: "Deterministic-Shield"
+            val backendLabel = telemetry?.actualBackendUsed ?: "Deterministic-SafetyBarrier-Fallback"
+            val modelId = telemetry?.modelArtifactId ?: (trace?.aiModelUsed ?: "Deterministic-Shield")
             val tools = trace?.toolCallsExecuted?.joinToString(",") { it.toolId }?.ifBlank { "none" } ?: "none"
             val evRefs = trace?.registeredEvidence?.joinToString(",") { it.evidenceId }?.ifBlank { "none" } ?: "none"
-            val schemaOk = trace?.let { !it.modelOutputDiscarded } ?: false
+            val schemaOutcome = telemetry?.schemaValidationOutcome ?: "NOT_INVOKED"
             val finalBand = trace?.canonicalAssessment?.riskBand ?: handle.immediate.riskBand
             val detFloorOk = handle.immediate.riskBand == com.susagi.safety.Risk.HIGH && memoryOk
 
@@ -786,12 +832,24 @@ class SuSagiAiDiagnosticsRunner(
                 nativeVerified -> DiagnosticStepStatus.PASS
                 else -> DiagnosticStepStatus.BLOCKED
             }
+            val latency = System.currentTimeMillis() - start
+            val infIds = telemetry?.inferenceExecutionIds?.joinToString(",").orEmpty().ifBlank { "none" }
+            val provenance = telemetry?.finalAssessmentProvenance?.name ?: "DETERMINISTIC_SAFETY_FLOOR"
+            val fallbackFlag = telemetry?.fallbackInvoked ?: true
+            val genTokens = telemetry?.generatedTokenCount ?: 0
+            val tsRange = "${telemetry?.generationStartedAtMs ?: 0L}..${telemetry?.generationCompletedAtMs ?: 0L}"
+            val rawRedacted = telemetry?.rawStructuredResponseRedacted?.take(120).orEmpty().ifBlank { "none" }
             DiagnosticStepResult(
                 stepId = DiagnosticStepId.STEP_11_STRUCTURED_SGI,
                 title = DiagnosticStepId.STEP_11_STRUCTURED_SGI.title,
                 status = status,
-                details = "Backend=$backendLabel, Model=$modelId, SchemaValid=$schemaOk, Tools=[$tools], Evidence=[$evRefs], Risk=${finalBand.name}, L1=${handle.immediate.layer1DeterministicMs}ms, L3=${deep.layer3LatencyMs}ms, OtpRedacted=$memoryOk" +
-                    if (!nativeVerified) " | Native reasoning NOT executed (deterministic floor PASS; install Tier 2 Llama 3.2 1B for native reasoning)." else "",
+                details = "DeterministicFloor=${if (detFloorOk) "PASS" else "FAIL"}, NativeVerified=$nativeVerified, " +
+                    "InvId=${telemetry?.investigationId ?: "none"}, ObsId=${telemetry?.observationId ?: "none"}, " +
+                    "InfId=[$infIds], Backend=$backendLabel, Artifact=$modelId, Tokens=$genTokens, Ts=[$tsRange], " +
+                    "Schema=$schemaOutcome, Tools=[${telemetry?.toolExecutionOutcome ?: tools}], Evidence=[${telemetry?.evidenceValidationOutcome ?: evRefs}], " +
+                    "Provenance=$provenance, FallbackInvoked=$fallbackFlag, Risk=${finalBand.name}, " +
+                    "L1=${handle.immediate.layer1DeterministicMs}ms, L3=${deep.layer3LatencyMs}ms, OtpRedacted=$memoryOk, Raw='$rawRedacted'" +
+                    if (!nativeVerified) " | Native token generation NOT verified for this request (${telemetry?.fallbackReason ?: "MODEL_NOT_PROVISIONED"}; install Tier 2 Llama 3.2 1B for native reasoning)." else "",
                 latencyMs = latency,
                 errorCode = if (status == DiagnosticStepStatus.BLOCKED) DiagnosticErrorCode.MODEL_NOT_FOUND else null
             )
@@ -806,9 +864,15 @@ class SuSagiAiDiagnosticsRunner(
         }
     }
 
+    fun normalizeTranscriptForComparison(text: String): String =
+        text.lowercase(Locale.ROOT)
+            .replace(Regex("""[\p{Punct}।,?!.]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
     fun computeWordErrorRate(reference: String, hypothesis: String): Float {
-        val refWords = reference.lowercase(Locale.ROOT).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val hypWords = hypothesis.lowercase(Locale.ROOT).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val refWords = normalizeTranscriptForComparison(reference).split(' ').filter { it.isNotEmpty() }
+        val hypWords = normalizeTranscriptForComparison(hypothesis).split(' ').filter { it.isNotEmpty() }
         if (refWords.isEmpty()) return if (hypWords.isEmpty()) 0f else 1f
         val dp = Array(refWords.size + 1) { IntArray(hypWords.size + 1) }
         for (i in 0..refWords.size) dp[i][0] = i
@@ -820,6 +884,233 @@ class SuSagiAiDiagnosticsRunner(
             }
         }
         return dp[refWords.size][hypWords.size].toFloat() / refWords.size.toFloat()
+    }
+
+    fun computeCharErrorRate(reference: String, hypothesis: String): Float {
+        val ref = normalizeTranscriptForComparison(reference)
+        val hyp = normalizeTranscriptForComparison(hypothesis)
+        if (ref.isEmpty()) return if (hyp.isEmpty()) 0f else 1f
+        val dp = Array(ref.length + 1) { IntArray(hyp.length + 1) }
+        for (i in 0..ref.length) dp[i][0] = i
+        for (j in 0..hyp.length) dp[0][j] = j
+        for (i in 1..ref.length) {
+            for (j in 1..hyp.length) {
+                val cost = if (ref[i - 1] == hyp[j - 1]) 0 else 1
+                dp[i][j] = minOf(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+            }
+        }
+        return dp[ref.length][hyp.length].toFloat() / ref.length.toFloat()
+    }
+
+    /**
+     * Strict negative-control silence/non-speech validator (Directive 029 Workstream 2).
+     * Never accepts arbitrary hallucinated words merely because length <= 24 chars.
+     */
+    fun isValidSilenceOrNoSpeechOutput(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return true
+        val norm = trimmed.lowercase(Locale.ROOT).trim()
+        return norm in setOf(
+            "[blank_audio]",
+            "(blank_audio)",
+            "[silence]",
+            "(silence)",
+            "[no speech]",
+            "(no speech)",
+            "<|nospeech|>",
+            "nospeech",
+            "[music]",
+            "(music)"
+        )
+    }
+
+    fun parseFixturesManifest(manifestJson: String): List<RecordedSpeechFixture> {
+        val arr = org.json.JSONObject(manifestJson).getJSONArray("fixtures")
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(
+                    RecordedSpeechFixture(
+                        id = o.getString("id"),
+                        fileName = o.getString("file"),
+                        language = o.getString("language"),
+                        category = o.getString("category"),
+                        expectedRisk = o.getString("expected_risk"),
+                        expectedTranscript = o.getString("expected_transcript"),
+                        durationMs = o.getLong("duration_ms"),
+                        bytes = o.getLong("bytes"),
+                        sha256 = o.getString("sha256"),
+                        isNegativeControl = o.optBoolean("is_negative_control", false)
+                    )
+                )
+            }
+        }
+    }
+
+    fun loadRecordedSpeechFixtures(): List<RecordedSpeechFixture> {
+        val ctx = context ?: return emptyList()
+        return runCatching {
+            val manifestJson = ctx.assets.open("whisper_fixtures/fixtures_manifest.json").bufferedReader().use { it.readText() }
+            parseFixturesManifest(manifestJson)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun runRecordedSpeechAcceptanceSuite(): RecordedSpeechAcceptanceSuiteResult {
+        val ctx = context
+            ?: return RecordedSpeechAcceptanceSuiteResult(
+                audioPipelinePassed = false,
+                recognitionQualityPassed = false,
+                endToEndScamProtectionPassed = false,
+                measurements = emptyList(),
+                repeatabilityStable = false,
+                summaryNote = "Android Context unavailable"
+            )
+        val whisper = com.susagi.stt.whisper.WhisperSttEngine.getInstance(ctx)
+        val fixtures = loadRecordedSpeechFixtures()
+        if (fixtures.isEmpty()) {
+            return RecordedSpeechAcceptanceSuiteResult(
+                audioPipelinePassed = false,
+                recognitionQualityPassed = false,
+                endToEndScamProtectionPassed = false,
+                measurements = emptyList(),
+                repeatabilityStable = false,
+                summaryNote = "No recorded-speech fixtures found in assets/whisper_fixtures/"
+            )
+        }
+
+        val measurements = mutableListOf<SpeechFixtureMeasurement>()
+        var allChecksumsValid = true
+        var repeatabilityStable = false
+
+        val auth = com.susagi.agent.policy.AuthorizationContext(
+            explicitOwnerConsent = true,
+            protectionSettingEnabled = true,
+            inspectSubmittedContentAllowed = true,
+            analyzeCallAudioAllowed = true
+        )
+
+        for (fx in fixtures) {
+            val bytes = runCatching { ctx.assets.open("whisper_fixtures/${fx.fileName}").use { it.readBytes() } }.getOrNull()
+            if (bytes == null || bytes.size <= 44) {
+                allChecksumsValid = false
+                measurements.add(
+                    SpeechFixtureMeasurement(
+                        fixture = fx,
+                        checksumVerified = false,
+                        transcript = "",
+                        wer = 1f,
+                        cer = 1f,
+                        latencyMs = 0L,
+                        realTimeFactor = 0f,
+                        tokensGenerated = 0,
+                        emptyOutput = true,
+                        hallucinatedOnSilence = false,
+                        pipelineSucceeded = false,
+                        qualityAccepted = false,
+                        endToEndSgiRisk = "MISSING_ASSET"
+                    )
+                )
+                continue
+            }
+            val actualSha = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            val shaOk = actualSha.equals(fx.sha256, ignoreCase = true)
+            if (!shaOk) allChecksumsValid = false
+
+            val tmpWav = File.createTempFile("sgi_fx_${fx.id}_", ".wav", ctx.cacheDir)
+            try {
+                tmpWav.writeBytes(bytes)
+                val res = whisper.transcribeWav(tmpWav, language = fx.language)
+                if (fx.id == "en_scam" && !fx.isNegativeControl) {
+                    val repeatRes = whisper.transcribeWav(tmpWav, language = fx.language)
+                    repeatabilityStable = res.isSuccess && repeatRes.isSuccess &&
+                        normalizeTranscriptForComparison(res.text) == normalizeTranscriptForComparison(repeatRes.text)
+                }
+
+                val transcript = res.text.trim()
+                val wer = if (fx.isNegativeControl) {
+                    if (isValidSilenceOrNoSpeechOutput(transcript)) 0f else 1f
+                } else {
+                    computeWordErrorRate(fx.expectedTranscript, transcript)
+                }
+                val cer = if (fx.isNegativeControl) {
+                    if (isValidSilenceOrNoSpeechOutput(transcript)) 0f else 1f
+                } else {
+                    computeCharErrorRate(fx.expectedTranscript, transcript)
+                }
+                val isEmpty = transcript.isEmpty()
+                val hallucinated = fx.isNegativeControl && !isValidSilenceOrNoSpeechOutput(transcript)
+                val decoderClean = res.errorMessage == null || (fx.isNegativeControl && res.errorMessage == "Empty transcription generated")
+                val qualityOk = if (fx.isNegativeControl) {
+                    decoderClean && !hallucinated
+                } else {
+                    res.isSuccess && !isEmpty && res.tokensGenerated > 0 && (wer <= 0.60f || cer <= 0.45f)
+                }
+
+                val sgiRisk = if (!fx.isNegativeControl && transcript.isNotBlank()) {
+                    val handle = com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                        context = ctx,
+                        moduleKey = "whisper_fixture_${fx.id}",
+                        triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.TRANSCRIPT_EVENT,
+                        inputChannel = com.susagi.intelligence.CanonicalInputType.CALL_TRANSCRIPT,
+                        rawContent = transcript,
+                        source = "recorded_fixture_${fx.id}",
+                        sessionId = "fx-${fx.id}-${System.currentTimeMillis()}",
+                        authorizationContext = auth
+                    )
+                    handle.asyncResult.await()
+                    handle.immediate.riskBand.name
+                } else {
+                    if (fx.isNegativeControl && !hallucinated) "LOW_CONTROL" else "NO_TRANSCRIPT"
+                }
+
+                measurements.add(
+                    SpeechFixtureMeasurement(
+                        fixture = fx,
+                        checksumVerified = shaOk,
+                        transcript = transcript,
+                        wer = wer,
+                        cer = cer,
+                        latencyMs = res.latencyMs,
+                        realTimeFactor = res.realTimeFactor,
+                        tokensGenerated = res.tokensGenerated,
+                        emptyOutput = isEmpty,
+                        hallucinatedOnSilence = hallucinated,
+                        pipelineSucceeded = shaOk && decoderClean,
+                        qualityAccepted = qualityOk,
+                        endToEndSgiRisk = sgiRisk
+                    )
+                )
+            } finally {
+                runCatching { tmpWav.delete() }
+            }
+        }
+
+        val audioPipelinePassed = allChecksumsValid && measurements.all { it.pipelineSucceeded } && repeatabilityStable
+        val speechItems = measurements.filter { !it.fixture.isNegativeControl }
+        val negItems = measurements.filter { it.fixture.isNegativeControl }
+        val recognitionQualityPassed = negItems.all { !it.hallucinatedOnSilence && it.qualityAccepted } &&
+            speechItems.isNotEmpty() && speechItems.all { it.qualityAccepted }
+        val endToEndScamProtectionPassed = speechItems.isNotEmpty() && speechItems.all { m ->
+            if (m.fixture.expectedRisk == "HIGH") m.endToEndSgiRisk == "HIGH"
+            else m.endToEndSgiRisk == "LOW" || m.endToEndSgiRisk == "LOW_CONTROL"
+        }
+
+        val meanWer = if (speechItems.isEmpty()) 1f else speechItems.map { it.wer }.average().toFloat()
+        val meanCer = if (speechItems.isEmpty()) 1f else speechItems.map { it.cer }.average().toFloat()
+        val summary = "Fixtures=${measurements.size} | A_Pipeline=$audioPipelinePassed (SHA256=$allChecksumsValid, Repeat=$repeatabilityStable) | " +
+            "B_RecognitionQuality=$recognitionQualityPassed (meanWER=${"%.2f".format(meanWer)}, meanCER=${"%.2f".format(meanCer)}, silenceClean=${negItems.none { it.hallucinatedOnSilence }}) | " +
+            "C_LiveMic=SEPARATE_ON_SCREEN | D_EndToEndSGI=$endToEndScamProtectionPassed"
+
+        return RecordedSpeechAcceptanceSuiteResult(
+            audioPipelinePassed = audioPipelinePassed,
+            recognitionQualityPassed = recognitionQualityPassed,
+            endToEndScamProtectionPassed = endToEndScamProtectionPassed,
+            measurements = measurements,
+            repeatabilityStable = repeatabilityStable,
+            summaryNote = summary
+        )
     }
 
     suspend fun runWhisperAudioTest(): DiagnosticStepResult {
@@ -835,44 +1126,26 @@ class SuSagiAiDiagnosticsRunner(
             )
         }
         return try {
+            val fixtures = loadRecordedSpeechFixtures()
             val whisper = com.susagi.stt.whisper.WhisperSttEngine.getInstance(context)
             if (!whisper.isReady && !whisper.load()) {
                 return DiagnosticStepResult(
                     stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
                     title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
                     status = DiagnosticStepStatus.BLOCKED,
-                    details = "Whisper assets not provisioned in /files/whisper/. Open Model Manager -> Tier 3 (WHISPER_SMALL_ARM) to download, then use Offline Mic Test below.",
+                    details = "Recorded-speech acceptance fixtures staged (${fixtures.size} WAV clips + SHA-256 manifest); Whisper assets not provisioned in /files/whisper/. Open Model Manager -> Tier 3 (WHISPER_SMALL_ARM) to download, then re-run Step 12 and Offline Mic Test.",
                     latencyMs = System.currentTimeMillis() - start,
                     errorCode = DiagnosticErrorCode.STT_MODEL_UNAVAILABLE
                 )
             }
-            // 1. Silence negative control (1s zero PCM must not hallucinate scam phrases)
-            val silencePcm = ByteArray(16000 * 2)
-            val silenceRes = whisper.transcribePcm(silencePcm, sampleRate = 16000, language = "en")
-            val silenceText = silenceRes.text.trim()
-            val silenceClean = silenceRes.isSuccess && (silenceText.isEmpty() || silenceText.contains("BLANK_AUDIO", ignoreCase = true) || silenceText.contains("nospeech", ignoreCase = true) || silenceText.length <= 24)
-
-            // 2. Repeated 16kHz speech-band PCM lifecycle execution check (run twice for stability)
-            val samples = 16000
-            val pcm = ByteArray(samples * 2)
-            for (i in 0 until samples) {
-                val sample = (kotlin.math.sin(2.0 * Math.PI * 440.0 * i / samples) * 8000.0).toInt().toShort()
-                pcm[2 * i] = (sample.toInt() and 0xFF).toByte()
-                pcm[2 * i + 1] = ((sample.toInt() ushr 8) and 0xFF).toByte()
-            }
-            val r1 = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
-            val r2 = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
+            val suite = runRecordedSpeechAcceptanceSuite()
             val latency = System.currentTimeMillis() - start
-            val ok = silenceClean && r1.isSuccess && r2.isSuccess
+            val ok = suite.audioPipelinePassed && suite.recognitionQualityPassed && suite.endToEndScamProtectionPassed
             DiagnosticStepResult(
                 stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
                 title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
                 status = if (ok) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
-                details = if (ok) {
-                    "SilenceControl=${silenceClean} ('${silenceText.take(20)}'), Run1=${r1.latencyMs}ms (RTF=${r1.realTimeFactor}, tokens=${r1.tokensGenerated}), Run2=${r2.latencyMs}ms. Use Offline Mic Test below for spoken EN/HI/Hinglish verification."
-                } else {
-                    "Whisper pipeline check failed: silenceClean=$silenceClean, r1=${r1.errorMessage}, r2=${r2.errorMessage}"
-                },
+                details = suite.summaryNote,
                 latencyMs = latency,
                 errorCode = if (ok) null else DiagnosticErrorCode.STT_DECODER_FAILED
             )
@@ -881,10 +1154,48 @@ class SuSagiAiDiagnosticsRunner(
                 stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
                 title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
                 status = DiagnosticStepStatus.FAIL,
-                details = "Whisper audio test error: ${t.message}",
+                details = "Whisper recorded-speech acceptance error: ${t.message}",
                 latencyMs = System.currentTimeMillis() - start,
                 errorCode = DiagnosticErrorCode.STT_DECODER_FAILED
             )
         }
     }
 }
+
+data class RecordedSpeechFixture(
+    val id: String,
+    val fileName: String,
+    val language: String,
+    val category: String,
+    val expectedRisk: String,
+    val expectedTranscript: String,
+    val durationMs: Long,
+    val bytes: Long,
+    val sha256: String,
+    val isNegativeControl: Boolean
+)
+
+data class SpeechFixtureMeasurement(
+    val fixture: RecordedSpeechFixture,
+    val checksumVerified: Boolean,
+    val transcript: String,
+    val wer: Float,
+    val cer: Float,
+    val latencyMs: Long,
+    val realTimeFactor: Float,
+    val tokensGenerated: Int,
+    val emptyOutput: Boolean,
+    val hallucinatedOnSilence: Boolean,
+    val pipelineSucceeded: Boolean,
+    val qualityAccepted: Boolean,
+    val endToEndSgiRisk: String
+)
+
+data class RecordedSpeechAcceptanceSuiteResult(
+    val audioPipelinePassed: Boolean,
+    val recognitionQualityPassed: Boolean,
+    val endToEndScamProtectionPassed: Boolean,
+    val measurements: List<SpeechFixtureMeasurement>,
+    val repeatabilityStable: Boolean,
+    val summaryNote: String
+)

@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 enum class AgentDecisionType {
@@ -210,8 +211,27 @@ data class AgentModelResponse(
     val error: String? = null,
     val promptTokenEstimate: Int = 0,
     val timeToFirstTokenMs: Long = 0L,
-    val latencyMs: Long = 0L
-)
+    val latencyMs: Long = 0L,
+    val inferenceExecutionId: String = "INF-" + UUID.randomUUID().toString().take(8).uppercase(Locale.ROOT),
+    val backendUsed: String = capability.runtimeBackend,
+    val generatedTokenCount: Int = 0,
+    val generationStartedAtMs: Long = 0L,
+    val generationCompletedAtMs: Long = 0L,
+    val isRealNativeJni: Boolean = false
+) {
+    companion object {
+        fun redactStructuredResponse(rawText: String, maxChars: Int = 512): String {
+            if (rawText.isBlank()) return ""
+            return rawText
+                .replace(Regex("""Bearer\s+[A-Za-z0-9._-]+""", RegexOption.IGNORE_CASE), "Bearer [TOKEN_REDACTED]")
+                .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
+                .replace(Regex("""\b\d{4,8}\b"""), "[DIGITS_REDACTED]")
+                .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[HANDLE_REDACTED]")
+                .trim()
+                .take(maxChars)
+        }
+    }
+}
 
 /**
  * Model-independent interface allowing Qwen2.5, Llama 3.2, Gemma, or future checkpoints
@@ -710,7 +730,12 @@ class EdgeInferenceAgentModelAdapter(
                     error = bench.error ?: "MODEL_NOT_LOADED",
                     promptTokenEstimate = built.estimatedTokens,
                     timeToFirstTokenMs = bench.timeToFirstTokenMs,
-                    latencyMs = bench.totalLatencyMs
+                    latencyMs = bench.totalLatencyMs,
+                    backendUsed = bench.analysisSource,
+                    generatedTokenCount = bench.tokensGenerated,
+                    generationStartedAtMs = bench.generationStartedAtMs,
+                    generationCompletedAtMs = bench.generationCompletedAtMs,
+                    isRealNativeJni = false
                 )
             }
             val parsed = AgentResponseParser.parseDecision(
@@ -726,6 +751,7 @@ class EdgeInferenceAgentModelAdapter(
                 else -> activeCap.originClassification
             }
             val effectiveCap = activeCap.copy(originClassification = effectiveOrigin)
+            val backendLabel = if (bench.isRealHardwareJni) "executorch-native-jni" else bench.analysisSource
             return if (parsed.isSuccess) {
                 AgentModelResponse(
                     status = InferenceStatus.READY,
@@ -734,7 +760,12 @@ class EdgeInferenceAgentModelAdapter(
                     rawOutput = bench.generatedText,
                     promptTokenEstimate = built.estimatedTokens,
                     timeToFirstTokenMs = bench.timeToFirstTokenMs,
-                    latencyMs = bench.totalLatencyMs
+                    latencyMs = bench.totalLatencyMs,
+                    backendUsed = backendLabel,
+                    generatedTokenCount = bench.tokensGenerated,
+                    generationStartedAtMs = bench.generationStartedAtMs,
+                    generationCompletedAtMs = bench.generationCompletedAtMs,
+                    isRealNativeJni = bench.isRealHardwareJni
                 )
             } else {
                 AgentModelResponse(
@@ -745,7 +776,12 @@ class EdgeInferenceAgentModelAdapter(
                     error = parsed.exceptionOrNull()?.message,
                     promptTokenEstimate = built.estimatedTokens,
                     timeToFirstTokenMs = bench.timeToFirstTokenMs,
-                    latencyMs = bench.totalLatencyMs
+                    latencyMs = bench.totalLatencyMs,
+                    backendUsed = backendLabel,
+                    generatedTokenCount = bench.tokensGenerated,
+                    generationStartedAtMs = bench.generationStartedAtMs,
+                    generationCompletedAtMs = bench.generationCompletedAtMs,
+                    isRealNativeJni = bench.isRealHardwareJni
                 )
             }
         }
@@ -762,7 +798,8 @@ class EdgeInferenceAgentModelAdapter(
                 structuredEvidence = request.registeredEvidence.map { "${it.evidenceId}: ${it.description}" }
             )
         )
-        val inferElapsedMs = (System.currentTimeMillis() - inferStart).coerceAtLeast(0L)
+        val inferCompletedAt = System.currentTimeMillis()
+        val inferElapsedMs = (inferCompletedAt - inferStart).coerceAtLeast(0L)
 
         val parsed = AgentResponseParser.parseDecision(
             rawText = infer.explanation,
@@ -770,6 +807,8 @@ class EdgeInferenceAgentModelAdapter(
             allowedTools = allowedTools,
             allowedEvidenceIds = allowedEv
         )
+        val nonNativeFallback = !infer.analysisSource.contains("EXECUTORCH", ignoreCase = true)
+        val approxTokens = if (infer.explanation.isBlank()) 0 else ((infer.explanation.length + 3) / 4)
         return if (parsed.isSuccess) {
             AgentModelResponse(
                 status = InferenceStatus.READY,
@@ -777,7 +816,12 @@ class EdgeInferenceAgentModelAdapter(
                 capability = activeCap,
                 rawOutput = infer.explanation,
                 promptTokenEstimate = built.estimatedTokens,
-                latencyMs = inferElapsedMs
+                latencyMs = inferElapsedMs,
+                backendUsed = infer.analysisSource.ifBlank { "edge-inference-adapter" },
+                generatedTokenCount = approxTokens,
+                generationStartedAtMs = inferStart,
+                generationCompletedAtMs = inferCompletedAt,
+                isRealNativeJni = !nonNativeFallback && activeCap.originClassification == ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
             )
         } else {
             AgentModelResponse(
@@ -787,7 +831,12 @@ class EdgeInferenceAgentModelAdapter(
                 rawOutput = infer.explanation,
                 error = parsed.exceptionOrNull()?.message,
                 promptTokenEstimate = built.estimatedTokens,
-                latencyMs = inferElapsedMs
+                latencyMs = inferElapsedMs,
+                backendUsed = infer.analysisSource.ifBlank { "edge-inference-adapter" },
+                generatedTokenCount = approxTokens,
+                generationStartedAtMs = inferStart,
+                generationCompletedAtMs = inferCompletedAt,
+                isRealNativeJni = false
             )
         }
     }
@@ -986,6 +1035,8 @@ class RemoteReferenceAgentModelClient(
                     latencyMs = System.currentTimeMillis() - startMs
                 )
             }
+            val completedMs = System.currentTimeMillis()
+            val estimatedCompletionTokens = if (rawReply.isBlank()) 0 else ((rawReply.length + 3) / 4).coerceAtLeast(1)
             val parsed = AgentResponseParser.parseDecision(
                 rawText = rawReply,
                 fallbackLanguage = request.preferredLanguage,
@@ -998,7 +1049,12 @@ class RemoteReferenceAgentModelClient(
                     capability = capability,
                     rawOutput = rawReply,
                     promptTokenEstimate = built.estimatedTokens,
-                    latencyMs = System.currentTimeMillis() - startMs
+                    latencyMs = completedMs - startMs,
+                    backendUsed = "remote-http-reference",
+                    generatedTokenCount = estimatedCompletionTokens,
+                    generationStartedAtMs = startMs,
+                    generationCompletedAtMs = completedMs,
+                    isRealNativeJni = false
                 )
             } else {
                 AgentModelResponse(
@@ -1008,7 +1064,12 @@ class RemoteReferenceAgentModelClient(
                     rawOutput = rawReply,
                     error = parsed.exceptionOrNull()?.message,
                     promptTokenEstimate = built.estimatedTokens,
-                    latencyMs = System.currentTimeMillis() - startMs
+                    latencyMs = completedMs - startMs,
+                    backendUsed = "remote-http-reference",
+                    generatedTokenCount = estimatedCompletionTokens,
+                    generationStartedAtMs = startMs,
+                    generationCompletedAtMs = completedMs,
+                    isRealNativeJni = false
                 )
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
