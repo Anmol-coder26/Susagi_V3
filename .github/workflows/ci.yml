@@ -98,11 +98,28 @@ jobs:
             exit 1
           fi
 
-      - name: Run JVM unit tests, Android Lint, Debug APK & AndroidTest APK build
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Configure CI-specific Gradle JVM memory from runner resources
+        run: |
+          free -m || true
+          echo "CPU cores: $(nproc)"
+          MEM_TOTAL_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
+          if [ "$MEM_TOTAL_MB" -ge 14000 ]; then
+            HEAP_ARGS="-Xmx3584m -XX:MaxMetaspaceSize=768m"
+          elif [ "$MEM_TOTAL_MB" -ge 6500 ]; then
+            HEAP_ARGS="-Xmx2816m -XX:MaxMetaspaceSize=640m"
+          else
+            HEAP_ARGS="-Xmx2048m -XX:MaxMetaspaceSize=512m"
+          fi
+          JVMARGS="$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          echo "CI_GRADLE_JVMARGS=$JVMARGS" >> "$GITHUB_ENV"
+          echo "CI_MAX_WORKERS=2" >> "$GITHUB_ENV"
+          echo "Selected MemTotal=${MEM_TOTAL_MB}MB -> max-workers=2 jvmargs=$JVMARGS"
+
+      - name: Stage 1 — Compile & run JVM unit tests (isolated Gradle JVM)
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace --max-workers="${{ env.CI_MAX_WORKERS }}" -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
 
       - name: Summarize JVM unit test counts & failures visibly
-        if: always()
+        if: always() && !cancelled()
         run: |
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
@@ -130,6 +147,15 @@ jobs:
           if tests == 0 or failures > 0 or errors > 0:
               sys.exit(1)
           PY
+
+      - name: Stage 2 — Run Android Lint (isolated Gradle JVM)
+        run: ./gradlew lintDebug --no-daemon --stacktrace --max-workers="${{ env.CI_MAX_WORKERS }}" -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+
+      - name: Stage 3 — Assemble & package Debug APK (isolated Gradle JVM)
+        run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers="${{ env.CI_MAX_WORKERS }}" -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+
+      - name: Stage 4 — Assemble & package Debug AndroidTest APK (isolated Gradle JVM)
+        run: ./gradlew assembleDebugAndroidTest --no-daemon --stacktrace --max-workers="${{ env.CI_MAX_WORKERS }}" -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
 
       - name: Inspect built Debug APK ABIs & merged manifest security invariants
         if: success()
