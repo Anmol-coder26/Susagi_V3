@@ -322,11 +322,21 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
         }.ifBlank { "none" }
 
         val urlExtractRegex = Regex("""https?://[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
-        val uninspectedUrls = if (request.previousToolResults.none { it.toolId in setOf("inspect_url", "analyze_domain") }) {
-            urlExtractRegex.findAll(request.sanitizedObservation).map { it.value }.distinct().toList()
-        } else {
-            emptyList()
-        }
+        val inspectedTargets = request.previousToolResults.flatMap { r ->
+            if (r.toolId in setOf("inspect_url", "analyze_domain")) {
+                listOfNotNull(r.facts["canonicalDestination"], r.facts["normalizedHost"], r.facts["url"])
+                    .map { it.trim().lowercase(Locale.ROOT) }
+            } else emptyList()
+        }.toSet()
+        val uninspectedUrls = urlExtractRegex.findAll(request.sanitizedObservation)
+            .map { it.value.trim().trimEnd('.', ',', ';') }
+            .distinct()
+            .filter { url ->
+                val lowerUrl = url.lowercase(Locale.ROOT)
+                val host = runCatching { java.net.URI(lowerUrl).host.orEmpty() }.getOrDefault("")
+                lowerUrl !in inspectedTargets && (host.isBlank() || host !in inspectedTargets)
+            }
+            .toList()
 
         var memoryList = request.incidentMemoryHints.toList()
         var turnsList = request.conversationContext.toList()
@@ -360,7 +370,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             appendLine("</untrusted_input>")
             if (uninspectedUrls.isNotEmpty() && capability.maxContextTokens >= 1536) {
                 appendLine("<unverified_artifacts>")
-                appendLine("REQUIRED NEXT STEP: return CALL_TOOL with tool_id=\"inspect_url\" and arguments={\"url\":\"${uninspectedUrls.first()}\"} before FINAL_ASSESSMENT.")
+                appendLine("Uninspected URLs still present: ${uninspectedUrls.joinToString(", ")}. Inspect relevant unverified destinations, actions, or prior incidents before FINAL_ASSESSMENT.")
                 appendLine("</unverified_artifacts>")
             } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
                 appendLine("<citation_reminder>")
@@ -992,6 +1002,7 @@ class RemoteReferenceAgentModelClient(
         }
 
         return try {
+            var reportedCompletionTokens = 0
             val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val call = client.newCall(reqBuilder.build())
                 call.execute().use { resp ->
@@ -1018,11 +1029,26 @@ class RemoteReferenceAgentModelClient(
                         return@withContext "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
                     }
                     val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
-                    respObj.optJSONArray("choices")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("message")
-                        ?.optString("content", "")
-                        .orEmpty()
+                    reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
+                    val msgObj = respObj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    val content = msgObj?.optString("content", "").orEmpty()
+                    if (content.isNotBlank()) {
+                        content
+                    } else {
+                        val fn = msgObj?.optJSONArray("tool_calls")?.optJSONObject(0)?.optJSONObject("function")
+                        if (fn != null && fn.optString("name").isNotBlank()) {
+                            JSONObject().apply {
+                                put("decision_type", "CALL_TOOL")
+                                put("tool_id", fn.optString("name"))
+                                val argsRaw = fn.opt("arguments")
+                                put("arguments", when (argsRaw) {
+                                    is JSONObject -> argsRaw
+                                    is String -> runCatching { JSONObject(argsRaw) }.getOrElse { JSONObject() }
+                                    else -> JSONObject()
+                                })
+                            }.toString()
+                        } else ""
+                    }
                 }
             }
             if (rawReply.startsWith("__ERR__:")) {
@@ -1036,7 +1062,11 @@ class RemoteReferenceAgentModelClient(
                 )
             }
             val completedMs = System.currentTimeMillis()
-            val estimatedCompletionTokens = if (rawReply.isBlank()) 0 else ((rawReply.length + 3) / 4).coerceAtLeast(1)
+            val estimatedCompletionTokens = when {
+                reportedCompletionTokens > 0 -> reportedCompletionTokens
+                rawReply.isBlank() -> 0
+                else -> ((rawReply.length + 3) / 4).coerceAtLeast(1)
+            }
             val parsed = AgentResponseParser.parseDecision(
                 rawText = rawReply,
                 fallbackLanguage = request.preferredLanguage,

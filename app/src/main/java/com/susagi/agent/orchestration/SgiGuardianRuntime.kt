@@ -522,6 +522,12 @@ object SgiGuardianRuntime {
         }
     }
 
+    fun hasActiveAgentModel(context: Context? = null): Boolean = synchronized(initLock) {
+        if (customModelClient != null && customModelClient!!.currentStatus() == InferenceStatus.READY) return true
+        val llama = sharedLlamaEngine ?: context?.applicationContext?.let { getLlamaEngine(it) }
+        llama?.canLazyInitialize() == true
+    }
+
     fun replaceModelClient(client: AgentModelClient?) {
         synchronized(initLock) {
             customModelClient = client

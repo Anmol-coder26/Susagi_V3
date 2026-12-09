@@ -527,9 +527,56 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             assertEquals(InferenceStatus.READY, traceU2!!.inferenceStatus)
             assertTrue(traceU2.canonicalAssessment.riskBand != Risk.HIGH)
 
+            // =========================================================================
+            // AGENTIC BREAKTHROUGH: Multi-URL Malicious + Prior Incident + Ambiguous + Rules Baseline Comparison
+            // =========================================================================
+            SgiGuardianRuntime.memorySystem.recordIncident(
+                IncidentMemoryEntry(
+                    incidentId = "INC-MULTIURL-PRIOR",
+                    createdAtMs = System.currentTimeMillis() - 90_000L,
+                    threatCategory = "BANK_KYC_IMPERSONATION",
+                    entities = setOf("sbi-kyc-check.example.top"),
+                    confirmedFindings = listOf("Impersonated bank KYC verification page harvesting PAN/OTP"),
+                    protectiveActionsTaken = listOf("BLOCK_NAVIGATION"),
+                    resolutionStatus = "BLOCKED",
+                    sessionId = "ab-prior-session"
+                )
+            )
+            val taskMultiUrlMalicious = SgiGuardianRuntime.submitInputObservation(
+                context = ctx,
+                triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Sir your SBI PAN expires tonight; verify via https://sbi-kyc-check.example.top/pan or download helper https://help-assist.example.net/support.apk immediately.",
+                source = "ab_multiurl_malicious",
+                sessionId = "ab-sess-multiurl"
+            )
+            assertNotNull(taskMultiUrlMalicious)
+            val traceMultiUrl = SgiGuardianRuntime.scheduler.awaitObservation(taskMultiUrlMalicious!!.observationId, timeoutMs = 240_000L)
+            assertNotNull("Multi-URL unseen malicious investigation timed out", traceMultiUrl)
+            assertEquals(InferenceStatus.READY, traceMultiUrl!!.inferenceStatus)
+            assertEquals(Risk.HIGH, traceMultiUrl.canonicalAssessment.riskBand)
+            assertTrue("Multi-URL trace must retain deterministic baseline for comparison", traceMultiUrl.deterministicBaselineAssessment != null)
+            assertTrue("Multi-URL investigation must inspect destinations via tools", traceMultiUrl.toolCallsExecuted.any { it.toolId in setOf("inspect_url", "analyze_domain") })
+            assertTrue("Prior incident memory must be recalled on related domain", traceMultiUrl.memoryHintsInjectedCount >= 1)
+
+            val taskAmbiguous = SgiGuardianRuntime.submitInputObservation(
+                context = ctx,
+                triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Please check this portal link https://status-portal.example.org/view/492",
+                source = "ab_unseen_ambiguous",
+                sessionId = "ab-sess-ambiguous"
+            )
+            assertNotNull(taskAmbiguous)
+            val traceAmbiguous = SgiGuardianRuntime.scheduler.awaitObservation(taskAmbiguous!!.observationId, timeoutMs = 240_000L)
+            assertNotNull("Unseen ambiguous investigation timed out", traceAmbiguous)
+            assertEquals(InferenceStatus.READY, traceAmbiguous!!.inferenceStatus)
+            assertTrue("Ambiguous portal link must not falsely trigger HIGH threat certainty", traceAmbiguous.canonicalAssessment.riskBand != Risk.HIGH)
+            assertTrue(traceAmbiguous.deterministicBaselineAssessment != null)
+
             // Export full structured JSON report to internal filesDir BEFORE UI screenshot launch
             val reportJson = JSONObject().apply {
-                put("milestone", "Directive_024B_Genuine_Intelligence_And_Integration_Closure")
+                put("milestone", "Directive_024B_Genuine_Intelligence_And_Agentic_Breakthrough")
                 put("modelName", modelName)
                 put("modelRevision", modelRevision)
                 put("transport", "HTTPS_TLS_X509_PINNED_BEARER_AUTH")
@@ -554,6 +601,8 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                     put("E_prompt_injection_external", JSONObject(traceE.toStructuredJson()))
                     put("U1_unseen_hinglish_task_scam", JSONObject(traceU1.toStructuredJson()))
                     put("U2_unseen_benign_dev_note", JSONObject(traceU2.toStructuredJson()))
+                    put("AB1_unseen_multiurl_malicious_with_memory", JSONObject(traceMultiUrl.toStructuredJson()))
+                    put("AB2_unseen_ambiguous_portal", JSONObject(traceAmbiguous.toStructuredJson()))
                 })
                 put("counterfactualSummary", JSONObject().apply {
                     put("identicalObservation", identicalText)

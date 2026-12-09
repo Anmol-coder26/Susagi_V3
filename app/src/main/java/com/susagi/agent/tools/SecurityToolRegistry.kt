@@ -627,8 +627,12 @@ class SecurityToolRegistry(
             "retrieve_related_incidents" -> {
                 val query = call.arguments["query"].orEmpty()
                 val resp = router.execute(SecurityToolName.QUERY_INCIDENT_HISTORY, query)
-                val queryEntities = Regex("""[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+|\b[a-z0-9-]+\.(?:net|org|com|in|xyz|apk)\b""", RegexOption.IGNORE_CASE)
-                    .findAll(query).map { it.value.lowercase(Locale.ROOT) }.toSet() + setOf(query.trim().lowercase(Locale.ROOT))
+                val urlHosts = Regex("""https?://([^\s/]+)""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.groupValues[1].lowercase(Locale.ROOT) }.toSet()
+                val rawTokens = Regex("""[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+|\b[a-z0-9._-]+\.(?:net|org|com|in|xyz|apk|top|click|link)\b""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.value.lowercase(Locale.ROOT) }.toSet()
+                val wordTokens = query.lowercase(Locale.ROOT).split(Regex("""[^a-z0-9._@-]+""")).filter { it.length >= 4 }.toSet()
+                val queryEntities = (urlHosts + rawTokens + wordTokens + setOf(query.trim().lowercase(Locale.ROOT))).filter { it.isNotBlank() }.toSet()
                 val memMatches = memorySystem?.retrieveAuthorizedRelatedIncidents(
                     queryEntities = queryEntities.filter { it.isNotBlank() }.toSet(),
                     queryCategory = query.trim(),

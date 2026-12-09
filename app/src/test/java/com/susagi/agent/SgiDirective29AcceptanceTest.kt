@@ -224,6 +224,52 @@ class SgiDirective29AcceptanceTest {
         val jsonRoot = JSONObject(jniTrace.toStructuredJson())
         assertTrue(jsonRoot.has("perRequestInferenceTelemetry"))
         assertTrue(jsonRoot.getJSONObject("perRequestInferenceTelemetry").getBoolean("nativeExecutionVerifiedForRequest"))
+        assertNotNull(jniTrace.deterministicBaselineAssessment)
+        assertTrue(jsonRoot.has("deterministicBaseline"))
+
+        // Verify multi-URL prompt surfaces ALL uninspected URLs and bare-host incident memory lookup works
+        SgiGuardianRuntime.memorySystem.recordIncident(
+            com.susagi.agent.memory.IncidentMemoryEntry(
+                incidentId = "INC-BARE-HOST",
+                createdAtMs = System.currentTimeMillis() - 10_000L,
+                threatCategory = "BANK_KYC_IMPERSONATION",
+                entities = setOf("sbi-kyc-check.example.top"),
+                confirmedFindings = listOf("Prior spoofed SBI KYC domain"),
+                protectiveActionsTaken = listOf("BLOCK_NAVIGATION"),
+                resolutionStatus = "BLOCKED",
+                sessionId = "prior-sess"
+            )
+        )
+        val recalled = com.susagi.agent.tools.SecurityToolRegistry(memorySystem = SgiGuardianRuntime.memorySystem)
+            .execute(ToolCall("t-mem", "retrieve_related_incidents", mapOf("query" to "sbi-kyc-check.example.top")), 0)
+        assertEquals("1", recalled.facts["authorizedMemoryMatchCount"])
+        val multiPrompt = com.susagi.agent.contracts.AgentPromptConstructor.buildStructuredAgentPrompt(
+            AgentModelRequest(
+                sessionId = "multi-url",
+                iteration = 1,
+                remainingStepBudget = 4,
+                remainingToolCallBudget = 5,
+                inputChannel = CanonicalInputType.MESSAGE,
+                sanitizedObservation = "Check https://first-link.example.org/a and https://second-link.example.net/b",
+                conversationContext = emptyList(),
+                availableTools = emptyList(),
+                registeredEvidence = emptyList(),
+                previousToolResults = listOf(
+                    com.susagi.agent.contracts.ToolResult(
+                        callId = "c1",
+                        toolId = "inspect_url",
+                        succeeded = true,
+                        status = com.susagi.agent.contracts.ToolResultStatus.CONFIRMED_OBSERVATION,
+                        facts = mapOf("canonicalDestination" to "https://first-link.example.org/a")
+                    )
+                ),
+                incidentMemoryHints = emptyList()
+            ),
+            ModelCapability("test", "1", ModelChatTemplate.QWEN2_CHATML, true, true, 2048, "test")
+        )
+        val unverifiedBlock = multiPrompt.userPayload.substringAfter("<unverified_artifacts>").substringBefore("</unverified_artifacts>")
+        assertFalse(unverifiedBlock.contains("https://first-link.example.org/a"))
+        assertTrue(unverifiedBlock.contains("https://second-link.example.net/b"))
         SgiGuardianRuntime.releaseResources()
     }
 }

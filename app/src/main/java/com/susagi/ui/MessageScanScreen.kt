@@ -98,6 +98,12 @@ fun MessageScanScreen(
         asyncUpdate = null
         isAnalyzing = true
         scope.launch {
+            val explicitAuth = com.susagi.agent.orchestration.SgiGuardianRuntime.resolveTrustedAuthorization(
+                context = context,
+                sessionId = sgiSessionId,
+                isCallObservation = false,
+                explicitSubmissionByUser = true
+            )
             val handle = com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
                 context = context,
                 moduleKey = "message_shield",
@@ -106,7 +112,8 @@ fun MessageScanScreen(
                 rawContent = text,
                 source = "user_manual_scan",
                 sessionId = sgiSessionId,
-                language = "en"
+                language = "en",
+                authorizationContext = explicitAuth
             )
             immediateSnapshot = handle.immediate
             val res = AstraSecurityBridge.assessMessage(text)
@@ -437,6 +444,49 @@ fun MessageScanScreen(
                                         "L3=${upd.layer3LatencyMs}ms status=${upd.mergeStatus.name} modelInfluenced=${upd.modelInfluencedOutcome}"
                                     } ?: if (snap.layer3Scheduled) "L3 async SGI investigation running..." else "L3 skipped (user submission/consent check)"
                                     Text(text = l3Text, color = GxTextMid, fontSize = 11.sp)
+                                    asyncUpdate?.trace?.let { trace ->
+                                        val base = trace.deterministicBaselineAssessment
+                                        if (base != null) {
+                                            Text(
+                                                text = "Baseline vs Agent: Rules=${base.riskBand.name} -> Agent=${trace.canonicalAssessment.riskBand.name} (${trace.aiModelUsed})",
+                                                color = GxTextHi,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        if (trace.iterationDecisions.isNotEmpty()) {
+                                            Text(
+                                                text = "Timeline: " + trace.iterationDecisions.joinToString(" -> ") { d ->
+                                                    "${d.iteration}:${d.toolId ?: d.decisionType.name}"
+                                                },
+                                                color = GxTextMid,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        if (trace.toolCallsExecuted.isNotEmpty()) {
+                                            Text(
+                                                text = "Tools: " + trace.toolCallsExecuted.zip(trace.toolResults).joinToString("; ") { (c, r) ->
+                                                    "${c.toolId}=${r.observedRiskBand?.name ?: r.status.name}"
+                                                },
+                                                color = GxTextMid,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        if (trace.memoryHintsUsed.isNotEmpty()) {
+                                            Text(
+                                                text = "Prior Incidents Recalled: ${trace.memoryHintsUsed.first().take(120)}",
+                                                color = GxWarning,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        trace.destinationRecords.firstOrNull()?.let { dRec ->
+                                            Text(
+                                                text = "Protective Action: ${dRec.state.name} (${dRec.authorization.reason})",
+                                                color = GxTextLo,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
                                     if (snap.correlatedHints.isNotEmpty()) {
                                         Text(
                                             text = "Cross-Channel Memory: ${snap.correlatedHints.first()}",

@@ -200,7 +200,8 @@ data class AgentExecutionTrace(
     val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
     val researchModeExperimental: Boolean = false,
     val modelInfluencedOutcome: Boolean = false,
-    val inferenceTelemetry: PerRequestInferenceTelemetry? = null
+    val inferenceTelemetry: PerRequestInferenceTelemetry? = null,
+    val deterministicBaselineAssessment: CanonicalSecurityAssessment? = null
 ) {
     /**
      * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
@@ -289,6 +290,13 @@ data class AgentExecutionTrace(
             "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}:${it.failureReason ?: "OK"}"
         } ?: destinationRecords.firstOrNull()?.state?.name ?: "NONE")
         root.put("memoryHintsUsed", org.json.JSONArray(memoryHintsUsed))
+        deterministicBaselineAssessment?.let { base ->
+            root.put("deterministicBaseline", org.json.JSONObject().apply {
+                put("riskBand", base.riskBand.name)
+                put("threatCategory", base.threatCategory)
+                put("evidenceCount", base.detectedEvidence.size)
+            })
+        }
         inferenceTelemetry?.let { tel ->
             root.put("perRequestInferenceTelemetry", org.json.JSONObject().apply {
                 put("investigationId", tel.investigationId)
@@ -428,6 +436,10 @@ class GuardianAgentOrchestrator(
 
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
         val discoveredVpasInitial = extractUniqueVpas(observation)
+        val bareDomainsInitial = Regex("""\b[a-z0-9._-]+\.(?:com|in|org|net|top|xyz|info|click|link)\b""", RegexOption.IGNORE_CASE)
+            .findAll(observation.rawContent).map { it.value.lowercase(Locale.ROOT) }.toList()
+        val nonGenericSource = observation.source.trim().lowercase(Locale.ROOT)
+            .takeIf { it.isNotBlank() && it !in setOf("user_shared", "user_manual_scan", "assistant_analyze_message", "assistant_inspect_url", "diagnostics_synthetic") }
         val queryEntities = buildSet {
             discoveredUrlsInitial.forEach { dest ->
                 runCatching { URI(if ("://" in dest) dest else "https://$dest").host?.lowercase(Locale.ROOT) }
@@ -436,7 +448,9 @@ class GuardianAgentOrchestrator(
                     ?.let { add(it) }
                 add(dest.lowercase(Locale.ROOT))
             }
+            bareDomainsInitial.forEach { add(it) }
             discoveredVpasInitial.forEach { add(it.lowercase(Locale.ROOT)) }
+            nonGenericSource?.let { add(it) }
         }
         val fastCategory = fastResult.facts["threatCategory"].orEmpty()
         val hintBudgetChars = (modelClient.capability.maxContextTokens * 2).coerceIn(240, 1400)
@@ -723,10 +737,19 @@ class GuardianAgentOrchestrator(
                     }
 
                     AgentDecisionType.FINAL_ASSESSMENT -> {
-                        val uninspectedHttpUrls = discoveredUrlsInitial.filter { it.startsWith("http", ignoreCase = true) }
+                        val inspectedDests = results.flatMap { r ->
+                            if (r.toolId in setOf("inspect_url", "analyze_domain")) {
+                                listOfNotNull(r.facts["canonicalDestination"], r.facts["normalizedHost"], r.facts["url"])
+                                    .map { it.trim().lowercase(Locale.ROOT) }
+                            } else emptyList()
+                        }.toSet()
+                        val uninspectedHttpUrls = discoveredUrlsInitial.filter { u ->
+                            u.startsWith("http", ignoreCase = true) &&
+                                u.lowercase(Locale.ROOT) !in inspectedDests &&
+                                runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().let { h -> h.isNullOrBlank() || h !in inspectedDests }
+                        }
                         if (modelClient.capability.originClassification == com.susagi.agent.contracts.ModelOriginClassification.REMOTE_REFERENCE &&
                             uninspectedHttpUrls.isNotEmpty() &&
-                            callsExecuted.none { it.toolId in setOf("inspect_url", "analyze_domain") } &&
                             reflectionRetries < config.maxReflectionCorrections &&
                             iteration < config.maxIterations
                         ) {
@@ -1204,7 +1227,10 @@ class GuardianAgentOrchestrator(
             timestampMs = observation.timestampMs
         )
 
-        val storedEntities = (listOfNotNull(extractedDom, primaryVpa) + discoveredVpasInitial).map { it.lowercase(Locale.ROOT) }.toSet()
+        val storedEntities = (listOfNotNull(extractedDom, primaryVpa, nonGenericSource) + bareDomainsInitial + discoveredVpasInitial)
+            .map { it.lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toSet()
         if ((topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) &&
             observation.authorizationContext.retainIncidentEvidenceAllowed
         ) {
@@ -1321,7 +1347,8 @@ class GuardianAgentOrchestrator(
             iterationDecisions = iterationDecisions.toList(),
             researchModeExperimental = observation.authorizationContext.researchModeExperimental,
             modelInfluencedOutcome = modelInfluenced,
-            inferenceTelemetry = telemetry
+            inferenceTelemetry = telemetry,
+            deterministicBaselineAssessment = baseTopAssessment
         )
     }
 

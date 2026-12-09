@@ -172,8 +172,22 @@ class SgiMemorySystem(
                 if (!includeCrossSessionSharedIncidents && rec.sessionId != null && currentSessionId != null && rec.sessionId != currentSessionId) {
                     false
                 } else {
-                    (normEntities.isNotEmpty() && (rec.entities intersect normEntities).isNotEmpty()) ||
-                        (queryCategory.isNotBlank() && rec.threatCategory.equals(queryCategory, ignoreCase = true))
+                    val entityMatch = normEntities.isNotEmpty() && (
+                        (rec.entities intersect normEntities).isNotEmpty() ||
+                            rec.entities.any { ent ->
+                                normEntities.any { q ->
+                                    q.length >= 5 && (ent.contains(q) || q.contains(ent))
+                                }
+                            }
+                        )
+                    val categoryMatch = queryCategory.isNotBlank() && (
+                        rec.threatCategory.equals(queryCategory, ignoreCase = true) ||
+                            (queryCategory.length >= 4 && (
+                                rec.threatCategory.contains(queryCategory, ignoreCase = true) ||
+                                    queryCategory.contains(rec.threatCategory, ignoreCase = true)
+                                ))
+                        )
+                    entityMatch || categoryMatch
                 }
             }
             .take(5)
