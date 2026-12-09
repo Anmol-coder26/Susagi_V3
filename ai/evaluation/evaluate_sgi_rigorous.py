@@ -266,7 +266,7 @@ def run_model_episode(
     tok: Any,
     row: dict[str, Any],
     sys_prompt: str,
-    max_turns: int = 3,
+    max_turns: int = 5,
 ) -> dict[str, Any]:
     raw_turns = [m["content"] for m in row["messages"]]
     obs = "\n".join(f"[Turn {i+1}] {t}" for i, t in enumerate(raw_turns)) if len(raw_turns) > 1 or str(row.get("schema_version", "")).startswith("2") else raw_turns[0]
@@ -326,7 +326,7 @@ def run_model_episode(
             exec_cnt += 1
 
         msgs.append({"role": "assistant", "content": raw})
-        follow = "Continue investigation or produce final grounded JSON." if turn < max_turns - 2 else "Provide normalized FINAL_ASSESSMENT or ABSTAIN JSON now."
+        follow = "Continue investigation or produce final grounded JSON." if turn < max_turns - 1 else "Provide normalized FINAL_ASSESSMENT or ABSTAIN JSON now."
         msgs.append({"role": "user", "content": f"TOOL_RESPONSE: {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
 
     return {
@@ -353,7 +353,7 @@ def main() -> None:
 
     v2_test = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2" / "test.jsonl")
     v2_adv = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2" / "adversarial_eval.jsonl")
-    v21_test_full = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1" / "test.jsonl")
+    v21_test_full = cm.load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v2_1_harsh" / "test.jsonl")
     v21_test = v21_test_full[: args.v21_limit] if args.v21_limit > 0 else v21_test_full
 
     report: dict[str, Any] = {

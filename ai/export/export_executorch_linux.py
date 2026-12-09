@@ -22,6 +22,7 @@ def main() -> None:
     parser.add_argument("--merged-dir", required=True, help="Path to merged FP16 HF directory")
     parser.add_argument("--out-dir", required=True, help="Destination directory for model.pte and assets")
     parser.add_argument("--max-seq-len", type=int, default=1024)
+    parser.add_argument("--qlinear", default="8w", choices=["8w", "8da4w", "4w"], help="Quantization recipe (8w verified lossless; verify 8da4w per-model)")
     args = parser.parse_args()
 
     try:
@@ -54,9 +55,9 @@ def main() -> None:
         "--use_custom_sdpa",
         "--use_custom_kv_cache",
         "--qlinear",
-        "8da4w",
+        args.qlinear,
         "--qlinear_group_size",
-        "32",
+        "0" if args.qlinear == "8w" else "32",
         "--qembedding",
         "8w",
         "--max_seq_len",
@@ -75,6 +76,32 @@ def main() -> None:
     magic = head[4:8].decode("ascii", errors="replace")
     rt = Runtime.get()
     prog = rt.load_program(str(out_pte))
+    methods = list(prog.method_names)
+
+    # Multi-turn token generation smoke check via ExecuTorch native C++ runtime when forward method is present
+    multiturn_probe: dict[str, object] = {"executed": False}
+    if "forward" in methods:
+        try:
+            import torch
+            from transformers import AutoTokenizer
+
+            tok = AutoTokenizer.from_pretrained(str(merged_dir))
+            fwd = prog.load_method("forward")
+            turn1 = tok.apply_chat_template(
+                [{"role": "user", "content": "Verify https://sbi-kyc.example.net"}],
+                tokenize=True,
+                add_generation_prompt=True,
+            )[:16]
+            turn2 = turn1 + [tok.eos_token_id or 0] + tok.encode("TOOL_RESPONSE: SUSPICIOUS_INDICATOR")[:16]
+            out1 = fwd.execute([torch.tensor([turn1], dtype=torch.long), torch.tensor([len(turn1) - 1], dtype=torch.long)])
+            out2 = fwd.execute([torch.tensor([turn2], dtype=torch.long), torch.tensor([len(turn2) - 1], dtype=torch.long)])
+            multiturn_probe = {
+                "executed": True,
+                "turn1_logits_shape": list(out1[0].shape) if out1 else [],
+                "turn2_continuation_logits_shape": list(out2[0].shape) if out2 else [],
+            }
+        except Exception as probe_exc:
+            multiturn_probe = {"executed": False, "error": f"{type(probe_exc).__name__}: {probe_exc}"}
 
     sha256 = hashlib.sha256(out_pte.read_bytes()).hexdigest()
     print(
@@ -88,7 +115,8 @@ def main() -> None:
                 "size_bytes": out_pte.stat().st_size,
                 "sha256": sha256,
                 "has_et12_header": magic == "ET12",
-                "runtime_methods": list(prog.method_names),
+                "runtime_methods": methods,
+                "multiturn_native_continuation_probe": multiturn_probe,
             },
             indent=2,
         )

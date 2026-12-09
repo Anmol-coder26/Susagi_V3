@@ -51,20 +51,16 @@ class ExportManifestTests(unittest.TestCase):
 
     def test_handover_manifest_v1_and_24case_8da4w_eval(self) -> None:
         handover = json.loads((REPO_ROOT / "ai" / "reports" / "sgi_model_handover_manifest_v1.json").read_text(encoding="utf-8"))
-        cand = handover["recommended_primary_candidate"]
-        required_handover = {
-            "model_id", "base_model_revision", "adapter_revision", "dataset_fingerprint",
-            "tokenizer_revision", "chat_template", "tool_call_format", "quantization",
-            "target_runtime", "runtime_version", "target_abi", "context_limit",
-            "expected_memory_mb", "artifact_size_bytes", "artifact_sha256", "license",
-            "approved_artifact_location", "evaluation_report",
-        }
-        self.assertEqual(required_handover - set(cand.keys()), set())
-        self.assertEqual(cand["target_runtime"], "executorch-android-1.5.1")
-        self.assertEqual(cand["runtime_version"], "1.5.1")
-        self.assertEqual(len(cand["artifact_sha256"]), 64)
-        self.assertTrue(cand["deployment_status"].startswith("REJECTED"))
-        qeval = json.loads((REPO_ROOT / cand["evaluation_report"]).read_text(encoding="utf-8"))
+        # Rejected/incomplete 0.5B models must NEVER appear as recommended_primary_candidate
+        self.assertIsNone(handover["recommended_primary_candidate"])
+        self.assertTrue(handover["deployment_status"].startswith("REJECTED"))
+        self.assertEqual(handover["pending_cloud_target_contract"]["target_runtime"], "executorch-android-1.5.1")
+        self.assertEqual(handover["pending_cloud_target_contract"]["status"], "EXPORT_INCOMPLETE")
+        self.assertGreaterEqual(len(handover["rejected_candidates"]), 2)
+        self.assertTrue(all(c["status"] == "REJECTED" for c in handover["rejected_candidates"]))
+        self.assertEqual(handover["research_reference_candidates"][0]["status"], "RESEARCH_REFERENCE")
+        self.assertEqual(handover["verified_rollback_baseline"]["status"], "VALIDATED_DEPLOYMENT_CANDIDATE")
+        qeval = json.loads((REPO_ROOT / "ai" / "reports" / "quantized_8da4w_24case_eval.json").read_text(encoding="utf-8"))
         self.assertGreaterEqual(qeval["case_count"], 24)
         self.assertEqual(qeval["size_comparison"]["size_reduction_pct"], 28.31)
 

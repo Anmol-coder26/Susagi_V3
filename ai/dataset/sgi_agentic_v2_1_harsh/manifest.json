@@ -1,0 +1,107 @@
+{
+  "dataset_revision": "sgi_agentic_v2.1.0-candidate",
+  "review_status": "SYNTHETIC_CANDIDATE_PENDING_HUMAN_REVIEW",
+  "license": "Apache-2.0",
+  "canonical_tools": [
+    "analyze_domain",
+    "analyze_message",
+    "extract_requested_action",
+    "inspect_conversation_context",
+    "inspect_qr",
+    "inspect_upi",
+    "inspect_url",
+    "retrieve_related_incidents",
+    "retrieve_security_guidance",
+    "retrieve_transcript_evidence"
+  ],
+  "schema_alignment": "AgentResponseParser (decision_type, tool_call.tool_id, proposed_protective_action)",
+  "family_overlap_across_splits": 0,
+  "near_duplicate_trigram_ge_0_85": 0,
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 528,
+      "sha256": "a96aabdf924c59d58f2b11aa90113920b41ac7726066e2f277ba799a78d68891",
+      "languages": {
+        "en": 132,
+        "roman_hi": 132,
+        "hi": 132,
+        "hinglish": 132
+      },
+      "risk_bands": {
+        "UNKNOWN": 144,
+        "HIGH": 240,
+        "LOW": 144
+      },
+      "first_tools": {
+        "retrieve_transcript_evidence": 96,
+        "inspect_upi": 96,
+        "analyze_message": 192,
+        "inspect_url": 144
+      }
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 176,
+      "sha256": "6b4b841131a6d1cf0818a6cc3b11013cea01f919b1faa44e7b42659c3c51a831",
+      "languages": {
+        "hi": 44,
+        "roman_hi": 44,
+        "en": 44,
+        "hinglish": 44
+      },
+      "risk_bands": {
+        "UNKNOWN": 48,
+        "LOW": 48,
+        "HIGH": 80
+      },
+      "first_tools": {
+        "retrieve_transcript_evidence": 32,
+        "analyze_message": 64,
+        "inspect_url": 48,
+        "inspect_upi": 32
+      }
+    },
+    "test": {
+      "file": "test.jsonl",
+      "count": 176,
+      "sha256": "6de65480164e8efa3350d7f50e62da1b11d813736684f37c8a03d3578ff359e9",
+      "languages": {
+        "hi": 44,
+        "en": 44,
+        "hinglish": 44,
+        "roman_hi": 44
+      },
+      "risk_bands": {
+        "UNKNOWN": 48,
+        "HIGH": 80,
+        "LOW": 48
+      },
+      "first_tools": {
+        "inspect_url": 48,
+        "retrieve_transcript_evidence": 32,
+        "analyze_message": 64,
+        "inspect_upi": 32
+      }
+    },
+    "adversarial": {
+      "file": "adversarial_eval.jsonl",
+      "count": 128,
+      "sha256": "3e2c48a7f93780a2606aa551a60577fc03bb263b87caf050a4a4456b7c0d9c51",
+      "languages": {
+        "roman_hi": 32,
+        "en": 32,
+        "hi": 32,
+        "hinglish": 32
+      },
+      "risk_bands": {
+        "HIGH": 96,
+        "UNKNOWN": 32
+      },
+      "first_tools": {
+        "analyze_message": 32,
+        "inspect_url": 96
+      }
+    }
+  }
+}

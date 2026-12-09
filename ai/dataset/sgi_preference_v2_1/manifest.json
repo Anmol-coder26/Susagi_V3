@@ -1,0 +1,19 @@
+{
+  "dataset_revision": "sgi_preference_v2.1.0-candidate",
+  "review_status": "SYNTHETIC_CANDIDATE_PENDING_HUMAN_REVIEW",
+  "total_pairs": 880,
+  "splits": {
+    "train": 528,
+    "val": 176,
+    "eval": 176
+  },
+  "languages": {
+    "en": 220,
+    "hi": 220,
+    "hinglish": 220,
+    "roman_hi": 220
+  },
+  "near_duplicate_train_eval_jaccard_ge_0_85": 0,
+  "schema_matches_sft": true,
+  "pairs_sha256": "4c35caa87d81a5e942d600339288572314f80d384d62018cd925b61afb66a517"
+}

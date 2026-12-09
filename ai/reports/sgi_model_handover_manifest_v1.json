@@ -22,10 +22,47 @@
     "artifact_sha256": "PENDING_ACTUAL_LINUX_PTE_EXPORT",
     "license": "apache-2.0",
     "approved_artifact_location": "PENDING_LINUX_CI_EXECUTORCH_151_PTE_BUILD",
+    "ci_export_workflow": ".github/workflows/linux-executorch-export.yml",
     "evaluation_report": "ai/reports/sgi_rigorous_eval_report.json",
     "status": "EXPORT_INCOMPLETE"
   },
   "research_reference_candidates": [
+    {
+      "id": "qwen2.5-1.5b-qlora-v31-recovered-v2",
+      "status": "RESEARCH_REFERENCE",
+      "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+      "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+      "adapter_revision": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2",
+      "dataset_fingerprint": "bced668a3af6d8135f10fc2b4a1851e6e867f02122229d1f1da4b9ea2b46cb2d",
+      "dataset_revision": "sgi_agentic_v3.1.0-consolidated",
+      "measured_peak_vram_mb": {
+        "train_torch_max_allocated_mb": 3867.53,
+        "eval_torch_max_allocated_mb": 1277.0,
+        "remote_server_allocated_mb": 1150.4
+      },
+      "metrics_qual_16_heldout": {
+        "final_eval_loss": 0.00887,
+        "three_class_accuracy": 1.0,
+        "three_class_macro_f1": 1.0,
+        "high_recall": 1.0,
+        "low_recall": 1.0,
+        "abstention_recall": 1.0,
+        "benign_fpr": 0.0,
+        "valid_arg_schema_rate": 1.0,
+        "multistep_completion_rate": 0.8333,
+        "structured_json_validity": 1.0
+      },
+      "metrics_same8_iterative": {
+        "risk_exact": "8/8",
+        "episodes_with_at_least_1_tool": "8/8",
+        "episodes_with_multistep_tools_ge_2": "5/8",
+        "total_rejected_tool_calls": 0
+      },
+      "evaluation_report": "ai/reports/qwen25_15b_v31_recovery_v2_report.json",
+      "comparison_report": "ai/reports/qwen25_15b_identical_qual_comparison.json",
+      "remote_inference_smoke": "ai/reports/reference_inference_smoke_report.json",
+      "notes": "80-step v3.1 QLoRA + 40-step uniform-prompt polish recovery; solves UNKNOWN collapse and achieves genuine multi-turn stopping and tool calling. Research reference only until full 80/256-split eval, cloud DPO alignment, and Linux ExecuTorch 1.5.1 .pte export."
+    },
     {
       "id": "qwen2.5-0.5b-qlora-sgi-v2-sft",
       "status": "RESEARCH_REFERENCE",
@@ -105,6 +142,12 @@
     "sgi_agentic_v2_train_sha256": "19c6e20436e1c807527422c5e692ebcc5a68ff81222e58585992437118a81e0d",
     "sgi_agentic_v2_1_train_sha256": "a96aabdf924c59d58f2b11aa90113920b41ac7726066e2f277ba799a78d68891",
     "sgi_agentic_v2_1_test_sha256": "6de65480164e8efa3350d7f50e62da1b11d813736684f37c8a03d3578ff359e9",
-    "sgi_preference_v2_1_pairs_sha256": "4c35caa87d81a5e942d600339288572314f80d384d62018cd925b61afb66a517"
+    "sgi_preference_v2_1_pairs_sha256": "4c35caa87d81a5e942d600339288572314f80d384d62018cd925b61afb66a517",
+    "sgi_agentic_v3_1_train_sha256": "bced668a3af6d8135f10fc2b4a1851e6e867f02122229d1f1da4b9ea2b46cb2d",
+    "sgi_agentic_v3_1_val_sha256": "c68c34e67fe70341ff0fcbcc8380d8564c9a4e3d8b24a978271507cefef86af1",
+    "sgi_agentic_v3_1_test_sha256": "e136ba0d9633d7b38e0a508796430fb8465dd35e95cda18aa5aae7fc4cd3994f",
+    "sgi_agentic_v3_1_qualification_sha256": "09870382c8862773604cceb16db3d3921e704b8a59cac25117dd7fc3977c272f",
+    "sgi_agentic_v3_1_adversarial_sha256": "28f96a4d0a1358e49405afa9db0363f1bbe9a540b97c132a0b914b3a7453e445",
+    "qwen3_feasibility_baseline_report": "ai/reports/qwen3_feasibility_baseline_report.json"
   }
 }

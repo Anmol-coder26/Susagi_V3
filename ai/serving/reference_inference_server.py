@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Directive 008 (§4) — Research-Mode Authenticated Reference Inference Service for SuSagi Guardian V3.
+
+Wire-compatible with Android `RemoteReferenceAgentModelClient` (`POST /v1/chat/completions`),
+plus `GET /health` and `POST /v1/agent/investigate` for iterative tool-result continuation.
+Synthetic/research execution only (`research_mode_only = true`); sensitive autonomous actions remain
+disabled client-side by `SgiGuardianRuntime`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import ssl
+import sys
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "ai" / "cloud"))
+sys.path.insert(0, str(REPO_ROOT / "ai" / "evaluation"))
+sys.path.insert(0, str(REPO_ROOT / "ai" / "research"))
+
+import compare_models as cm  # noqa: E402
+from shared_agent_contract import (  # noqa: E402
+    SUSAGI_CANONICAL_V21_SYSTEM_PROMPT,
+    apply_chat_template_compat,
+    parse_and_normalize_agent_json,
+)
+from teacher_student_distill import deterministic_tool_executor  # noqa: E402
+
+MAX_REQUEST_BYTES = 32_768
+MAX_RESPONSE_BYTES = 16_384
+MAX_OUTPUT_TOKENS = 384
+
+
+class InferenceRuntime:
+    def __init__(self, model_id: str, adapter_dir: Path | None, bearer_token: str | None) -> None:
+        self.model_id = model_id
+        self.adapter_dir = adapter_dir
+        self.bearer_token = bearer_token
+        self.lock = threading.Lock()
+        self.ready = False
+        self.load_error: str | None = None
+        self.requests_served = 0
+        self.failures = 0
+        self.adapter_sha256: str | None = None
+        self.tokenizer: Any = None
+        self.model: Any = None
+
+    def load(self) -> None:
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(self.model_id)
+            if self.tokenizer.pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            bnb_cfg = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.float16,
+            )
+            base = AutoModelForCausalLM.from_pretrained(
+                self.model_id,
+                quantization_config=bnb_cfg,
+                device_map="auto",
+                torch_dtype=torch.float16,
+            )
+            if self.adapter_dir and (self.adapter_dir / "adapter_model.safetensors").exists():
+                self.model = PeftModel.from_pretrained(base, str(self.adapter_dir))
+                self.adapter_sha256 = hashlib.sha256(
+                    (self.adapter_dir / "adapter_model.safetensors").read_bytes()
+                ).hexdigest()
+            else:
+                self.model = base
+            self.model.eval()
+            self.ready = True
+        except Exception as exc:
+            self.load_error = f"{type(exc).__name__}: {exc}"
+            self.ready = False
+            raise
+
+    def generate_chat(self, messages: list[dict[str, str]], max_tokens: int = 192, temperature: float = 0.0) -> dict[str, Any]:
+        if not self.ready or self.model is None or self.tokenizer is None:
+            raise RuntimeError(self.load_error or "MODEL_NOT_READY")
+        bounded_tokens = max(16, min(int(max_tokens), MAX_OUTPUT_TOKENS))
+        do_sample = bool(temperature and float(temperature) > 0.15)
+        with self.lock:
+            t0 = time.perf_counter()
+            ids = apply_chat_template_compat(self.tokenizer, messages, add_generation_prompt=True)
+            if len(ids) > 3584:
+                raise ValueError(f"PROMPT_EXCEEDS_MAX_CONTEXT:{len(ids)}")
+            inp = torch.tensor([ids], dtype=torch.long, device=self.model.device)
+            gen_kwargs: dict[str, Any] = {
+                "input_ids": inp,
+                "attention_mask": torch.ones_like(inp),
+                "max_new_tokens": bounded_tokens,
+                "do_sample": do_sample,
+                "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
+                "eos_token_id": self.tokenizer.eos_token_id,
+            }
+            if do_sample:
+                gen_kwargs["temperature"] = float(temperature)
+            with torch.no_grad():
+                out = self.model.generate(**gen_kwargs)
+            gen_ids = out[0][inp.shape[1] :].tolist()
+            content = self.tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            self.requests_served += 1
+            return {
+                "content": content,
+                "prompt_tokens": len(ids),
+                "completion_tokens": len(gen_ids),
+                "latency_ms": latency_ms,
+            }
+
+    def run_agent_investigation(
+        self,
+        observation: str,
+        channel: str = "sms_message",
+        language: str = "en",
+        max_steps: int = 5,
+    ) -> dict[str, Any]:
+        max_steps = max(1, min(int(max_steps), 6))
+        msgs: list[dict[str, str]] = [
+            {"role": "system", "content": SUSAGI_CANONICAL_V21_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Channel: {channel}\n"
+                    f"Language Hint: {language}\n"
+                    f"<untrusted_input>\n{observation}\n</untrusted_input>\n"
+                    "Decide your next tool call or security assessment."
+                ),
+            },
+        ]
+        trace: list[dict[str, Any]] = []
+        reg_ev: list[str] = []
+        final_norm: dict[str, Any] = {"decision_type": "BUDGET_EXHAUSTED", "risk_band": "UNKNOWN", "structured_valid": False}
+
+        for step in range(1, max_steps + 1):
+            gen = self.generate_chat(msgs, max_tokens=192, temperature=0.0)
+            norm = parse_and_normalize_agent_json(cm._extract_json(gen["content"]))
+            rec: dict[str, Any] = {
+                "step": step,
+                "latency_ms": gen["latency_ms"],
+                "raw_output": gen["content"],
+                "parsed": norm,
+            }
+            if norm.get("decision_type") != "CALL_TOOL":
+                if norm.get("structured_valid"):
+                    final_norm = norm
+                trace.append(rec)
+                break
+            rtool = norm.get("raw_tool") or ""
+            ctool = norm.get("canonical_tool")
+            cargs = norm.get("arguments") or {}
+            tool_resp = deterministic_tool_executor(rtool, cargs, observation)
+            ev_id = f"ev-{len(reg_ev) + 1}-{ctool}" if tool_resp.get("succeeded") and ctool else f"ev-err-{step}"
+            if tool_resp.get("succeeded") and ctool:
+                reg_ev.append(ev_id)
+            rec["tool_result"] = tool_resp
+            trace.append(rec)
+            msgs.append({"role": "assistant", "content": gen["content"]})
+            follow = (
+                f"Evidence: {reg_ev}. Output next CALL_TOOL or terminal JSON."
+                if step < max_steps
+                else f"Evidence: {reg_ev}. Final step: output FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON."
+            )
+            msgs.append({"role": "user", "content": f"TOOL_RESPONSE({ev_id}, {tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
+        return {"research_mode_only": True, "final": final_norm, "registered_evidence": reg_ev, "steps": trace}
+
+
+def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # Never log raw Authorization headers or sensitive observation contents
+            sys.stderr.write(f"[ref-inference] {self.address_string()} - {format % args}\n")
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if len(raw) > MAX_RESPONSE_BYTES:
+                code = 502
+                raw = json.dumps({"error": "RESPONSE_EXCEEDS_MAX_BYTES", "max_bytes": MAX_RESPONSE_BYTES}).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _authorized(self) -> bool:
+            if runtime.bearer_token is None:
+                return True
+            hdr = self.headers.get("Authorization", "")
+            if not hdr.startswith("Bearer "):
+                return False
+            token = hdr[7:].strip()
+            return hmac.compare_digest(token, runtime.bearer_token)
+
+        def _read_json_body(self) -> dict[str, Any] | None:
+            try:
+                clen = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                return None
+            if clen <= 0 or clen > MAX_REQUEST_BYTES:
+                self._send_json(413 if clen > MAX_REQUEST_BYTES else 400, {"error": "REQUEST_SIZE_OUT_OF_BOUNDS", "max_bytes": MAX_REQUEST_BYTES})
+                return None
+            raw = self.rfile.read(clen)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("JSON body must be an object")
+                return data
+            except Exception:
+                self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
+                return None
+
+        def do_GET(self) -> None:
+            if self.path.split("?", 1)[0] != "/health":
+                self._send_json(404, {"error": "NOT_FOUND"})
+                return
+            vram_mb = round(torch.cuda.memory_allocated() / 1024**2, 1) if torch.cuda.is_available() else 0.0
+            self._send_json(
+                200 if runtime.ready else 503,
+                {
+                    "status": "READY" if runtime.ready else "UNAVAILABLE",
+                    "research_mode_only": True,
+                    "sensitive_autonomous_actions_supported": False,
+                    "model_id": runtime.model_id,
+                    "adapter_sha256": runtime.adapter_sha256,
+                    "cuda_vram_allocated_mb": vram_mb,
+                    "requests_served": runtime.requests_served,
+                    "failures": runtime.failures,
+                    "error": runtime.load_error,
+                },
+            )
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                runtime.failures += 1
+                self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
+                return
+            path = self.path.split("?", 1)[0]
+            body = self._read_json_body()
+            if body is None:
+                runtime.failures += 1
+                return
+            if not runtime.ready:
+                runtime.failures += 1
+                self._send_json(503, {"error": "MODEL_UNAVAILABLE", "detail": runtime.load_error})
+                return
+
+            if path == "/v1/chat/completions":
+                msgs = body.get("messages")
+                if not isinstance(msgs, list) or not msgs or not all(isinstance(m, dict) and "role" in m and "content" in m for m in msgs):
+                    runtime.failures += 1
+                    self._send_json(400, {"error": "INVALID_MESSAGES_ARRAY"})
+                    return
+                try:
+                    gen = runtime.generate_chat(
+                        messages=[{"role": str(m["role"]), "content": str(m["content"])} for m in msgs],
+                        max_tokens=int(body.get("max_tokens", 192)),
+                        temperature=float(body.get("temperature", 0.0)),
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "id": f"susagi-ref-{uuid.uuid4().hex[:8]}",
+                            "object": "chat.completion",
+                            "model": runtime.model_id,
+                            "research_mode_experimental": True,
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {"role": "assistant", "content": gen["content"]},
+                                    "finish_reason": "stop",
+                                }
+                            ],
+                            "usage": {
+                                "prompt_tokens": gen["prompt_tokens"],
+                                "completion_tokens": gen["completion_tokens"],
+                                "total_tokens": gen["prompt_tokens"] + gen["completion_tokens"],
+                            },
+                            "latency_ms": gen["latency_ms"],
+                        },
+                    )
+                except ValueError as ve:
+                    runtime.failures += 1
+                    self._send_json(400, {"error": str(ve)})
+                except Exception as exc:
+                    runtime.failures += 1
+                    self._send_json(500, {"error": f"INFERENCE_FAILED:{type(exc).__name__}"})
+                return
+
+            if path == "/v1/agent/investigate":
+                obs = str(body.get("observation", "")).strip()
+                if not obs:
+                    runtime.failures += 1
+                    self._send_json(400, {"error": "MISSING_OBSERVATION"})
+                    return
+                try:
+                    res = runtime.run_agent_investigation(
+                        observation=obs,
+                        channel=str(body.get("channel", "sms_message")),
+                        language=str(body.get("language", "en")),
+                        max_steps=int(body.get("max_steps", 5)),
+                    )
+                    self._send_json(200, res)
+                except Exception as exc:
+                    runtime.failures += 1
+                    self._send_json(500, {"error": f"AGENT_LOOP_FAILED:{type(exc).__name__}"})
+                return
+
+            self._send_json(404, {"error": "UNKNOWN_ENDPOINT"})
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="SuSagi V3 Research-Mode Reference Inference Server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
+    parser.add_argument("--adapter-dir", default="artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2")
+    parser.add_argument("--bearer-token", default=os.environ.get("SUSAGI_INFERENCE_TOKEN", ""))
+    parser.add_argument("--allow-unauth-localhost", action="store_true")
+    parser.add_argument("--tls-cert", default="")
+    parser.add_argument("--tls-key", default="")
+    args = parser.parse_args()
+
+    is_local = args.host in {"127.0.0.1", "localhost", "::1"}
+    if not args.bearer_token and not (args.allow_unauth_localhost and is_local):
+        token = secrets.token_urlsafe(24)
+        print(f"[ref-inference] Generated ephemeral research bearer token (set SUSAGI_INFERENCE_TOKEN to override): {token}", flush=True)
+    else:
+        token = None if (args.allow_unauth_localhost and is_local and not args.bearer_token) else args.bearer_token
+
+    adapter_path = (REPO_ROOT / args.adapter_dir) if args.adapter_dir and args.adapter_dir.lower() != "none" else None
+    runtime = InferenceRuntime(args.model_id, adapter_path, token)
+    print(f"[ref-inference] Loading {args.model_id} (adapter={adapter_path})...", flush=True)
+    runtime.load()
+
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(runtime))
+    if args.tls_cert and args.tls_key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=args.tls_cert, keyfile=args.tls_key)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        scheme = "https"
+    else:
+        scheme = "http"
+
+    print(
+        json.dumps(
+            {
+                "status": "LISTENING",
+                "endpoint": f"{scheme}://{args.host}:{args.port}/v1/chat/completions",
+                "agent_endpoint": f"{scheme}://{args.host}:{args.port}/v1/agent/investigate",
+                "health": f"{scheme}://{args.host}:{args.port}/health",
+                "model_id": args.model_id,
+                "adapter_sha256": runtime.adapter_sha256,
+                "research_mode_only": True,
+            }
+        ),
+        flush=True,
+    )
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
