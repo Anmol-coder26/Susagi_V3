@@ -206,9 +206,10 @@ jobs:
       - name: Install CPU PyTorch & HuggingFace Transformers for Qwen2.5-1.5B Reference Runtime
         if: github.event.inputs.run_hosted_reference_llm == 'true' || github.ref == 'refs/heads/integration/anmol/agentic-breakthrough'
         run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
           python -m pip install --upgrade pip --quiet
-          pip install --index-url https://download.pytorch.org/whl/cpu torch --quiet
-          pip install transformers accelerate safetensors cryptography --quiet
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch --quiet
+          pip install --no-cache-dir transformers accelerate safetensors cryptography --quiet
 
       - name: Download built Debug & AndroidTest APKs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -344,35 +345,35 @@ jobs:
               exit 1
             fi
 
-            python3 -c '
-            import json, os, ssl, sys, textwrap, urllib.error, urllib.request
-            ctx = ssl.create_default_context(cafile="/tmp/susagi_ref_cert.crt")
-            try:
-                urllib.request.urlopen("https://127.0.0.1:8443/v1/health", context=ctx, timeout=10)
-                print("::error::UNAUTHENTICATED_ENDPOINT_ALLOWED")
-                sys.exit(1)
-            except urllib.error.HTTPError as e:
-                if e.code != 401:
-                    print(f"::error::EXPECTED_401_GOT_{e.code}")
-                    sys.exit(1)
-            tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
-            req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
-            with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
-                health = json.loads(resp.read().decode("utf-8"))
-            print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get(\"model_id\")} rev={health.get(\"model_revision\")} dtype={health.get(\"dtype\")}")
-            cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
-            rogue_pem = open("/tmp/susagi_rogue_cert.crt", encoding="utf-8").read()
-            bridge = {
-                "endpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
-                "bearerToken": tok,
-                "modelName": health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
-                "modelRevision": health.get("model_revision", "hf-pretrained"),
-                "certPem": cert_pem,
-                "rogueCertPem": rogue_pem,
-            }
-            with open("/tmp/ephemeral_ref_bridge.json", "w", encoding="utf-8") as fh:
-                json.dump(bridge, fh)
-            '
+            python3 - <<'PY'
+          import json, os, ssl, sys, urllib.error, urllib.request
+          ctx = ssl.create_default_context(cafile="/tmp/susagi_ref_cert.crt")
+          try:
+              urllib.request.urlopen("https://127.0.0.1:8443/v1/health", context=ctx, timeout=10)
+              print("::error::UNAUTHENTICATED_ENDPOINT_ALLOWED")
+              sys.exit(1)
+          except urllib.error.HTTPError as e:
+              if e.code != 401:
+                  print(f"::error::EXPECTED_401_GOT_{e.code}")
+                  sys.exit(1)
+          tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
+          req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
+          with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+              health = json.loads(resp.read().decode("utf-8"))
+          print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get('model_id')} rev={health.get('model_revision')} dtype={health.get('dtype')}")
+          cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
+          rogue_pem = open("/tmp/susagi_rogue_cert.crt", encoding="utf-8").read()
+          bridge = {
+              "endpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
+              "bearerToken": tok,
+              "modelName": health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
+              "modelRevision": health.get("model_revision", "hf-pretrained"),
+              "certPem": cert_pem,
+              "rogueCertPem": rogue_pem,
+          }
+          with open("/tmp/ephemeral_ref_bridge.json", "w", encoding="utf-8") as fh:
+              json.dump(bridge, fh)
+          PY
 
             set +e
             timeout 15 adb reverse tcp:8443 tcp:8443
