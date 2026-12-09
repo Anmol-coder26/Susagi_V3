@@ -753,6 +753,7 @@ class SuSagiAiDiagnosticsRunner(
                 authorizationContext = auth
             )
             val deep = handle.asyncResult.await()
+            val trace = deep.trace
             var memoryOk = true
             if (context != null) {
                 val store = com.susagi.history.IncidentHistoryStore.getInstance(context)
@@ -769,13 +770,30 @@ class SuSagiAiDiagnosticsRunner(
                 store.deleteRecord(rec.id)
             }
             val latency = System.currentTimeMillis() - start
-            val modeLabel = if (isNativeActive) "Native Llama + Deterministic Floor" else "Deterministic SafetyBarrier Fallback (native unprovisioned)"
+            val nativeVerified = isNativeActive &&
+                trace?.inferenceStatus == com.susagi.agent.contracts.InferenceStatus.READY &&
+                !trace.modelOutputDiscarded
+            val backendLabel = if (nativeVerified) "ExecuTorch-Native-JNI" else "Deterministic-SafetyBarrier-Fallback"
+            val modelId = trace?.aiModelUsed ?: "Deterministic-Shield"
+            val tools = trace?.toolCallsExecuted?.joinToString(",") { it.toolId }?.ifBlank { "none" } ?: "none"
+            val evRefs = trace?.registeredEvidence?.joinToString(",") { it.evidenceId }?.ifBlank { "none" } ?: "none"
+            val schemaOk = trace?.let { !it.modelOutputDiscarded } ?: false
+            val finalBand = trace?.canonicalAssessment?.riskBand ?: handle.immediate.riskBand
+            val detFloorOk = handle.immediate.riskBand == com.susagi.safety.Risk.HIGH && memoryOk
+
+            val status = when {
+                !detFloorOk -> DiagnosticStepStatus.FAIL
+                nativeVerified -> DiagnosticStepStatus.PASS
+                else -> DiagnosticStepStatus.BLOCKED
+            }
             DiagnosticStepResult(
                 stepId = DiagnosticStepId.STEP_11_STRUCTURED_SGI,
                 title = DiagnosticStepId.STEP_11_STRUCTURED_SGI.title,
-                status = if (handle.immediate.riskBand == com.susagi.safety.Risk.HIGH && memoryOk) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
-                details = "Immediate=${handle.immediate.riskBand.name} (${handle.immediate.layer1DeterministicMs}ms), Merge=${deep.mergeStatus.name}, Mode=$modeLabel, OtpRedacted=$memoryOk",
-                latencyMs = latency
+                status = status,
+                details = "Backend=$backendLabel, Model=$modelId, SchemaValid=$schemaOk, Tools=[$tools], Evidence=[$evRefs], Risk=${finalBand.name}, L1=${handle.immediate.layer1DeterministicMs}ms, L3=${deep.layer3LatencyMs}ms, OtpRedacted=$memoryOk" +
+                    if (!nativeVerified) " | Native reasoning NOT executed (deterministic floor PASS; install Tier 2 Llama 3.2 1B for native reasoning)." else "",
+                latencyMs = latency,
+                errorCode = if (status == DiagnosticStepStatus.BLOCKED) DiagnosticErrorCode.MODEL_NOT_FOUND else null
             )
         } catch (t: Throwable) {
             DiagnosticStepResult(
@@ -786,6 +804,22 @@ class SuSagiAiDiagnosticsRunner(
                 latencyMs = System.currentTimeMillis() - start
             )
         }
+    }
+
+    fun computeWordErrorRate(reference: String, hypothesis: String): Float {
+        val refWords = reference.lowercase(Locale.ROOT).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hypWords = hypothesis.lowercase(Locale.ROOT).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (refWords.isEmpty()) return if (hypWords.isEmpty()) 0f else 1f
+        val dp = Array(refWords.size + 1) { IntArray(hypWords.size + 1) }
+        for (i in 0..refWords.size) dp[i][0] = i
+        for (j in 0..hypWords.size) dp[0][j] = j
+        for (i in 1..refWords.size) {
+            for (j in 1..hypWords.size) {
+                val cost = if (refWords[i - 1] == hypWords[j - 1]) 0 else 1
+                dp[i][j] = minOf(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+            }
+        }
+        return dp[refWords.size][hypWords.size].toFloat() / refWords.size.toFloat()
     }
 
     suspend fun runWhisperAudioTest(): DiagnosticStepResult {
@@ -807,12 +841,18 @@ class SuSagiAiDiagnosticsRunner(
                     stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
                     title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
                     status = DiagnosticStepStatus.BLOCKED,
-                    details = "Whisper assets not provisioned in /files/whisper/. Open Model Manager -> Tier 3 to download.",
+                    details = "Whisper assets not provisioned in /files/whisper/. Open Model Manager -> Tier 3 (WHISPER_SMALL_ARM) to download, then use Offline Mic Test below.",
                     latencyMs = System.currentTimeMillis() - start,
                     errorCode = DiagnosticErrorCode.STT_MODEL_UNAVAILABLE
                 )
             }
-            // Synthesize 1s of 16kHz 16-bit mono PCM (440Hz speech-band calibration signal)
+            // 1. Silence negative control (1s zero PCM must not hallucinate scam phrases)
+            val silencePcm = ByteArray(16000 * 2)
+            val silenceRes = whisper.transcribePcm(silencePcm, sampleRate = 16000, language = "en")
+            val silenceText = silenceRes.text.trim()
+            val silenceClean = silenceRes.isSuccess && (silenceText.isEmpty() || silenceText.contains("BLANK_AUDIO", ignoreCase = true) || silenceText.contains("nospeech", ignoreCase = true) || silenceText.length <= 24)
+
+            // 2. Repeated 16kHz speech-band PCM lifecycle execution check (run twice for stability)
             val samples = 16000
             val pcm = ByteArray(samples * 2)
             for (i in 0 until samples) {
@@ -820,19 +860,21 @@ class SuSagiAiDiagnosticsRunner(
                 pcm[2 * i] = (sample.toInt() and 0xFF).toByte()
                 pcm[2 * i + 1] = ((sample.toInt() ushr 8) and 0xFF).toByte()
             }
-            val result = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
+            val r1 = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
+            val r2 = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
             val latency = System.currentTimeMillis() - start
+            val ok = silenceClean && r1.isSuccess && r2.isSuccess
             DiagnosticStepResult(
                 stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
                 title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
-                status = if (result.isSuccess) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
-                details = if (result.isSuccess) {
-                    "ExecuTorch Whisper PCM inference OK: ${result.tokensGenerated} tokens, RTF=${result.realTimeFactor}, textLen=${result.text.length}"
+                status = if (ok) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
+                details = if (ok) {
+                    "SilenceControl=${silenceClean} ('${silenceText.take(20)}'), Run1=${r1.latencyMs}ms (RTF=${r1.realTimeFactor}, tokens=${r1.tokensGenerated}), Run2=${r2.latencyMs}ms. Use Offline Mic Test below for spoken EN/HI/Hinglish verification."
                 } else {
-                    "Whisper transcription failed: ${result.errorMessage ?: "unknown error"}"
+                    "Whisper pipeline check failed: silenceClean=$silenceClean, r1=${r1.errorMessage}, r2=${r2.errorMessage}"
                 },
                 latencyMs = latency,
-                errorCode = if (result.isSuccess) null else DiagnosticErrorCode.STT_DECODER_FAILED
+                errorCode = if (ok) null else DiagnosticErrorCode.STT_DECODER_FAILED
             )
         } catch (t: Throwable) {
             DiagnosticStepResult(

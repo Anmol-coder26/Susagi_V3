@@ -423,6 +423,12 @@ object AgentResponseParser {
         "PAUSE_CALL", "RESUME_CALL", "END_CALL",
         "SEND_TRUSTED_ALERT", "PLACE_TRUSTED_CONTACT_CALL", "PREPARE_INCIDENT_REPORT"
     )
+    private val protectiveActionAliases = mapOf(
+        "PAUSE_NAVIGATION" to "HOLD_NAVIGATION",
+        "PAUSE_DEBIT" to "WARN_USER",
+        "SEND_PAUSED" to "WARN_USER",
+        "PAUSE_DEDICATE_VERIFICATION" to "WARN_USER"
+    )
     private val toolAliases = mapOf(
         "retrieve_guidance" to "retrieve_security_guidance",
         "retrieve_incidents" to "retrieve_related_incidents",
@@ -593,7 +599,7 @@ object AgentResponseParser {
                 up in allowedProtectiveActions
             }?.uppercase(Locale.ROOT)?.trim()
             val rawActionCandidate = if (obj.isNull("proposed_protective_action")) "" else obj.optString("proposed_protective_action", "")
-            val rawAction = rawActionCandidate
+            val rawActionNormalized = rawActionCandidate
                 .trim()
                 .trim('<', '>')
                 .substringBefore('|')
@@ -601,6 +607,7 @@ object AgentResponseParser {
                 .uppercase(Locale.ROOT)
                 .takeIf { it.isNotBlank() && it !in setOf("NONE", "NULL", "NO_ACTION", "ALLOW") }
                 ?: fallbackAction
+            val rawAction = rawActionNormalized?.let { protectiveActionAliases[it] ?: it }
             if (strictActionAllowlist && rawAction != null && rawAction !in allowedProtectiveActions) {
                 return Result.failure(IllegalArgumentException("UNSUPPORTED_PROTECTIVE_ACTION:$rawAction"))
             }

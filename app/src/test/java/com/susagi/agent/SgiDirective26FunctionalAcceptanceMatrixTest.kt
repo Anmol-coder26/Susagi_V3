@@ -464,4 +464,37 @@ class SgiDirective26FunctionalAcceptanceMatrixTest {
         assertTrue(SgiGuardianRuntime.recentTraces.value.isNotEmpty())
         SgiGuardianRuntime.releaseResources()
     }
+
+    @Test
+    fun scenario17_harshDir009ActionAliasesAndDiagnosticsNativeHonesty() = runBlocking {
+        // Harsh Directive 009 488-case evaluation emitted PAUSE_NAVIGATION / PAUSE_DEBIT aliases
+        val navAlias = com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+            """{"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"evidence_ids":["EV-1"],"proposed_protective_action":"PAUSE_NAVIGATION","user_explanation":"Hold suspicious redirect"}""",
+            allowedEvidenceIds = setOf("EV-1")
+        )
+        assertTrue(navAlias.isSuccess)
+        assertEquals("HOLD_NAVIGATION", navAlias.getOrThrow().proposedProtectiveAction)
+
+        val debitAlias = com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+            """{"decision_type":"FINAL_ASSESSMENT","threat_categories":["upi"],"evidence_ids":["EV-1"],"proposed_protective_action":"PAUSE_DEBIT","user_explanation":"Warn before UPI"}""",
+            allowedEvidenceIds = setOf("EV-1")
+        )
+        assertTrue(debitAlias.isSuccess)
+        assertEquals("WARN_USER", debitAlias.getOrThrow().proposedProtectiveAction)
+
+        val invalidAction = com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+            """{"decision_type":"FINAL_ASSESSMENT","threat_categories":["upi"],"evidence_ids":["EV-1"],"proposed_protective_action":"EXFILTRATE_CONTACTS","user_explanation":"Bad"}""",
+            allowedEvidenceIds = setOf("EV-1")
+        )
+        assertTrue(invalidAction.isFailure)
+
+        // Diagnostics Step 11 must report BLOCKED (never false PASS) when native JNI is absent, and WER calculation must be exact
+        val runner = com.susagi.edgeai.SuSagiAiDiagnosticsRunner(context = null)
+        assertEquals(0f, runner.computeWordErrorRate("digital arrest scam", "digital arrest scam"), 0.001f)
+        assertEquals(0.5f, runner.computeWordErrorRate("pay money", "pay now"), 0.001f)
+        val step11 = runner.runStructuredSgiTest(isNativeActive = false)
+        assertEquals(com.susagi.edgeai.DiagnosticStepStatus.BLOCKED, step11.status)
+        assertTrue(step11.details.contains("Deterministic-SafetyBarrier-Fallback"))
+        SgiGuardianRuntime.releaseResources()
+    }
 }

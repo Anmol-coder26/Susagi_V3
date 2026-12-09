@@ -1,9 +1,17 @@
 package com.susagi.ui.diagnostics
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,6 +39,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -59,6 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.susagi.agent.orchestration.SgiGuardianRuntime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
 import com.guardian.app.ui.theme.GxDanger
@@ -126,6 +137,85 @@ fun SuSagiAiDiagnosticsScreen(
     }
 
     val hardwareSummary = remember { modelManager.getHardwareSummary() }
+
+    var isRecordingMic by remember { mutableStateOf(false) }
+    var micWhisperResult by remember { mutableStateOf<String?>(null) }
+    var isRunningDemo by remember { mutableStateOf(false) }
+    var demoSuiteOutput by remember { mutableStateOf<String?>(null) }
+
+    fun captureAndTranscribeOfflineMic() {
+        if (isRecordingMic) return
+        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            micWhisperResult = "Microphone permission required. Tap Record again and grant RECORD_AUDIO."
+            return
+        }
+        isRecordingMic = true
+        micWhisperResult = "Recording 4s 16kHz PCM audio..."
+        scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val whisper = com.susagi.stt.whisper.WhisperSttEngine.getInstance(ctx)
+                    if (!whisper.isReady && !whisper.load()) {
+                        return@withContext "BLOCKED: Whisper Small INT8 weights not provisioned. Open Model Manager -> Tier 3 to download (SpeechRecognizer substitution disabled)."
+                    }
+                    val sampleRate = 16000
+                    val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(sampleRate * 2)
+                    val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(4096)
+                    try {
+                        recorder.startRecording()
+                        val deadline = System.currentTimeMillis() + 4000L
+                        while (System.currentTimeMillis() < deadline) {
+                            val n = recorder.read(buf, 0, buf.size)
+                            if (n > 0) out.write(buf, 0, n)
+                        }
+                    } finally {
+                        runCatching { recorder.stop() }
+                        runCatching { recorder.release() }
+                    }
+                    val pcm = out.toByteArray()
+                    val stt = whisper.transcribePcm(pcm, sampleRate = sampleRate, language = "hi")
+                    if (!stt.isSuccess) {
+                        return@withContext "Whisper error: ${stt.errorMessage}"
+                    }
+                    val transcript = stt.text.trim()
+                    val sgiRisk = if (transcript.isNotBlank()) {
+                        val h = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                            context = ctx,
+                            moduleKey = "offline_mic_test",
+                            triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.TRANSCRIPT_EVENT,
+                            inputChannel = com.susagi.intelligence.CanonicalInputType.CALL_TRANSCRIPT,
+                            rawContent = transcript,
+                            source = "offline_mic",
+                            sessionId = "mic-${System.currentTimeMillis()}",
+                            authorizationContext = com.susagi.agent.policy.AuthorizationContext(
+                                explicitOwnerConsent = true,
+                                protectionSettingEnabled = true,
+                                inspectSubmittedContentAllowed = true,
+                                analyzeCallAudioAllowed = true
+                            )
+                        )
+                        "SGI=${h.immediate.riskBand.name} (${h.immediate.layer1DeterministicMs}ms)"
+                    } else {
+                        "SGI=NO_SPEECH_DETECTED"
+                    }
+                    "Transcript: \"${transcript.ifBlank { "[silence / blank]" }}\"\nLatency=${stt.latencyMs}ms | RTF=${stt.realTimeFactor} | Tokens=${stt.tokensGenerated} | $sgiRisk"
+                }
+                micWhisperResult = summary
+            } catch (t: Throwable) {
+                micWhisperResult = "Mic capture error: ${t.message}"
+            } finally {
+                isRecordingMic = false
+            }
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) captureAndTranscribeOfflineMic()
+        else micWhisperResult = "RECORD_AUDIO permission denied."
+    }
 
     fun runDiagnostics() {
         if (isRunning) return
@@ -380,10 +470,114 @@ fun SuSagiAiDiagnosticsScreen(
             }
         }
 
+        // Offline Mic Whisper & 4-Scenario Demo Runner
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GxSurface),
+                shape = GxShapeMd,
+                border = BorderStroke(1.dp, GxBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "OFFLINE MIC WHISPER & DEMO ACCEPTANCE",
+                        color = GxPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    captureAndTranscribeOfflineMic()
+                                } else {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            enabled = !isRecordingMic,
+                            shape = GxShapeSm,
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isRecordingMic) "Recording..." else "4s Offline Mic", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (isRunningDemo) return@OutlinedButton
+                                isRunningDemo = true
+                                scope.launch {
+                                    demoSuiteOutput = withContext(Dispatchers.Default) {
+                                        val auth = com.susagi.agent.policy.AuthorizationContext(
+                                            explicitOwnerConsent = true,
+                                            protectionSettingEnabled = true,
+                                            inspectSubmittedContentAllowed = true,
+                                            analyzeCallAudioAllowed = true
+                                        )
+                                        val link = com.guardian.app.LinkCheckActivity.evaluateLinkSafety("https://xn--paytm-kyc-99a.top/login")
+                                        val safeMsg = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                                            context = ctx,
+                                            moduleKey = "demo_safe",
+                                            triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                                            inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                                            rawContent = "HDFC Bank: Rs 450 debited at Swiggy. Avl bal Rs 18,420.",
+                                            source = "HDFCBK",
+                                            sessionId = "demo-safe",
+                                            authorizationContext = auth
+                                        )
+                                        val scamMsg = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                                            context = ctx,
+                                            moduleKey = "demo_scam",
+                                            triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                                            inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                                            rawContent = "CBI digital arrest: share OTP 482910 and pay scam@ybl Rs 25000",
+                                            source = "+919811112222",
+                                            sessionId = "demo-scam",
+                                            authorizationContext = auth
+                                        )
+                                        val callMsg = SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                                            context = ctx,
+                                            moduleKey = "demo_call",
+                                            triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.TRANSCRIPT_EVENT,
+                                            inputChannel = com.susagi.intelligence.CanonicalInputType.CALL_TRANSCRIPT,
+                                            rawContent = "TRAI officer digital arrest transfer money to scam@ybl",
+                                            source = "+919811112222",
+                                            sessionId = "demo-call",
+                                            authorizationContext = auth
+                                        )
+                                        safeMsg.asyncResult.await()
+                                        scamMsg.asyncResult.await()
+                                        callMsg.asyncResult.await()
+                                        "1. Phishing Link -> ${link.status.name} (Score=${link.riskScore})\n2. Benign Bank SMS -> ${safeMsg.immediate.riskBand.name} (${safeMsg.immediate.layer1DeterministicMs}ms)\n3. Hinglish Digital Arrest -> ${scamMsg.immediate.riskBand.name} (${scamMsg.immediate.layer1DeterministicMs}ms)\n4. Cross-Channel ThreatGraph -> ${SgiGuardianRuntime.threatGraph.nodeCount()} entities / ${SgiGuardianRuntime.threatGraph.edgeCount()} links"
+                                    }
+                                    isRunningDemo = false
+                                }
+                            },
+                            enabled = !isRunningDemo,
+                            shape = GxShapeSm,
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        ) {
+                            Text(if (isRunningDemo) "Running..." else "Run 4 Demos", fontSize = 11.sp)
+                        }
+                    }
+                    micWhisperResult?.let {
+                        Text(it, color = GxTextMid, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                    demoSuiteOutput?.let {
+                        Text(it, color = GxTextHi, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+        }
+
         // Section Header
         item {
             Text(
-                "VERIFICATION GATES (10 NATIVE TESTS)",
+                "VERIFICATION GATES (12 SELF-TESTS)",
                 color = GxTextLo,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,

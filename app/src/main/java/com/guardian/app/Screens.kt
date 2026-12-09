@@ -765,7 +765,7 @@ fun HomeScreen(
                         if (isDefaultBrowser)
                             "External links clicked in WhatsApp, SMS, or emails open SuSagi's Zero-Trust Link Shield first. Permitted navigation loads safely in the sandboxed browser."
                         else
-                            "To protect you from phishing and fake bank portals, set SuSagi Guardian V2 as your default browser so clicked links are intercepted offline.",
+                            "To protect you from phishing and fake bank portals, set SuSagi Guardian V3 as your default browser so clicked links are intercepted offline.",
                         color = GxTextMid,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
