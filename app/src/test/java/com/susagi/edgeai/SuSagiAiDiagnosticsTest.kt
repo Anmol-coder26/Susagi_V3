@@ -102,11 +102,11 @@ class SuSagiAiDiagnosticsTest {
             progressUpdates.add(update)
         }
 
-        // All 10 steps must be evaluated
-        assertEquals(10, report.results.size)
-        assertEquals(10, progressUpdates.size)
+        // All 12 steps must be evaluated
+        assertEquals(12, report.results.size)
+        assertEquals(12, progressUpdates.size)
 
-        for (i in 1..10) {
+        for (i in 1..12) {
             val stepResult = report.results[i - 1]
             assertEquals(i, stepResult.stepId.stepNumber)
         }
@@ -140,6 +140,8 @@ class SuSagiAiDiagnosticsTest {
         assertTrue(markdown.contains("Step 8: Multi-Turn Context Preservation"))
         assertTrue(markdown.contains("Step 9: Native Generation Cancellation"))
         assertTrue(markdown.contains("Step 10: Offline Execution Verification"))
+        assertTrue(markdown.contains("Step 11: Structured SGI Investigation & Memory"))
+        assertTrue(markdown.contains("Step 12: Offline Whisper PCM Audio Transcription"))
         assertTrue(markdown.contains("No user messages, credentials, tokens, or PII are contained in this export"))
 
         // Assert no credentials or sensitive keywords leaked

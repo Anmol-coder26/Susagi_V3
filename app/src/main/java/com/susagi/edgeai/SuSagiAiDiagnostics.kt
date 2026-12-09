@@ -25,7 +25,9 @@ enum class DiagnosticStepId(val stepNumber: Int, val title: String) {
     STEP_7_STREAMING(7, "Token Callback Streaming"),
     STEP_8_CONTEXT(8, "Multi-Turn Context Preservation"),
     STEP_9_CANCELLATION(9, "Native Generation Cancellation"),
-    STEP_10_OFFLINE(10, "Offline Execution Verification")
+    STEP_10_OFFLINE(10, "Offline Execution Verification"),
+    STEP_11_STRUCTURED_SGI(11, "Structured SGI Investigation & Memory"),
+    STEP_12_WHISPER_AUDIO(12, "Offline Whisper PCM Audio Transcription")
 }
 
 enum class DiagnosticStepStatus {
@@ -105,7 +107,7 @@ data class DiagnosticReport(
         sb.appendLine("- RAM: $availableRamMb MB free / $totalRamMb MB total")
         sb.appendLine("- Storage Free: $availableStorageMb MB")
         sb.appendLine()
-        sb.appendLine("## 2. Diagnostic Steps (1-10)")
+        sb.appendLine("## 2. Diagnostic Steps (1-12)")
         for (r in results) {
             val statusBadge = when (r.status) {
                 DiagnosticStepStatus.PASS -> "[PASS]"
@@ -260,6 +262,20 @@ class SuSagiAiDiagnosticsRunner(
         val step10 = runOfflineTest(isModelLoaded = (step5.status == DiagnosticStepStatus.PASS))
         results.add(step10)
         onStepProgress(step10)
+
+        // ---------------------------------------------------------------------
+        // Test 11: Structured SGI Investigation & Memory
+        // ---------------------------------------------------------------------
+        val step11 = runStructuredSgiTest(isNativeActive = llamaEngine.isRealNativeJniActive)
+        results.add(step11)
+        onStepProgress(step11)
+
+        // ---------------------------------------------------------------------
+        // Test 12: Offline Whisper PCM Audio Transcription
+        // ---------------------------------------------------------------------
+        val step12 = runWhisperAudioTest()
+        results.add(step12)
+        onStepProgress(step12)
 
         // Build report
         val devModel = "${Build.MANUFACTURER} ${Build.MODEL}"
@@ -715,5 +731,118 @@ class SuSagiAiDiagnosticsRunner(
             details = "Verified: Local execution uses 0 cloud APIs, 0 network sockets, and operates in Airplane Mode.",
             latencyMs = latency
         )
+    }
+
+    suspend fun runStructuredSgiTest(isNativeActive: Boolean): DiagnosticStepResult {
+        val start = System.currentTimeMillis()
+        return try {
+            val auth = com.susagi.agent.policy.AuthorizationContext(
+                explicitOwnerConsent = true,
+                protectionSettingEnabled = true,
+                inspectSubmittedContentAllowed = true,
+                analyzeCallAudioAllowed = true
+            )
+            val handle = com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                context = context,
+                moduleKey = "diagnostics_self_test",
+                triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                rawContent = "URGENT CBI digital arrest: share OTP 482910 and send Rs 25000 to scam@ybl",
+                source = "diagnostics_synthetic",
+                sessionId = "diag-sgi-${System.currentTimeMillis()}",
+                authorizationContext = auth
+            )
+            val deep = handle.asyncResult.await()
+            var memoryOk = true
+            if (context != null) {
+                val store = com.susagi.history.IncidentHistoryStore.getInstance(context)
+                val rec = store.recordIncident(
+                    channel = "DIAGNOSTIC",
+                    title = "Self-Test Hinglish/Digital Arrest Warning",
+                    severity = "HIGH",
+                    riskScore = 90,
+                    category = "digital_arrest",
+                    explanation = "Diagnostics self-test verified",
+                    rawSnippet = "OTP 482910 synthetic test"
+                )
+                memoryOk = !rec.sanitizedSnippet.contains("482910") && rec.sanitizedSnippet.contains("******")
+                store.deleteRecord(rec.id)
+            }
+            val latency = System.currentTimeMillis() - start
+            val modeLabel = if (isNativeActive) "Native Llama + Deterministic Floor" else "Deterministic SafetyBarrier Fallback (native unprovisioned)"
+            DiagnosticStepResult(
+                stepId = DiagnosticStepId.STEP_11_STRUCTURED_SGI,
+                title = DiagnosticStepId.STEP_11_STRUCTURED_SGI.title,
+                status = if (handle.immediate.riskBand == com.susagi.safety.Risk.HIGH && memoryOk) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
+                details = "Immediate=${handle.immediate.riskBand.name} (${handle.immediate.layer1DeterministicMs}ms), Merge=${deep.mergeStatus.name}, Mode=$modeLabel, OtpRedacted=$memoryOk",
+                latencyMs = latency
+            )
+        } catch (t: Throwable) {
+            DiagnosticStepResult(
+                stepId = DiagnosticStepId.STEP_11_STRUCTURED_SGI,
+                title = DiagnosticStepId.STEP_11_STRUCTURED_SGI.title,
+                status = DiagnosticStepStatus.FAIL,
+                details = "Structured SGI self-test failed: ${t.message}",
+                latencyMs = System.currentTimeMillis() - start
+            )
+        }
+    }
+
+    suspend fun runWhisperAudioTest(): DiagnosticStepResult {
+        val start = System.currentTimeMillis()
+        if (context == null) {
+            return DiagnosticStepResult(
+                stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
+                title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
+                status = DiagnosticStepStatus.BLOCKED,
+                details = "Android Context unavailable on JVM host to initialize WhisperSttEngine.",
+                latencyMs = System.currentTimeMillis() - start,
+                errorCode = DiagnosticErrorCode.STT_MODEL_UNAVAILABLE
+            )
+        }
+        return try {
+            val whisper = com.susagi.stt.whisper.WhisperSttEngine.getInstance(context)
+            if (!whisper.isReady && !whisper.load()) {
+                return DiagnosticStepResult(
+                    stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
+                    title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
+                    status = DiagnosticStepStatus.BLOCKED,
+                    details = "Whisper assets not provisioned in /files/whisper/. Open Model Manager -> Tier 3 to download.",
+                    latencyMs = System.currentTimeMillis() - start,
+                    errorCode = DiagnosticErrorCode.STT_MODEL_UNAVAILABLE
+                )
+            }
+            // Synthesize 1s of 16kHz 16-bit mono PCM (440Hz speech-band calibration signal)
+            val samples = 16000
+            val pcm = ByteArray(samples * 2)
+            for (i in 0 until samples) {
+                val sample = (kotlin.math.sin(2.0 * Math.PI * 440.0 * i / samples) * 8000.0).toInt().toShort()
+                pcm[2 * i] = (sample.toInt() and 0xFF).toByte()
+                pcm[2 * i + 1] = ((sample.toInt() ushr 8) and 0xFF).toByte()
+            }
+            val result = whisper.transcribePcm(pcm, sampleRate = 16000, language = "en")
+            val latency = System.currentTimeMillis() - start
+            DiagnosticStepResult(
+                stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
+                title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
+                status = if (result.isSuccess) DiagnosticStepStatus.PASS else DiagnosticStepStatus.FAIL,
+                details = if (result.isSuccess) {
+                    "ExecuTorch Whisper PCM inference OK: ${result.tokensGenerated} tokens, RTF=${result.realTimeFactor}, textLen=${result.text.length}"
+                } else {
+                    "Whisper transcription failed: ${result.errorMessage ?: "unknown error"}"
+                },
+                latencyMs = latency,
+                errorCode = if (result.isSuccess) null else DiagnosticErrorCode.STT_DECODER_FAILED
+            )
+        } catch (t: Throwable) {
+            DiagnosticStepResult(
+                stepId = DiagnosticStepId.STEP_12_WHISPER_AUDIO,
+                title = DiagnosticStepId.STEP_12_WHISPER_AUDIO.title,
+                status = DiagnosticStepStatus.FAIL,
+                details = "Whisper audio test error: ${t.message}",
+                latencyMs = System.currentTimeMillis() - start,
+                errorCode = DiagnosticErrorCode.STT_DECODER_FAILED
+            )
+        }
     }
 }

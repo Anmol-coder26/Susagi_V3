@@ -618,6 +618,14 @@ object SgiGuardianRuntime {
     }
 
     /**
+     * Orderly async shutdown awaiting full cancellation of any in-flight scheduler worker.
+     */
+    suspend fun releaseResourcesAndAwait() {
+        releaseResources()
+        scheduler.stopWorkerAndAwait()
+    }
+
+    /**
      * Orderly shutdown: stops worker first, increments epoch so late callbacks cannot commit,
      * closes native Llama engine, clears stale UI trace buffers & session table (§12, §30).
      */

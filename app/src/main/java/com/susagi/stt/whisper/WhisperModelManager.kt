@@ -324,23 +324,33 @@ class WhisperModelManager(private val context: Context) {
                 )
             }
 
+            val spec = com.susagi.edgeai.ModelManifest.WHISPER_SMALL_ARM
             val itemsToDownload = listOf(
-                Triple(HF_TOKENIZER_URL, DEFAULT_TOKENIZER_NAME, 2_400_000L),
-                Triple(HF_PREPROCESSOR_URL, DEFAULT_PREPROCESSOR_NAME, 100_000L),
-                Triple(HF_MODEL_URL, DEFAULT_MODEL_NAME, 414_235_776L)
+                Triple(spec.tokenizerDownloadUrl, DEFAULT_TOKENIZER_NAME, spec.tokenizerSha256 to spec.tokenizerSizeBytes),
+                Triple(spec.preprocessorDownloadUrl, DEFAULT_PREPROCESSOR_NAME, spec.preprocessorSha256 to spec.preprocessorSizeBytes),
+                Triple(spec.modelDownloadUrl, DEFAULT_MODEL_NAME, spec.modelSha256 to spec.modelSizeBytes)
             )
 
-            for ((url, fileName, approxSize) in itemsToDownload) {
+            for ((url, fileName, expectedMeta) in itemsToDownload) {
+                val (expectedSha, expectedSize) = expectedMeta
                 val targetFile = File(whisperDir, fileName)
-                if (targetFile.exists() && targetFile.length() >= (approxSize * 0.95)) {
-                    logI("File $fileName already exists (${targetFile.length()} bytes), skipping download.")
+                if (targetFile.exists() && targetFile.length() == expectedSize && computeSha256(targetFile).equals(expectedSha, ignoreCase = true)) {
+                    logI("File $fileName already verified (${targetFile.length()} bytes), skipping download.")
                     continue
                 }
 
-                logI("Starting download of $fileName from $url")
+                logI("Starting pinned download of $fileName from $url")
                 val downloadResult = downloadWithRedirects(url, fileName, onProgress)
                 if (downloadResult.isFailure) {
                     return@withContext Result.failure(downloadResult.exceptionOrNull() ?: Exception("Failed to download $fileName"))
+                }
+                val downloadedFile = downloadResult.getOrNull()!!
+                val actualSha = computeSha256(downloadedFile)
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    downloadedFile.delete()
+                    return@withContext Result.failure(
+                        SecurityException("SHA-256 verification failed for $fileName (expected $expectedSha, got $actualSha)")
+                    )
                 }
             }
 

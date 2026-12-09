@@ -65,8 +65,7 @@ class SgiDirective24BSchedulerAndRuntimeTest {
     fun `concurrent scheduler stress test enforces completion ordering before awaitObservation unblocks`() = runBlocking {
         try {
             repeat(3) { wave ->
-                SgiGuardianRuntime.releaseResources()
-                delay(15)
+                SgiGuardianRuntime.releaseResourcesAndAwait()
                 SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
                 SgiGuardianRuntime.getOrchestrator(null)
 
