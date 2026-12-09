@@ -1,0 +1,53 @@
+{
+  "source_base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "source_base_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "source_adapter_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "source_adapter_sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2",
+  "merge_procedure": "qlora_faithful_nf4_dequantize_4bit_plus_lora_fp16",
+  "naive_fp16_merge_finding": {
+    "naive_merge_unpadded_8case_exact": "5/8 (3/4 HIGH cases misclassified as LOW due to QLoRA base-NF4 quantization residual mismatch)",
+    "qlora_faithful_merge_unpadded_8case_exact": "8/8 (100% match across all 4 languages)"
+  },
+  "merged_dir": "artifacts/merged/qwen2.5-1.5b-v31-recovered-qlora-fp16",
+  "dtype": "float16",
+  "merge_sec": 0.0,
+  "files": {
+    "added_tokens.json": {
+      "bytes": 629,
+      "sha256": "f0acedf99e19ec0a5b797ffbd0b94328172ccd90f7f385bbc521cda2701b03ab"
+    },
+    "config.json": {
+      "bytes": 761,
+      "sha256": "f34b0386b794a5324551d94b97d8343fa136073b3daae0d0b755a91a2411b676"
+    },
+    "generation_config.json": {
+      "bytes": 256,
+      "sha256": "da551a385d575c1fc05c4a19fc3dc779ba5b5550faaac95265aecd8d9bf95a32"
+    },
+    "merges.txt": {
+      "bytes": 1671853,
+      "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+    },
+    "model.safetensors": {
+      "bytes": 3087466808,
+      "sha256": "d29f6f790ddb3cd638aea9dcfa3254554f9653357d223b9f84248e141f8de1a6"
+    },
+    "special_tokens_map.json": {
+      "bytes": 644,
+      "sha256": "57255613bbe23c9497211ca68561ff429a51e871dbaf5a59998fa4c8f7fe168a"
+    },
+    "tokenizer.json": {
+      "bytes": 11421896,
+      "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+    },
+    "tokenizer_config.json": {
+      "bytes": 7544,
+      "sha256": "c87faf40774f8b5526c7446ceabbb578d5c9837d930869037f2a49933849822f"
+    },
+    "vocab.json": {
+      "bytes": 2776833,
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    }
+  },
+  "total_bytes": 3103347224
+}

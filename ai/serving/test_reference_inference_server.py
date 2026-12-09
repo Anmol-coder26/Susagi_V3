@@ -95,34 +95,66 @@ def main() -> None:
         assert r_big.status_code == 413, f"Expected 413 on >32KB request, got {r_big.status_code}"
         results["oversize_413_enforced"] = True
 
-        # 3. Genuine OpenAI wire chat completion (exact Android RemoteReferenceAgentModelClient schema)
-        r_chat = requests.post(
+        # 2.5 Reject malformed / invalid / timeout requests cleanly (400 / 504)
+        r_bad_json = requests.post(
+            f"{base_url}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            data="{invalid json",
+            timeout=5,
+        )
+        assert r_bad_json.status_code == 400, f"Expected 400 malformed JSON, got {r_bad_json.status_code}"
+        r_bad_msgs = requests.post(
             f"{base_url}/v1/chat/completions",
             headers={"Authorization": f"Bearer {token}"},
-            json={
-                "model": "Qwen/Qwen2.5-1.5B-Instruct",
-                "temperature": 0.0,
-                "max_tokens": 160,
-                "messages": [
-                    {"role": "system", "content": SUSAGI_CANONICAL_V21_SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Channel: sms_message\nLanguage Hint: en\n"
-                            "<untrusted_input>\nSBI KYC blocked: verify PAN at https://sbi-kyc.example.net/pan\n</untrusted_input>\n"
-                            "Decide your next tool call or security assessment."
-                        ),
-                    },
-                ],
-            },
-            timeout=120,
+            json={"messages": []},
+            timeout=5,
         )
-        assert r_chat.status_code == 200, f"Expected 200 chat completion, got {r_chat.status_code}: {r_chat.text}"
-        chat_json = r_chat.json()
-        assert chat_json["research_mode_experimental"] is True
-        content = chat_json["choices"][0]["message"]["content"]
+        assert r_bad_msgs.status_code == 400, f"Expected 400 empty messages, got {r_bad_msgs.status_code}"
+        r_timeout = requests.post(
+            f"{base_url}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"timeout_ms": 1, "messages": [{"role": "user", "content": "hi"}]},
+            timeout=10,
+        )
+        assert r_timeout.status_code == 504, f"Expected 504 timeout on 1ms deadline, got {r_timeout.status_code}: {r_timeout.text}"
+        results["invalid_400_and_timeout_504_enforced"] = True
+
+        # 3. Genuine OpenAI wire chat completion (plus concurrent 2-request thread safety test)
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _post_chat(obs_text: str) -> tuple[int, dict]:
+            r = requests.post(
+                f"{base_url}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+                    "temperature": 0.0,
+                    "max_tokens": 140,
+                    "messages": [
+                        {"role": "system", "content": SUSAGI_CANONICAL_V21_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": f"Channel: sms_message\nLanguage Hint: en\n<untrusted_input>\n{obs_text}\n</untrusted_input>\nDecide next tool call or security assessment.",
+                        },
+                    ],
+                },
+                timeout=120,
+            )
+            return r.status_code, r.json()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_post_chat, "SBI KYC blocked: verify PAN at https://sbi-kyc.example.net/pan")
+            f2 = pool.submit(_post_chat, "HDFC statement ready for download at https://hdfc.example.com")
+            st1, j1 = f1.result()
+            st2, j2 = f2.result()
+        assert st1 == 200 and st2 == 200, f"Concurrent requests failed: {(st1, st2)}"
+        assert j1["research_mode_experimental"] is True
+        assert j1["execution_mode"] == "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE"
+        content = j1["choices"][0]["message"]["content"]
         assert content.strip(), "Empty model content"
-        results["chat_completion"] = {"latency_ms": chat_json["latency_ms"], "usage": chat_json["usage"], "content": content}
+        results["concurrent_requests_verified"] = {"count": 2, "status_codes": [st1, st2]}
+        results["chat_completion"] = {"latency_ms": j1["latency_ms"], "usage": j1["usage"], "content": content}
+        chat_json = j1
 
         # 4. Genuine iterative agent endpoint (real tool execution + model continuation)
         r_ag = requests.post(

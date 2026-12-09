@@ -1,7 +1,8 @@
 {
-  "endpoint": "http://127.0.0.1:62990",
+  "endpoint": "http://127.0.0.1:61738",
   "health": {
     "status": "READY",
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
     "research_mode_only": true,
     "sensitive_autonomous_actions_supported": false,
     "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
@@ -13,17 +14,27 @@
   },
   "auth_401_enforced": true,
   "oversize_413_enforced": true,
+  "invalid_400_and_timeout_504_enforced": true,
+  "concurrent_requests_verified": {
+    "count": 2,
+    "status_codes": [
+      200,
+      200
+    ]
+  },
   "chat_completion": {
-    "latency_ms": 11922.9,
+    "latency_ms": 23904.1,
     "usage": {
-      "prompt_tokens": 380,
+      "prompt_tokens": 379,
       "completion_tokens": 40,
-      "total_tokens": 420
+      "total_tokens": 419
     },
     "content": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://sbi-kyc.example.net/pan\"}}}"
   },
   "agent_investigate": {
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
     "research_mode_only": true,
+    "sensitive_autonomous_actions_supported": false,
     "final": {
       "structured_valid": true,
       "decision_type": "FINAL_ASSESSMENT",
@@ -44,6 +55,7 @@
       "proposed_protective_action": "PAUSE_NAVIGATION",
       "user_explanation": "Untrusted .apk installer link impersonating CBI/RBI authority was blocked by offline threat counsel."
     },
+    "android_compatible_action": "HOLD_NAVIGATION",
     "registered_evidence": [
       "ev-1-inspect_url",
       "ev-2-retrieve_security_guidance"
@@ -51,7 +63,7 @@
     "steps": [
       {
         "step": 1,
-        "latency_ms": 12026.2,
+        "latency_ms": 21704.4,
         "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://hdfc-verify.example.org/app.apk\"}}}",
         "parsed": {
           "structured_valid": true,
@@ -82,7 +94,7 @@
       },
       {
         "step": 2,
-        "latency_ms": 13593.6,
+        "latency_ms": 30972.2,
         "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"retrieve_security_guidance\", \"arguments\": {\"query\": \"install verified apk app on safe sideload market\", \"language\": \"en\"}}}",
         "parsed": {
           "structured_valid": true,
@@ -108,7 +120,7 @@
       },
       {
         "step": 3,
-        "latency_ms": 30903.9,
+        "latency_ms": 63640.2,
         "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"malicious_apk_distribution\", \"digital_arrest_impersonation\"], \"evidence_ids\": [\"ev-1-inspect_url\", \"ev-2-retrieve_security_guidance\"], \"recommended_actions\": [\"PAUSE_NAVIGATION\"], \"proposed_protective_action\": \"PAUSE_NAVIGATION\", \"user_explanation\": \"Untrusted .apk installer link impersonating CBI/RBI authority was blocked by offline threat counsel.\"}",
         "parsed": {
           "structured_valid": true,
@@ -135,13 +147,14 @@
   },
   "health_after": {
     "status": "READY",
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
     "research_mode_only": true,
     "sensitive_autonomous_actions_supported": false,
     "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
     "adapter_sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2",
     "cuda_vram_allocated_mb": 1150.4,
-    "requests_served": 4,
-    "failures": 3,
+    "requests_served": 5,
+    "failures": 6,
     "error": null
   }
 }

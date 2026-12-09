@@ -1,12 +1,15 @@
-name: Linux ExecuTorch 1.5.1 PTE Export (Manual Dispatch)
+name: Linux ExecuTorch 1.5.1 PTE Export (Directive 009)
 
 on:
+  push:
+    branches:
+      - 'integration/joint/**'
+    paths:
+      - '.github/workflows/linux-executorch-export.yml'
+      - 'ai/export/export_executorch_linux.py'
+      - 'ai/export/linux_export_trigger.json'
   workflow_dispatch:
     inputs:
-      hf_or_merged_model:
-        description: "HF model ID or local merged checkpoint path (use 0.5B only to validate export pathway; never promote rejected weights)"
-        required: true
-        default: "Qwen/Qwen2.5-0.5B-Instruct"
       qlinear:
         description: "Linear weight quantization recipe"
         required: true
@@ -23,9 +26,21 @@ jobs:
   linux-executorch-151-export:
     name: ExecuTorch 1.5.1 XNNPACK .pte Export & Native Continuation Probe
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Reclaim CI disk headroom and add swap for 1.5B graph lowering
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          sudo fallocate -l 8G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=8192
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+          df -h
 
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -37,27 +52,49 @@ jobs:
           python -m pip install --upgrade pip
           pip install --no-cache-dir executorch==1.5.1 torchao==0.18.0 optimum-executorch==0.1.0 transformers huggingface_hub
 
-      - name: Download reference weights into temporary workspace
-        env:
-          MODEL_ID: ${{ github.event.inputs.hf_or_merged_model }}
-        run: |
-          python - <<'PY'
-          import os
-          from huggingface_hub import snapshot_download
-          snapshot_download(os.environ["MODEL_ID"], local_dir="/tmp/et_merged")
-          PY
-
-      - name: Compile XNNPACK .pte and verify native ExecuTorch 1.5.1 execution
+      - name: Compile 0.5B reference XNNPACK 8w .pte and execute native C++ multi-turn runtime
         run: |
           python ai/export/export_executorch_linux.py \
-            --merged-dir /tmp/et_merged \
-            --out-dir /tmp/et_out \
-            --max-seq-len "${{ github.event.inputs.max_seq_len }}" \
-            --qlinear "${{ github.event.inputs.qlinear }}" | tee /tmp/et_out/linux_export_report.json
+            --merged-dir "Qwen/Qwen2.5-0.5B-Instruct" \
+            --out-dir "/tmp/et_out_05b" \
+            --max-seq-len "${{ github.event.inputs.max_seq_len || '1024' }}" \
+            --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
+            --dtype "float32" \
+            --report "/tmp/et_reports/linux_export_05b_8w.json"
 
-      - name: Upload Linux ExecuTorch verification report
+      - name: Attempt 1.5B public architecture XNNPACK 8w .pte export & runtime verification
+        id: export_15b
+        continue-on-error: true
+        run: |
+          python ai/export/export_executorch_linux.py \
+            --merged-dir "Qwen/Qwen2.5-1.5B-Instruct" \
+            --out-dir "/tmp/et_out_15b" \
+            --max-seq-len "${{ github.event.inputs.max_seq_len || '1024' }}" \
+            --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
+            --dtype "float32" \
+            --report "/tmp/et_reports/linux_export_15b_8w.json"
+
+      - name: Record honest export provenance note
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("/tmp/et_reports")
+          p.mkdir(parents=True, exist_ok=True)
+          summary = {
+            "scope_disclaimer": "Public HF base weights only; recovered private adapter 3ff41d78... is not committed to GitHub. Proves Linux ExecuTorch 1.5.1 flatc/XNNPACK/C++ runtime pathway on ubuntu-latest.",
+            "05b_report_exists": (p / "linux_export_05b_8w.json").exists(),
+            "15b_report_exists": (p / "linux_export_15b_8w.json").exists(),
+            "15b_step_outcome": "${{ steps.export_15b.outcome }}",
+          }
+          (p / "ci_export_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload Linux ExecuTorch verification reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92e4886f43607fa02 # v4
         with:
           name: linux-executorch-151-verification
-          path: /tmp/et_out/linux_export_report.json
+          path: /tmp/et_reports/*.json
+          retention-days: 14

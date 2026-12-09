@@ -10,13 +10,16 @@ disabled client-side by `SgiGuardianRuntime`.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -26,7 +29,7 @@ from typing import Any
 
 import torch
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, StoppingCriteria, StoppingCriteriaList
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "ai" / "cloud"))
@@ -44,6 +47,59 @@ from teacher_student_distill import deterministic_tool_executor  # noqa: E402
 MAX_REQUEST_BYTES = 32_768
 MAX_RESPONSE_BYTES = 16_384
 MAX_OUTPUT_TOKENS = 384
+
+
+class _TimeBudgetCriteria(StoppingCriteria):
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+        self.timed_out = False
+
+    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kwargs: Any) -> bool:
+        if time.perf_counter() >= self.deadline:
+            self.timed_out = True
+            return True
+        return False
+
+
+def generate_ephemeral_tls_files(cert_out: Path | None = None) -> tuple[Path, Path]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(hours=12))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    if cert_out is None:
+        fd_c, tmp_c = tempfile.mkstemp(prefix="susagi_ref_cert_", suffix=".pem")
+        os.close(fd_c)
+        cert_out = Path(tmp_c)
+    else:
+        cert_out.parent.mkdir(parents=True, exist_ok=True)
+    cert_out.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    fd_k, tmp_k = tempfile.mkstemp(prefix="susagi_ref_key_", suffix=".key")
+    os.close(fd_k)
+    key_path = Path(tmp_k)
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())
+    )
+    return cert_out, key_path
 
 
 class InferenceRuntime:
@@ -91,22 +147,35 @@ class InferenceRuntime:
             self.ready = False
             raise
 
-    def generate_chat(self, messages: list[dict[str, str]], max_tokens: int = 192, temperature: float = 0.0) -> dict[str, Any]:
+    def generate_chat(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 192,
+        temperature: float = 0.0,
+        timeout_ms: int = 120_000,
+    ) -> dict[str, Any]:
         if not self.ready or self.model is None or self.tokenizer is None:
             raise RuntimeError(self.load_error or "MODEL_NOT_READY")
         bounded_tokens = max(16, min(int(max_tokens), MAX_OUTPUT_TOKENS))
+        timeout_sec = max(0.001, min(int(timeout_ms) / 1000.0, 180.0))
         do_sample = bool(temperature and float(temperature) > 0.15)
-        with self.lock:
+        if not self.lock.acquire(timeout=timeout_sec):
+            raise TimeoutError("INFERENCE_QUEUE_TIMEOUT_EXCEEDED")
+        try:
             t0 = time.perf_counter()
+            if timeout_sec < 0.05:
+                raise TimeoutError("INFERENCE_DEADLINE_TOO_SMALL")
             ids = apply_chat_template_compat(self.tokenizer, messages, add_generation_prompt=True)
             if len(ids) > 3584:
                 raise ValueError(f"PROMPT_EXCEEDS_MAX_CONTEXT:{len(ids)}")
             inp = torch.tensor([ids], dtype=torch.long, device=self.model.device)
+            time_crit = _TimeBudgetCriteria(time.perf_counter() + timeout_sec)
             gen_kwargs: dict[str, Any] = {
                 "input_ids": inp,
                 "attention_mask": torch.ones_like(inp),
                 "max_new_tokens": bounded_tokens,
                 "do_sample": do_sample,
+                "stopping_criteria": StoppingCriteriaList([time_crit]),
                 "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
                 "eos_token_id": self.tokenizer.eos_token_id,
             }
@@ -114,6 +183,8 @@ class InferenceRuntime:
                 gen_kwargs["temperature"] = float(temperature)
             with torch.no_grad():
                 out = self.model.generate(**gen_kwargs)
+            if time_crit.timed_out:
+                raise TimeoutError("INFERENCE_GENERATION_TIMEOUT_EXCEEDED")
             gen_ids = out[0][inp.shape[1] :].tolist()
             content = self.tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -124,6 +195,8 @@ class InferenceRuntime:
                 "completion_tokens": len(gen_ids),
                 "latency_ms": latency_ms,
             }
+        finally:
+            self.lock.release()
 
     def run_agent_investigation(
         self,
@@ -179,7 +252,17 @@ class InferenceRuntime:
                 else f"Evidence: {reg_ev}. Final step: output FINAL_ASSESSMENT, REQUEST_CLARIFICATION, or ABSTAIN JSON."
             )
             msgs.append({"role": "user", "content": f"TOOL_RESPONSE({ev_id}, {tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
-        return {"research_mode_only": True, "final": final_norm, "registered_evidence": reg_ev, "steps": trace}
+        raw_act = final_norm.get("proposed_protective_action")
+        android_act = "HOLD_NAVIGATION" if raw_act == "PAUSE_NAVIGATION" else raw_act
+        return {
+            "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
+            "research_mode_only": True,
+            "sensitive_autonomous_actions_supported": False,
+            "final": final_norm,
+            "android_compatible_action": android_act,
+            "registered_evidence": reg_ev,
+            "steps": trace,
+        }
 
 
 def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
@@ -240,6 +323,7 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                 200 if runtime.ready else 503,
                 {
                     "status": "READY" if runtime.ready else "UNAVAILABLE",
+                    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                     "research_mode_only": True,
                     "sensitive_autonomous_actions_supported": False,
                     "model_id": runtime.model_id,
@@ -277,6 +361,7 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                         messages=[{"role": str(m["role"]), "content": str(m["content"])} for m in msgs],
                         max_tokens=int(body.get("max_tokens", 192)),
                         temperature=float(body.get("temperature", 0.0)),
+                        timeout_ms=int(body.get("timeout_ms", 120_000)),
                     )
                     self._send_json(
                         200,
@@ -284,6 +369,7 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                             "id": f"susagi-ref-{uuid.uuid4().hex[:8]}",
                             "object": "chat.completion",
                             "model": runtime.model_id,
+                            "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                             "research_mode_experimental": True,
                             "choices": [
                                 {
@@ -300,6 +386,9 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                             "latency_ms": gen["latency_ms"],
                         },
                     )
+                except TimeoutError as te:
+                    runtime.failures += 1
+                    self._send_json(504, {"error": str(te)})
                 except ValueError as ve:
                     runtime.failures += 1
                     self._send_json(400, {"error": str(ve)})
@@ -322,6 +411,9 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                         max_steps=int(body.get("max_steps", 5)),
                     )
                     self._send_json(200, res)
+                except TimeoutError as te:
+                    runtime.failures += 1
+                    self._send_json(504, {"error": str(te)})
                 except Exception as exc:
                     runtime.failures += 1
                     self._send_json(500, {"error": f"AGENT_LOOP_FAILED:{type(exc).__name__}"})
@@ -342,6 +434,8 @@ def main() -> None:
     parser.add_argument("--allow-unauth-localhost", action="store_true")
     parser.add_argument("--tls-cert", default="")
     parser.add_argument("--tls-key", default="")
+    parser.add_argument("--ephemeral-tls", action="store_true", help="Generate ephemeral self-signed X.509 RSA cert for 127.0.0.1/localhost")
+    parser.add_argument("--cert-out", default="", help="Optional path to write public ephemeral cert PEM when --ephemeral-tls is set")
     args = parser.parse_args()
 
     is_local = args.host in {"127.0.0.1", "localhost", "::1"}
@@ -357,9 +451,13 @@ def main() -> None:
     runtime.load()
 
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(runtime))
-    if args.tls_cert and args.tls_key:
+    cert_file, key_file = args.tls_cert, args.tls_key
+    if args.ephemeral_tls and not (cert_file and key_file):
+        c_p, k_p = generate_ephemeral_tls_files(Path(args.cert_out) if args.cert_out else None)
+        cert_file, key_file = str(c_p), str(k_p)
+    if cert_file and key_file:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(certfile=args.tls_cert, keyfile=args.tls_key)
+        ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
         scheme = "https"
     else:
@@ -369,12 +467,14 @@ def main() -> None:
         json.dumps(
             {
                 "status": "LISTENING",
+                "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                 "endpoint": f"{scheme}://{args.host}:{args.port}/v1/chat/completions",
                 "agent_endpoint": f"{scheme}://{args.host}:{args.port}/v1/agent/investigate",
                 "health": f"{scheme}://{args.host}:{args.port}/health",
                 "model_id": args.model_id,
                 "adapter_sha256": runtime.adapter_sha256,
                 "research_mode_only": True,
+                "tls_cert_path": cert_file if scheme == "https" else None,
             }
         ),
         flush=True,

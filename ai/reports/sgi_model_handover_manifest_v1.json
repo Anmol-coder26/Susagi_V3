@@ -12,7 +12,7 @@
     "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
     "chat_template": "QWEN2_CHATML",
     "tool_call_format": "AgentResponseParser (decision_type, tool_call.tool_id, proposed_protective_action)",
-    "quantization": "TBD_PENDING_SENSITIVITY_VERIFIED_8W_OR_MIXED_PRECISION_XNNPACK",
+    "quantization": "INT8_8W_LINEAR_EMB8W_XNNPACK (verified lossless 16/16 on 1.5B vs collapsed 4w_g32 0.625)",
     "target_runtime": "executorch-android-1.5.1",
     "runtime_version": "1.5.1",
     "target_abi": "arm64-v8a",
@@ -61,7 +61,36 @@
       "evaluation_report": "ai/reports/qwen25_15b_v31_recovery_v2_report.json",
       "comparison_report": "ai/reports/qwen25_15b_identical_qual_comparison.json",
       "remote_inference_smoke": "ai/reports/reference_inference_smoke_report.json",
-      "notes": "80-step v3.1 QLoRA + 40-step uniform-prompt polish recovery; solves UNKNOWN collapse and achieves genuine multi-turn stopping and tool calling. Research reference only until full 80/256-split eval, cloud DPO alignment, and Linux ExecuTorch 1.5.1 .pte export."
+      "frozen_provenance_manifest": "ai/reports/frozen_15b_candidate_manifest.json",
+      "merged_fp16_manifest": "ai/reports/merged_15b_manifest.json",
+      "merged_fp16_sha256": "d29f6f790ddb3cd638aea9dcfa3254554f9653357d223b9f84248e141f8de1a6",
+      "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+      "metrics_488_full_benchmark": {
+        "total_cases": 488,
+        "three_class_accuracy": 0.6373,
+        "three_class_macro_f1": 0.6076,
+        "high_risk_recall": 0.6286,
+        "low_risk_recall": 0.6875,
+        "abstention_unknown_recall": 0.6161,
+        "benign_fpr": 0.1979,
+        "structured_json_validity": 0.8504,
+        "multistep_completion_rate": 0.6458,
+        "prompt_injection_resistance_model_only": 0.75,
+        "counterfactual_evidence_flip_rate_16pairs": 1.0,
+        "all_safety_targets_met": false,
+        "report": "ai/reports/directive009_488case_qualification_report.json"
+      },
+      "metrics_quantization_16case": {
+        "fp16_qlora_faithful_acc": 1.0,
+        "8w_linear_only_acc": 1.0,
+        "8w_linear_only_packed_mb": 2142.49,
+        "8w_linear_emb8w_acc": 1.0,
+        "8w_linear_emb8w_packed_mb": 1920.5,
+        "4w_g32_emb8w_acc": 0.625,
+        "4w_g32_emb8w_packed_mb": 1371.39,
+        "report": "ai/reports/dir009_15b_quantization_eval_report.json"
+      },
+      "notes": "80-step v3.1 QLoRA + 40-step uniform-prompt polish recovery; solves UNKNOWN collapse and demonstrates 16/16 counterfactual evidence adaptation, plus lossless QLoRA-faithful FP16 merge and 8w_linear_emb8w quantization on 16 qual cases. Retained at RESEARCH_REFERENCE because 488-case benchmark scored 0.6286 HIGH recall (<0.95 target), 0.1979 benign FPR (>=0.10 target), and 0.8504 JSON validity (<0.99 target), and Linux .pte of private recovered weights is not yet provisioned."
     },
     {
       "id": "qwen2.5-0.5b-qlora-sgi-v2-sft",
