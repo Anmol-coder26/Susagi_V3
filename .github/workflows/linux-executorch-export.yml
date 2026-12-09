@@ -74,21 +74,28 @@ jobs:
             --dtype "float32" \
             --report "/tmp/et_reports/linux_export_15b_8w.json"
 
-      - name: Record honest export provenance note
+      - name: Record honest export provenance note and publish metrics summary
         if: always()
         run: |
           python - <<'PY'
-          import json, pathlib
+          import json, os, pathlib
           p = pathlib.Path("/tmp/et_reports")
           p.mkdir(parents=True, exist_ok=True)
+          rep05 = json.loads((p / "linux_export_05b_8w.json").read_text()) if (p / "linux_export_05b_8w.json").exists() else None
+          rep15 = json.loads((p / "linux_export_15b_8w.json").read_text()) if (p / "linux_export_15b_8w.json").exists() else None
           summary = {
             "scope_disclaimer": "Public HF base weights only; recovered private adapter 3ff41d78... is not committed to GitHub. Proves Linux ExecuTorch 1.5.1 flatc/XNNPACK/C++ runtime pathway on ubuntu-latest.",
-            "05b_report_exists": (p / "linux_export_05b_8w.json").exists(),
-            "15b_report_exists": (p / "linux_export_15b_8w.json").exists(),
             "15b_step_outcome": "${{ steps.export_15b.outcome }}",
+            "05b_report": rep05,
+            "15b_report": rep15,
           }
           (p / "ci_export_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
           print(json.dumps(summary, indent=2))
+          gs = os.environ.get("GITHUB_STEP_SUMMARY")
+          if gs:
+              with open(gs, "a", encoding="utf-8") as fh:
+                  fh.write("## Linux ExecuTorch 1.5.1 XNNPACK 8w `.pte` Verification Summary\n\n")
+                  fh.write("```json\n" + json.dumps(summary, indent=2) + "\n```\n")
           PY
 
       - name: Upload Linux ExecuTorch verification reports

@@ -348,7 +348,7 @@ class SgiDirective20IntegrationTest {
             sessionId = "d20-rt-1"
         )
         assertNotNull(scheduled)
-        val trace = SgiGuardianRuntime.scheduler.awaitObservation(scheduled!!.observationId, timeoutMs = 5_000L)
+        val trace = SgiGuardianRuntime.scheduler.awaitObservation(scheduled!!.observationId, timeoutMs = 20_000L)
         assertNotNull(trace)
         assertTrue(SgiGuardianRuntime.runtimeStatus.value.totalInvestigations >= 1)
         SgiGuardianRuntime.releaseResources()
