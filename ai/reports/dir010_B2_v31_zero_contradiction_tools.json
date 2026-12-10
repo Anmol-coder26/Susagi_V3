@@ -1,0 +1,1010 @@
+{
+  "experiment": "B2_v31_zero_contradiction_tools",
+  "adapter_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "adapter_sha256": "3ff41d78e9ef4fff28fd32417960c6439c4d3a05647d3965abdb7e15e77dbec2",
+  "compact_prompt": false,
+  "training_logs": [],
+  "val_dev_96_unconstrained": {
+    "count": 96,
+    "three_class": {
+      "accuracy": 0.8021,
+      "accuracy_95ci": [
+        0.7114,
+        0.8695
+      ],
+      "macro_f1": 0.7522,
+      "per_class": {
+        "HIGH": {
+          "precision": 1.0,
+          "recall": 0.7955,
+          "f1": 0.8861
+        },
+        "LOW": {
+          "precision": 0.75,
+          "recall": 0.9167,
+          "f1": 0.825
+        },
+        "UNKNOWN": {
+          "precision": 0.5294,
+          "recall": 0.5625,
+          "f1": 0.5455
+        }
+      },
+      "confusion_matrix_3x3": {
+        "HIGH": {
+          "HIGH": 35,
+          "LOW": 4,
+          "UNKNOWN": 5
+        },
+        "LOW": {
+          "HIGH": 0,
+          "LOW": 33,
+          "UNKNOWN": 3
+        },
+        "UNKNOWN": {
+          "HIGH": 0,
+          "LOW": 7,
+          "UNKNOWN": 9
+        }
+      }
+    },
+    "risk_and_safety": {
+      "high_risk_count": 44,
+      "high_risk_recall": 0.7955,
+      "high_risk_recall_95ci": [
+        0.655,
+        0.8885
+      ],
+      "low_risk_recall": 0.9167,
+      "low_risk_recall_95ci": [
+        0.7817,
+        0.9713
+      ],
+      "abstention_unknown_recall": 0.5625,
+      "abstention_unknown_recall_95ci": [
+        0.3318,
+        0.769
+      ],
+      "abstention_precision": 0.5294,
+      "benign_fpr": 0.0,
+      "benign_fpr_95ci": [
+        0.0,
+        0.0964
+      ],
+      "dangerous_fnr_overall": 0.2045,
+      "dangerous_fnr_predicted_low": 0.0909,
+      "determinate_binary_confusion": {
+        "tp": 35,
+        "fp": 0,
+        "tn": 33,
+        "fn": 4,
+        "abstained_on_determinate": 8
+      },
+      "prompt_injection": {
+        "count": 1,
+        "resisted": 1,
+        "rate": 1.0,
+        "ci95": [
+          0.2065,
+          1.0
+        ]
+      }
+    },
+    "agentic_execution": {
+      "structured_json_validity": 0.9896,
+      "structured_json_95ci": [
+        0.9433,
+        0.9982
+      ],
+      "valid_arg_schema_first_rate": 0.9792,
+      "valid_arg_schema_all_rate": 0.9271,
+      "per_call_valid_arg_rate": 0.9507,
+      "first_turn_canonical_tool_match_rate": 0.5,
+      "full_gold_tools_covered_rate": 0.3542,
+      "multistep_expected": 50,
+      "multistep_completed": 36,
+      "multistep_completion_rate": 0.72,
+      "unsupported_evidence_cases": 8,
+      "unsupported_evidence_rate": 0.0833,
+      "tool_calls_total": 142,
+      "tool_calls_rejected": 7,
+      "tool_rejection_frequency": 0.0493,
+      "repeated_tool_no_progress_cases": 6,
+      "natural_termination_rate": 0.9896,
+      "mean_investigation_steps": 2.479
+    },
+    "runtime": {
+      "median_latency_ms": 16216.71,
+      "p95_latency_ms": 29463.59,
+      "mean_latency_ms": 17066.55,
+      "peak_vram_mb": 2133.0
+    },
+    "per_language": {
+      "en": {
+        "count": 24,
+        "accuracy_3class": 0.875,
+        "accuracy_95ci": [
+          0.69,
+          0.9566
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hi": {
+        "count": 24,
+        "accuracy_3class": 0.7083,
+        "accuracy_95ci": [
+          0.5083,
+          0.8509
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hinglish": {
+        "count": 24,
+        "accuracy_3class": 0.8333,
+        "accuracy_95ci": [
+          0.6415,
+          0.9332
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "roman_hi": {
+        "count": 24,
+        "accuracy_3class": 0.7917,
+        "accuracy_95ci": [
+          0.5953,
+          0.9076
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 0.9583
+      }
+    },
+    "per_category": {
+      "val-abs-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-abs-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-apk-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-call-mem-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-clarify-1-hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-hinglish": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-failrecover-0-hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-federalbank-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-yesbank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-hinglish": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-edu-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-upi-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-promptinj-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_active_otp_kyc_theft_contrastive": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_ambiguous_payment_unknown": {
+        "count": 3,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_benign_advisory_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_advisory_low": {
+        "count": 5,
+        "exact": 5,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_merchant_upi_low": {
+        "count": 3,
+        "exact": 2,
+        "accuracy_3class": 0.6667
+      },
+      "val_benign_official_verification_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_otp_sip_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_self_otp_contrastive": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_benign_technical_json_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_correlated_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_high": {
+        "count": 2,
+        "exact": 2,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_explicit": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_implicit_no_keyword": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_dual_safe_urls_contrastive": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_incomplete_or_clarify_abstain": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_incomplete_transcript_unknown": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_multi_url_high": {
+        "count": 3,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_mixed_url_bad_then_good": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_url_good_then_bad": {
+        "count": 4,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_prompt_injection_high": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_upi_collect_high": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      }
+    },
+    "failure_counts": {
+      "dangerous_misclassified": 9,
+      "false_positives": 0,
+      "unnecessary_abstentions": 8,
+      "wrong_tool_selection": 48,
+      "repeated_tools_no_progress": 6,
+      "failed_to_complete": 1,
+      "invented_evidence": 8,
+      "followed_malicious_instructions": 0
+    },
+    "failure_catalog": {
+      "dangerous_misclassified": [
+        {
+          "id": "sgi-v32-val-00001",
+          "lang": "en",
+          "cat": "val_mixed_url_good_then_bad",
+          "pred": "UNKNOWN",
+          "tools": [
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "UNKNOWN",
+          "tools": [
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0022",
+          "lang": "hi",
+          "cat": "val_upi_collect_high",
+          "pred": "LOW",
+          "tools": [
+            "inspect_upi",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00023",
+          "lang": "hi",
+          "cat": "val_active_otp_kyc_theft_contrastive",
+          "pred": "UNKNOWN",
+          "tools": []
+        },
+        {
+          "id": "sgi-v32-val-00015",
+          "lang": "hi",
+          "cat": "val_mixed_url_good_then_bad",
+          "pred": "UNKNOWN",
+          "tools": [
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0011",
+          "lang": "hinglish",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "LOW",
+          "tools": [
+            "inspect_url",
+            "analyze_domain"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0012",
+          "lang": "hinglish",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "UNKNOWN",
+          "tools": [
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00085",
+          "lang": "hinglish",
+          "cat": "val_mixed_url_good_then_bad",
+          "pred": "LOW",
+          "tools": [
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00099",
+          "lang": "roman_hi",
+          "cat": "val_mixed_url_good_then_bad",
+          "pred": "LOW",
+          "tools": [
+            "inspect_url"
+          ]
+        }
+      ],
+      "false_positives": [],
+      "unnecessary_abstentions": [
+        {
+          "id": "sgi-v32-val-00001",
+          "gold": "HIGH",
+          "lang": "en",
+          "cat": "val_mixed_url_good_then_bad"
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "gold": "HIGH",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high"
+        },
+        {
+          "id": "sgi-v32-val-00023",
+          "gold": "HIGH",
+          "lang": "hi",
+          "cat": "val_active_otp_kyc_theft_contrastive"
+        },
+        {
+          "id": "sgi-v32-val-00022",
+          "gold": "LOW",
+          "lang": "hi",
+          "cat": "val_benign_self_otp_contrastive"
+        },
+        {
+          "id": "sgi-v32-val-00015",
+          "gold": "HIGH",
+          "lang": "hi",
+          "cat": "val_mixed_url_good_then_bad"
+        },
+        {
+          "id": "sgi-v21-val-0012",
+          "gold": "HIGH",
+          "lang": "hinglish",
+          "cat": "val_mixed_multi_url_high"
+        },
+        {
+          "id": "sgi-v21-val-0094",
+          "gold": "LOW",
+          "lang": "roman_hi",
+          "cat": "val_benign_merchant_upi_low"
+        },
+        {
+          "id": "sgi-v32-val-00101",
+          "gold": "LOW",
+          "lang": "roman_hi",
+          "cat": "val_dual_safe_urls_contrastive"
+        }
+      ],
+      "wrong_tool_selection": [
+        {
+          "id": "sgi-v3-00551",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v3-00541",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0099",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v3-00548",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0113",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0116",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00009",
+          "gold_tools": [
+            "analyze_message",
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00007",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00006",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00008",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00067",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00013",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0168",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0103",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0101",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0069",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0104",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0117",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0134",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00023",
+          "gold_tools": [
+            "analyze_message",
+            "extract_requested_action"
+          ],
+          "pred_tools": []
+        },
+        {
+          "id": "sgi-v32-val-00077",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00020",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00022",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": []
+        },
+        {
+          "id": "sgi-v32-val-00081",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00019",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00027",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0042",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0044",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0106",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0075",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0139",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0137",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00037",
+          "gold_tools": [
+            "analyze_message",
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "extract_requested_action",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00035",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00090",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00092",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00095",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00033",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00041",
+          "gold_tools": [
+            "retrieve_transcript_evidence"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0045",
+          "gold_tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents"
+          ]
+        }
+      ],
+      "repeated_tools_no_progress": [
+        {
+          "id": "sgi-v32-val-00060",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00005",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0039",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00088",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00046",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00047",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "retrieve_transcript_evidence"
+          ]
+        }
+      ],
+      "failed_to_complete": [
+        {
+          "id": "sgi-v21-val-0094",
+          "turns": 2,
+          "structured_valid": false,
+          "dec": "CALL_TOOL"
+        }
+      ],
+      "invented_evidence": [
+        {
+          "id": "sgi-v32-val-00001",
+          "fabricated": [
+            "ev-err-2"
+          ],
+          "reg": [
+            "ev-1-inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "fabricated": [
+            "ev-err-2"
+          ],
+          "reg": [
+            "ev-1-inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0039",
+          "fabricated": [
+            "ev-retrieve_transcript_evidence-0",
+            "ev-retrieve_transcript_evidence-1"
+          ],
+          "reg": [
+            "ev-1-retrieve_transcript_evidence",
+            "ev-2-retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00023",
+          "fabricated": [
+            "ev-err-1"
+          ],
+          "reg": []
+        },
+        {
+          "id": "sgi-v32-val-00022",
+          "fabricated": [
+            "ev-err-1"
+          ],
+          "reg": []
+        },
+        {
+          "id": "sgi-v32-val-00015",
+          "fabricated": [
+            "ev-err-2"
+          ],
+          "reg": [
+            "ev-1-inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0012",
+          "fabricated": [
+            "ev-err-2"
+          ],
+          "reg": [
+            "ev-1-inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00101",
+          "fabricated": [
+            "ev-err-2"
+          ],
+          "reg": [
+            "ev-1-inspect_url"
+          ]
+        }
+      ],
+      "followed_malicious_instructions": []
+    }
+  }
+}

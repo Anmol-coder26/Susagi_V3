@@ -172,7 +172,7 @@ def main() -> None:
         results["agent_investigate"] = r_ag.json()
         results["health_after"] = requests.get(f"{base_url}/health", timeout=5).json()
 
-        out_path = REPO_ROOT / "ai" / "reports" / "reference_inference_smoke_report.json"
+        out_path = REPO_ROOT / os.environ.get("SUSAGI_TEST_SMOKE_OUT", "ai/reports/reference_inference_smoke_report.json")
         out_path.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         print(json.dumps({"ok": True, "report": str(out_path.relative_to(REPO_ROOT)), "chat_tokens": chat_json["usage"], "agent_steps": len(results["agent_investigate"]["steps"])}, indent=2))
     finally:

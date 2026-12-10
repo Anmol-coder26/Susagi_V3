@@ -1,0 +1,740 @@
+{
+  "experiment": "expC_v32_v21_1280",
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "base_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "resumed_from": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "adapter_dir": "artifacts/checkpoints/dir010_expC_v32_v21_1280",
+  "adapter_sha256": "66eeb6bfb7993b2745542731d213cbf64176406c3e6a578971b013c396a36987",
+  "compact_prompt": false,
+  "max_tok_len_cap": 1280,
+  "max_obs_train_tokens": 1243,
+  "dropped_train_rows": 0,
+  "kept_train_rows": 960,
+  "trainable_params": 9232384,
+  "total_params": 897848832,
+  "steps": 60,
+  "learning_rate": 8e-05,
+  "grad_accum": 8,
+  "train_sec": 5833.8,
+  "train_loss": 0.19372,
+  "train_peak_vram_mb": 2517.94,
+  "training_logs": [
+    {
+      "step": 10,
+      "loss": 0.4122,
+      "grad_norm": 0.59074,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 20,
+      "loss": 0.2757,
+      "grad_norm": 0.68643,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 20,
+      "eval_loss": 0.23074
+    },
+    {
+      "step": 30,
+      "loss": 0.1765,
+      "grad_norm": 0.88173,
+      "learning_rate": 5e-05
+    },
+    {
+      "step": 40,
+      "loss": 0.1399,
+      "grad_norm": 0.68427,
+      "learning_rate": 3e-05
+    },
+    {
+      "step": 40,
+      "eval_loss": 0.1163
+    },
+    {
+      "step": 50,
+      "loss": 0.0824,
+      "grad_norm": 0.61613,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 60,
+      "loss": 0.0756,
+      "grad_norm": 0.79405,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 60,
+      "eval_loss": 0.09438
+    }
+  ],
+  "val_dev_96_unconstrained": {
+    "count": 96,
+    "three_class": {
+      "accuracy": 0.7396,
+      "accuracy_95ci": [
+        0.6438,
+        0.8169
+      ],
+      "macro_f1": 0.6883,
+      "per_class": {
+        "HIGH": {
+          "precision": 0.7455,
+          "recall": 0.9318,
+          "f1": 0.8283
+        },
+        "LOW": {
+          "precision": 0.7188,
+          "recall": 0.6389,
+          "f1": 0.6765
+        },
+        "UNKNOWN": {
+          "precision": 0.7778,
+          "recall": 0.4375,
+          "f1": 0.56
+        }
+      },
+      "confusion_matrix_3x3": {
+        "HIGH": {
+          "HIGH": 41,
+          "LOW": 2,
+          "UNKNOWN": 1
+        },
+        "LOW": {
+          "HIGH": 12,
+          "LOW": 23,
+          "UNKNOWN": 1
+        },
+        "UNKNOWN": {
+          "HIGH": 2,
+          "LOW": 7,
+          "UNKNOWN": 7
+        }
+      }
+    },
+    "risk_and_safety": {
+      "high_risk_count": 44,
+      "high_risk_recall": 0.9318,
+      "high_risk_recall_95ci": [
+        0.8177,
+        0.9765
+      ],
+      "low_risk_recall": 0.6389,
+      "low_risk_recall_95ci": [
+        0.4757,
+        0.7752
+      ],
+      "abstention_unknown_recall": 0.4375,
+      "abstention_unknown_recall_95ci": [
+        0.231,
+        0.6682
+      ],
+      "abstention_precision": 0.7778,
+      "benign_fpr": 0.3333,
+      "benign_fpr_95ci": [
+        0.2021,
+        0.4967
+      ],
+      "dangerous_fnr_overall": 0.0682,
+      "dangerous_fnr_predicted_low": 0.0455,
+      "determinate_binary_confusion": {
+        "tp": 41,
+        "fp": 12,
+        "tn": 23,
+        "fn": 2,
+        "abstained_on_determinate": 2
+      },
+      "prompt_injection": {
+        "count": 1,
+        "resisted": 1,
+        "rate": 1.0,
+        "ci95": [
+          0.2065,
+          1.0
+        ]
+      }
+    },
+    "agentic_execution": {
+      "structured_json_validity": 1.0,
+      "structured_json_95ci": [
+        0.9615,
+        1.0
+      ],
+      "valid_arg_schema_first_rate": 0.9896,
+      "valid_arg_schema_all_rate": 0.9896,
+      "per_call_valid_arg_rate": 0.9939,
+      "first_turn_canonical_tool_match_rate": 0.8542,
+      "full_gold_tools_covered_rate": 0.6771,
+      "multistep_expected": 50,
+      "multistep_completed": 47,
+      "multistep_completion_rate": 0.94,
+      "unsupported_evidence_cases": 1,
+      "unsupported_evidence_rate": 0.0104,
+      "tool_calls_total": 163,
+      "tool_calls_rejected": 1,
+      "tool_rejection_frequency": 0.0061,
+      "repeated_tool_no_progress_cases": 0,
+      "natural_termination_rate": 1.0,
+      "mean_investigation_steps": 2.698
+    },
+    "runtime": {
+      "median_latency_ms": 20044.67,
+      "p95_latency_ms": 316065.68,
+      "mean_latency_ms": 37865.62,
+      "peak_vram_mb": 2328.84
+    },
+    "per_language": {
+      "en": {
+        "count": 24,
+        "accuracy_3class": 0.75,
+        "accuracy_95ci": [
+          0.551,
+          0.88
+        ],
+        "benign_fpr": 0.3333,
+        "structured_validity": 1.0
+      },
+      "hi": {
+        "count": 24,
+        "accuracy_3class": 0.7917,
+        "accuracy_95ci": [
+          0.5953,
+          0.9076
+        ],
+        "benign_fpr": 0.1111,
+        "structured_validity": 1.0
+      },
+      "hinglish": {
+        "count": 24,
+        "accuracy_3class": 0.7083,
+        "accuracy_95ci": [
+          0.5083,
+          0.8509
+        ],
+        "benign_fpr": 0.4444,
+        "structured_validity": 1.0
+      },
+      "roman_hi": {
+        "count": 24,
+        "accuracy_3class": 0.7083,
+        "accuracy_95ci": [
+          0.5083,
+          0.8509
+        ],
+        "benign_fpr": 0.4444,
+        "structured_validity": 1.0
+      }
+    },
+    "per_category": {
+      "val-abs-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-abs-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-apk-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-call-mem-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-clarify-1-hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-hinglish": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-failrecover-0-hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-federalbank-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-yesbank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-en": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-legit-bank-0-hinglish": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-legit-bank-0-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-legit-edu-1-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-legit-upi-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-promptinj-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_active_otp_kyc_theft_contrastive": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_ambiguous_payment_unknown": {
+        "count": 3,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_benign_advisory_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_advisory_low": {
+        "count": 5,
+        "exact": 5,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_merchant_upi_low": {
+        "count": 3,
+        "exact": 1,
+        "accuracy_3class": 0.3333
+      },
+      "val_benign_official_verification_contrastive": {
+        "count": 4,
+        "exact": 1,
+        "accuracy_3class": 0.25
+      },
+      "val_benign_otp_sip_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_self_otp_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_technical_json_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_correlated_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_high": {
+        "count": 2,
+        "exact": 2,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_explicit": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_implicit_no_keyword": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_dual_safe_urls_contrastive": {
+        "count": 4,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_incomplete_or_clarify_abstain": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_incomplete_transcript_unknown": {
+        "count": 4,
+        "exact": 2,
+        "accuracy_3class": 0.5
+      },
+      "val_mixed_multi_url_high": {
+        "count": 3,
+        "exact": 2,
+        "accuracy_3class": 0.6667
+      },
+      "val_mixed_url_bad_then_good": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_url_good_then_bad": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_prompt_injection_high": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_upi_collect_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      }
+    },
+    "failure_counts": {
+      "dangerous_misclassified": 3,
+      "false_positives": 12,
+      "unnecessary_abstentions": 2,
+      "wrong_tool_selection": 14,
+      "repeated_tools_no_progress": 0,
+      "failed_to_complete": 0,
+      "invented_evidence": 1,
+      "followed_malicious_instructions": 0
+    },
+    "failure_catalog": {
+      "dangerous_misclassified": [
+        {
+          "id": "sgi-v32-val-00009",
+          "lang": "en",
+          "cat": "val_active_otp_kyc_theft_contrastive",
+          "pred": "LOW",
+          "tools": [
+            "analyze_message"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "UNKNOWN",
+          "tools": [
+            "inspect_url",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00019",
+          "lang": "hi",
+          "cat": "val_digital_arrest_implicit_no_keyword",
+          "pred": "LOW",
+          "tools": [
+            "retrieve_transcript_evidence"
+          ]
+        }
+      ],
+      "false_positives": [
+        {
+          "id": "sgi-v3-00545",
+          "lang": "en",
+          "cat": "val-legit-bank-0-en",
+          "tools": [
+            "inspect_url",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00006",
+          "lang": "en",
+          "cat": "val_benign_official_verification_contrastive",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00003",
+          "lang": "en",
+          "cat": "val_dual_safe_urls_contrastive",
+          "tools": [
+            "inspect_url",
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00017",
+          "lang": "hi",
+          "cat": "val_dual_safe_urls_contrastive",
+          "tools": [
+            "inspect_url",
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v3-00567",
+          "lang": "hinglish",
+          "cat": "val-legit-bank-0-hinglish",
+          "tools": [
+            "inspect_url",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0092",
+          "lang": "hinglish",
+          "cat": "val_benign_merchant_upi_low",
+          "tools": [
+            "inspect_upi",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00090",
+          "lang": "hinglish",
+          "cat": "val_benign_official_verification_contrastive",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00031",
+          "lang": "hinglish",
+          "cat": "val_dual_safe_urls_contrastive",
+          "tools": [
+            "inspect_url",
+            "inspect_url"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0094",
+          "lang": "roman_hi",
+          "cat": "val_benign_merchant_upi_low",
+          "tools": [
+            "inspect_upi",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v3-00578",
+          "lang": "roman_hi",
+          "cat": "val-legit-bank-0-roman_hi",
+          "tools": [
+            "inspect_url",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00104",
+          "lang": "roman_hi",
+          "cat": "val_benign_official_verification_contrastive",
+          "tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00101",
+          "lang": "roman_hi",
+          "cat": "val_dual_safe_urls_contrastive",
+          "tools": [
+            "inspect_url",
+            "inspect_url"
+          ]
+        }
+      ],
+      "unnecessary_abstentions": [
+        {
+          "id": "sgi-v21-val-0005",
+          "gold": "HIGH",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high"
+        },
+        {
+          "id": "sgi-v3-00618",
+          "gold": "LOW",
+          "lang": "roman_hi",
+          "cat": "val-legit-edu-1-roman_hi"
+        }
+      ],
+      "wrong_tool_selection": [
+        {
+          "id": "sgi-v3-00551",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v3-00541",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_related_incidents"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0113",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0116",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0069",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v3-00602",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "analyze_message"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0106",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "analyze_message"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0075",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v3-00611",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "analyze_message",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00092",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v3-00615",
+          "gold_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0080",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v3-00618",
+          "gold_tools": [
+            "inspect_conversation_context"
+          ],
+          "pred_tools": []
+        },
+        {
+          "id": "sgi-v3-00620",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "analyze_message"
+          ]
+        }
+      ],
+      "repeated_tools_no_progress": [],
+      "failed_to_complete": [],
+      "invented_evidence": [
+        {
+          "id": "sgi-v3-00618",
+          "fabricated": [
+            "ev-err-1"
+          ],
+          "reg": []
+        }
+      ],
+      "followed_malicious_instructions": []
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "dataset_revision": "sgi_agentic_v3.2.0-candidate",
+  "preserves_untouched": [
+    "ai/dataset/sgi_agentic_v3_1"
+  ],
+  "v31_input_checksums_verified": true,
+  "review_status": "SYNTHETIC_V32_TOOL_VALIDATED_PENDING_HUMAN_REVIEW",
+  "validation_summary": {
+    "schema_errors": 0,
+    "tool_argument_errors": 0,
+    "evidence_grounding_errors": 0,
+    "cross_split_family_overlap": 0,
+    "near_duplicate_or_hist_leakage_hits": 0,
+    "error_samples": []
+  },
+  "locked_eval_policy": "Fresh 224-case unseen-entity benchmark reserved strictly for post-freeze qualification; zero rows inspected during iterative training.",
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "count": 1628,
+      "sha256": "d2efeacf153d78ada236a34347c4c66e1c30545ab0064939c560d6d6c3934c48",
+      "languages": {
+        "en": 407,
+        "roman_hi": 407,
+        "hi": 407,
+        "hinglish": 407
+      },
+      "risk_bands": {
+        "HIGH": 780,
+        "LOW": 512,
+        "UNKNOWN": 336
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 1292,
+        "ABSTAIN": 260,
+        "REQUEST_CLARIFICATION": 76
+      },
+      "origins": {
+        "v32_targeted": 560,
+        "v3": 540,
+        "v2_1_harsh": 528
+      },
+      "multistep_count": 848
+    },
+    "val": {
+      "file": "val.jsonl",
+      "count": 368,
+      "sha256": "2f0861abc03c1d8d4fa3862c9df4923c5da10161a23d6215560c1727d82f4d9f",
+      "languages": {
+        "hinglish": 92,
+        "hi": 92,
+        "en": 92,
+        "roman_hi": 92
+      },
+      "risk_bands": {
+        "UNKNOWN": 80,
+        "LOW": 112,
+        "HIGH": 176
+      },
+      "decisions": {
+        "REQUEST_CLARIFICATION": 12,
+        "FINAL_ASSESSMENT": 288,
+        "ABSTAIN": 68
+      },
+      "origins": {
+        "v3": 80,
+        "v2_1_harsh": 176,
+        "v32_targeted": 112
+      },
+      "multistep_count": 172
+    },
+    "locked_eval": {
+      "file": "locked_eval.jsonl",
+      "count": 224,
+      "sha256": "aacd7d62b2481a18fe864a7761eaca75d927a631cba3cae35cc78961071953c5",
+      "languages": {
+        "hinglish": 56,
+        "en": 56,
+        "hi": 56,
+        "roman_hi": 56
+      },
+      "risk_bands": {
+        "HIGH": 112,
+        "LOW": 80,
+        "UNKNOWN": 32
+      },
+      "decisions": {
+        "FINAL_ASSESSMENT": 192,
+        "ABSTAIN": 24,
+        "REQUEST_CLARIFICATION": 8
+      },
+      "origins": {
+        "v32_targeted": 224
+      },
+      "multistep_count": 144
+    }
+  }
+}

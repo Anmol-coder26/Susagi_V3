@@ -110,9 +110,11 @@ def quantize_in_place_exact_recipe(model: nn.Module, variant: str) -> tuple[int,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Directive 009 WS6/WS7 — Post-Merge FP16 vs 8w vs 4w Evaluation")
+    parser = argparse.ArgumentParser(description="Directive 009/010 — Post-Merge FP16 vs 8w vs 4w Evaluation")
     parser.add_argument("--merged-dir", default=DEFAULT_MERGED_REL)
+    parser.add_argument("--eval-jsonl", default="ai/dataset/sgi_agentic_v3_1/qualification_eval.jsonl")
     parser.add_argument("--qual-per-lang", type=int, default=4)
+    parser.add_argument("--max-new-tokens", type=int, default=120)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--out", default="ai/reports/dir009_15b_quantization_eval_report.json")
     args = parser.parse_args()
@@ -124,7 +126,7 @@ def main() -> None:
         tok.pad_token = tok.eos_token
 
     qual_rows = select_stratified_qual(
-        load_jsonl(REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v3_1" / "qualification_eval.jsonl"),
+        load_jsonl(REPO_ROOT / args.eval_jsonl),
         per_lang=args.qual_per_lang,
     )
 
@@ -151,7 +153,7 @@ def main() -> None:
             ref_logits.append(ref_model(input_ids=ids.to(device)).logits[:, -1, :].float().cpu().detach())
 
     t_ref0 = time.perf_counter()
-    ref_traces = run_batched_iterative_episodes(ref_model, tok, qual_rows, batch_size=args.batch_size, max_turns=5, max_new_tokens=120, split_label="fp16_ref")
+    ref_traces = run_batched_iterative_episodes(ref_model, tok, qual_rows, batch_size=args.batch_size, max_turns=5, max_new_tokens=args.max_new_tokens, split_label="fp16_ref")
     ref_eval_sec = round(time.perf_counter() - t_ref0, 2)
     ref_metrics = compute_ws2_metrics(ref_traces, round(torch.cuda.max_memory_allocated() / 1024**2, 2) if device == "cuda" else None)
     ref_metrics["runtime"]["wall_clock_sec"] = ref_eval_sec
@@ -179,7 +181,7 @@ def main() -> None:
                 top1_hits += int(qlog.argmax(-1).item() == rlog.argmax(-1).item())
 
         t0 = time.perf_counter()
-        q_traces = run_batched_iterative_episodes(m, tok, qual_rows, batch_size=args.batch_size, max_turns=5, max_new_tokens=120, split_label=var)
+        q_traces = run_batched_iterative_episodes(m, tok, qual_rows, batch_size=args.batch_size, max_turns=5, max_new_tokens=args.max_new_tokens, split_label=var)
         dt = round(time.perf_counter() - t0, 2)
         q_metrics = compute_ws2_metrics(q_traces, round(torch.cuda.max_memory_allocated() / 1024**2, 2) if device == "cuda" else None)
         q_metrics["runtime"]["wall_clock_sec"] = dt

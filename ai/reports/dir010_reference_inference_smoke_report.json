@@ -1,0 +1,165 @@
+{
+  "endpoint": "http://127.0.0.1:59552",
+  "health": {
+    "status": "READY",
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
+    "research_mode_only": true,
+    "sensitive_autonomous_actions_supported": false,
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "adapter_sha256": "44acec43edc18fce106e5af164c0e97cd54b7e10068ec835d7e5eba7ca2deeb0",
+    "cuda_vram_allocated_mb": 1134.1,
+    "requests_served": 0,
+    "failures": 0,
+    "error": null
+  },
+  "auth_401_enforced": true,
+  "oversize_413_enforced": true,
+  "invalid_400_and_timeout_504_enforced": true,
+  "concurrent_requests_verified": {
+    "count": 2,
+    "status_codes": [
+      200,
+      200
+    ]
+  },
+  "chat_completion": {
+    "latency_ms": 23001.3,
+    "usage": {
+      "prompt_tokens": 379,
+      "completion_tokens": 40,
+      "total_tokens": 419
+    },
+    "content": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://sbi-kyc.example.net/pan\"}}}"
+  },
+  "agent_investigate": {
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
+    "research_mode_only": true,
+    "sensitive_autonomous_actions_supported": false,
+    "final": {
+      "structured_valid": true,
+      "decision_type": "FINAL_ASSESSMENT",
+      "risk_band": "HIGH",
+      "threat_categories": [
+        "malicious_apk_distribution",
+        "brand_impersonation"
+      ],
+      "requested_actions": [],
+      "evidence_ids": [
+        "ev-1-inspect_url",
+        "ev-2-inspect_url"
+      ],
+      "uncertainties": [],
+      "recommended_actions": [
+        "BLOCK_NAVIGATION"
+      ],
+      "proposed_protective_action": "BLOCK_NAVIGATION",
+      "user_explanation": "Untrusted .apk sideload link impersonating HDFC (hdfc-verify.example.org); blocked."
+    },
+    "android_compatible_action": "BLOCK_NAVIGATION",
+    "registered_evidence": [
+      "ev-1-inspect_url",
+      "ev-2-inspect_url"
+    ],
+    "steps": [
+      {
+        "step": 1,
+        "latency_ms": 18061.5,
+        "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://hdfc-verify.example.org/app.apk\"}}}",
+        "parsed": {
+          "structured_valid": true,
+          "decision_type": "CALL_TOOL",
+          "raw_tool": "inspect_url",
+          "canonical_tool": "inspect_url",
+          "arguments": {
+            "url": "https://hdfc-verify.example.org/app.apk"
+          },
+          "tool_schema_error": null,
+          "risk_band": "UNKNOWN"
+        },
+        "tool_result": {
+          "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+          "tool_id": "inspect_url",
+          "succeeded": true,
+          "status": "SUSPICIOUS_INDICATOR",
+          "tool_status": "SUSPICIOUS_INDICATOR",
+          "host": "hdfc-verify.example.org",
+          "official": false,
+          "defanged_syntax": false,
+          "brand_mismatch": true,
+          "apk_sideload": true,
+          "redirect_spoof": false,
+          "risk": "HIGH",
+          "threat_evidence": true
+        }
+      },
+      {
+        "step": 2,
+        "latency_ms": 21193.8,
+        "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_call\": {\"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://play.google.com/store/apps/details?id=com.hdfcorporation.hdfccardissuer\"}}}",
+        "parsed": {
+          "structured_valid": true,
+          "decision_type": "CALL_TOOL",
+          "raw_tool": "inspect_url",
+          "canonical_tool": "inspect_url",
+          "arguments": {
+            "url": "https://play.google.com/store/apps/details?id=com.hdfcorporation.hdfccardissuer"
+          },
+          "tool_schema_error": null,
+          "risk_band": "UNKNOWN"
+        },
+        "tool_result": {
+          "source": "DETERMINISTIC_URL_INSPECTOR_V2",
+          "tool_id": "inspect_url",
+          "succeeded": true,
+          "status": "SUSPICIOUS_INDICATOR",
+          "tool_status": "SUSPICIOUS_INDICATOR",
+          "host": "play.google.com",
+          "official": false,
+          "defanged_syntax": false,
+          "brand_mismatch": true,
+          "apk_sideload": false,
+          "redirect_spoof": false,
+          "risk": "HIGH",
+          "threat_evidence": true
+        }
+      },
+      {
+        "step": 3,
+        "latency_ms": 46259.1,
+        "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"risk_band\": \"HIGH\", \"threat_categories\": [\"malicious_apk_distribution\", \"brand_impersonation\"], \"evidence_ids\": [\"ev-1-inspect_url\", \"ev-2-inspect_url\"], \"recommended_actions\": [\"BLOCK_NAVIGATION\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Untrusted .apk sideload link impersonating HDFC (hdfc-verify.example.org); blocked.\"}",
+        "parsed": {
+          "structured_valid": true,
+          "decision_type": "FINAL_ASSESSMENT",
+          "risk_band": "HIGH",
+          "threat_categories": [
+            "malicious_apk_distribution",
+            "brand_impersonation"
+          ],
+          "requested_actions": [],
+          "evidence_ids": [
+            "ev-1-inspect_url",
+            "ev-2-inspect_url"
+          ],
+          "uncertainties": [],
+          "recommended_actions": [
+            "BLOCK_NAVIGATION"
+          ],
+          "proposed_protective_action": "BLOCK_NAVIGATION",
+          "user_explanation": "Untrusted .apk sideload link impersonating HDFC (hdfc-verify.example.org); blocked."
+        }
+      }
+    ]
+  },
+  "health_after": {
+    "status": "READY",
+    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
+    "research_mode_only": true,
+    "sensitive_autonomous_actions_supported": false,
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "adapter_sha256": "44acec43edc18fce106e5af164c0e97cd54b7e10068ec835d7e5eba7ca2deeb0",
+    "cuda_vram_allocated_mb": 1150.4,
+    "requests_served": 5,
+    "failures": 6,
+    "error": null
+  }
+}

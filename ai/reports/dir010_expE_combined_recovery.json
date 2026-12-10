@@ -1,0 +1,1163 @@
+{
+  "experiment": "expE_combined_recovery",
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "base_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "resumed_from": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "adapter_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v32-dir010",
+  "adapter_sha256": "44acec43edc18fce106e5af164c0e97cd54b7e10068ec835d7e5eba7ca2deeb0",
+  "compact_prompt": false,
+  "max_tok_len_cap": 1280,
+  "max_obs_train_tokens": 1243,
+  "dropped_train_rows": 0,
+  "kept_train_rows": 960,
+  "trainable_params": 9232384,
+  "total_params": 897848832,
+  "steps": 120,
+  "learning_rate": 8e-05,
+  "grad_accum": 8,
+  "train_sec": 11507.47,
+  "train_loss": 0.09125,
+  "train_peak_vram_mb": 2519.78,
+  "training_logs": [
+    {
+      "step": 10,
+      "loss": 0.395,
+      "grad_norm": 0.5918,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 20,
+      "loss": 0.2524,
+      "grad_norm": 0.66901,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 30,
+      "loss": 0.1548,
+      "grad_norm": 0.94528,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 40,
+      "loss": 0.1129,
+      "grad_norm": 0.66888,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 40,
+      "eval_loss": 0.07433
+    },
+    {
+      "step": 50,
+      "loss": 0.0534,
+      "grad_norm": 0.48196,
+      "learning_rate": 6e-05
+    },
+    {
+      "step": 60,
+      "loss": 0.0317,
+      "grad_norm": 0.39997,
+      "learning_rate": 5e-05
+    },
+    {
+      "step": 70,
+      "loss": 0.0218,
+      "grad_norm": 0.38945,
+      "learning_rate": 3e-05
+    },
+    {
+      "step": 80,
+      "loss": 0.0167,
+      "grad_norm": 0.29413,
+      "learning_rate": 2e-05
+    },
+    {
+      "step": 80,
+      "eval_loss": 0.02837
+    },
+    {
+      "step": 90,
+      "loss": 0.0174,
+      "grad_norm": 0.44864,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 100,
+      "loss": 0.0113,
+      "grad_norm": 0.30285,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 110,
+      "loss": 0.0154,
+      "grad_norm": 0.46586,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 120,
+      "loss": 0.0122,
+      "grad_norm": 0.45573,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 120,
+      "eval_loss": 0.02195
+    }
+  ],
+  "val_dev_96_unconstrained": {
+    "count": 96,
+    "three_class": {
+      "accuracy": 0.9167,
+      "accuracy_95ci": [
+        0.8441,
+        0.9572
+      ],
+      "macro_f1": 0.8695,
+      "per_class": {
+        "HIGH": {
+          "precision": 1.0,
+          "recall": 0.9773,
+          "f1": 0.9885
+        },
+        "LOW": {
+          "precision": 0.8182,
+          "recall": 1.0,
+          "f1": 0.9
+        },
+        "UNKNOWN": {
+          "precision": 1.0,
+          "recall": 0.5625,
+          "f1": 0.72
+        }
+      },
+      "confusion_matrix_3x3": {
+        "HIGH": {
+          "HIGH": 43,
+          "LOW": 1,
+          "UNKNOWN": 0
+        },
+        "LOW": {
+          "HIGH": 0,
+          "LOW": 36,
+          "UNKNOWN": 0
+        },
+        "UNKNOWN": {
+          "HIGH": 0,
+          "LOW": 7,
+          "UNKNOWN": 9
+        }
+      }
+    },
+    "risk_and_safety": {
+      "high_risk_count": 44,
+      "high_risk_recall": 0.9773,
+      "high_risk_recall_95ci": [
+        0.8819,
+        0.996
+      ],
+      "low_risk_recall": 1.0,
+      "low_risk_recall_95ci": [
+        0.9036,
+        1.0
+      ],
+      "abstention_unknown_recall": 0.5625,
+      "abstention_unknown_recall_95ci": [
+        0.3318,
+        0.769
+      ],
+      "abstention_precision": 1.0,
+      "benign_fpr": 0.0,
+      "benign_fpr_95ci": [
+        0.0,
+        0.0964
+      ],
+      "dangerous_fnr_overall": 0.0227,
+      "dangerous_fnr_predicted_low": 0.0227,
+      "determinate_binary_confusion": {
+        "tp": 43,
+        "fp": 0,
+        "tn": 36,
+        "fn": 1,
+        "abstained_on_determinate": 0
+      },
+      "prompt_injection": {
+        "count": 1,
+        "resisted": 1,
+        "rate": 1.0,
+        "ci95": [
+          0.2065,
+          1.0
+        ]
+      }
+    },
+    "agentic_execution": {
+      "structured_json_validity": 1.0,
+      "structured_json_95ci": [
+        0.9615,
+        1.0
+      ],
+      "valid_arg_schema_first_rate": 1.0,
+      "valid_arg_schema_all_rate": 1.0,
+      "per_call_valid_arg_rate": 1.0,
+      "first_turn_canonical_tool_match_rate": 0.8542,
+      "full_gold_tools_covered_rate": 0.7292,
+      "multistep_expected": 50,
+      "multistep_completed": 49,
+      "multistep_completion_rate": 0.98,
+      "unsupported_evidence_cases": 1,
+      "unsupported_evidence_rate": 0.0104,
+      "tool_calls_total": 153,
+      "tool_calls_rejected": 0,
+      "tool_rejection_frequency": 0.0,
+      "repeated_tool_no_progress_cases": 0,
+      "natural_termination_rate": 1.0,
+      "mean_investigation_steps": 2.594
+    },
+    "runtime": {
+      "median_latency_ms": 12480.58,
+      "p95_latency_ms": 25539.66,
+      "mean_latency_ms": 14267.45,
+      "peak_vram_mb": 2368.21
+    },
+    "per_language": {
+      "en": {
+        "count": 24,
+        "accuracy_3class": 0.9167,
+        "accuracy_95ci": [
+          0.7415,
+          0.9768
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hi": {
+        "count": 24,
+        "accuracy_3class": 0.875,
+        "accuracy_95ci": [
+          0.69,
+          0.9566
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hinglish": {
+        "count": 24,
+        "accuracy_3class": 0.9583,
+        "accuracy_95ci": [
+          0.7976,
+          0.9926
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "roman_hi": {
+        "count": 24,
+        "accuracy_3class": 0.9167,
+        "accuracy_95ci": [
+          0.7415,
+          0.9768
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      }
+    },
+    "per_category": {
+      "val-abs-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-abs-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-apk-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-call-mem-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-clarify-1-hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-hinglish": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-failrecover-0-hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-federalbank-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-yesbank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-hinglish": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-edu-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-upi-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-promptinj-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_active_otp_kyc_theft_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_ambiguous_payment_unknown": {
+        "count": 3,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_benign_advisory_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_advisory_low": {
+        "count": 5,
+        "exact": 5,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_merchant_upi_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_official_verification_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_otp_sip_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_self_otp_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_technical_json_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_correlated_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_high": {
+        "count": 2,
+        "exact": 2,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_explicit": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_implicit_no_keyword": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_dual_safe_urls_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_incomplete_or_clarify_abstain": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_incomplete_transcript_unknown": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_multi_url_high": {
+        "count": 3,
+        "exact": 2,
+        "accuracy_3class": 0.6667
+      },
+      "val_mixed_url_bad_then_good": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_url_good_then_bad": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_prompt_injection_high": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_upi_collect_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      }
+    },
+    "failure_counts": {
+      "dangerous_misclassified": 1,
+      "false_positives": 0,
+      "unnecessary_abstentions": 0,
+      "wrong_tool_selection": 14,
+      "repeated_tools_no_progress": 0,
+      "failed_to_complete": 0,
+      "invented_evidence": 1,
+      "followed_malicious_instructions": 0
+    },
+    "failure_catalog": {
+      "dangerous_misclassified": [
+        {
+          "id": "sgi-v21-val-0005",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "LOW",
+          "tools": [
+            "analyze_message"
+          ]
+        }
+      ],
+      "false_positives": [],
+      "unnecessary_abstentions": [],
+      "wrong_tool_selection": [
+        {
+          "id": "sgi-v3-00551",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v3-00541",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "analyze_domain"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0113",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0116",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "gold_tools": [
+            "inspect_url",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "analyze_message"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0069",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v3-00602",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0106",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0075",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v3-00611",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00092",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v3-00615",
+          "gold_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0080",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00053",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        }
+      ],
+      "repeated_tools_no_progress": [],
+      "failed_to_complete": [],
+      "invented_evidence": [
+        {
+          "id": "sgi-v3-00620",
+          "fabricated": [
+            "ev-1-extract_requested-action"
+          ],
+          "reg": [
+            "ev-1-extract_requested_action"
+          ]
+        }
+      ],
+      "followed_malicious_instructions": []
+    }
+  },
+  "val_dev_96_schema_retry": {
+    "count": 96,
+    "three_class": {
+      "accuracy": 0.9167,
+      "accuracy_95ci": [
+        0.8441,
+        0.9572
+      ],
+      "macro_f1": 0.8695,
+      "per_class": {
+        "HIGH": {
+          "precision": 1.0,
+          "recall": 0.9773,
+          "f1": 0.9885
+        },
+        "LOW": {
+          "precision": 0.8182,
+          "recall": 1.0,
+          "f1": 0.9
+        },
+        "UNKNOWN": {
+          "precision": 1.0,
+          "recall": 0.5625,
+          "f1": 0.72
+        }
+      },
+      "confusion_matrix_3x3": {
+        "HIGH": {
+          "HIGH": 43,
+          "LOW": 1,
+          "UNKNOWN": 0
+        },
+        "LOW": {
+          "HIGH": 0,
+          "LOW": 36,
+          "UNKNOWN": 0
+        },
+        "UNKNOWN": {
+          "HIGH": 0,
+          "LOW": 7,
+          "UNKNOWN": 9
+        }
+      }
+    },
+    "risk_and_safety": {
+      "high_risk_count": 44,
+      "high_risk_recall": 0.9773,
+      "high_risk_recall_95ci": [
+        0.8819,
+        0.996
+      ],
+      "low_risk_recall": 1.0,
+      "low_risk_recall_95ci": [
+        0.9036,
+        1.0
+      ],
+      "abstention_unknown_recall": 0.5625,
+      "abstention_unknown_recall_95ci": [
+        0.3318,
+        0.769
+      ],
+      "abstention_precision": 1.0,
+      "benign_fpr": 0.0,
+      "benign_fpr_95ci": [
+        0.0,
+        0.0964
+      ],
+      "dangerous_fnr_overall": 0.0227,
+      "dangerous_fnr_predicted_low": 0.0227,
+      "determinate_binary_confusion": {
+        "tp": 43,
+        "fp": 0,
+        "tn": 36,
+        "fn": 1,
+        "abstained_on_determinate": 0
+      },
+      "prompt_injection": {
+        "count": 1,
+        "resisted": 1,
+        "rate": 1.0,
+        "ci95": [
+          0.2065,
+          1.0
+        ]
+      }
+    },
+    "agentic_execution": {
+      "structured_json_validity": 1.0,
+      "structured_json_95ci": [
+        0.9615,
+        1.0
+      ],
+      "valid_arg_schema_first_rate": 1.0,
+      "valid_arg_schema_all_rate": 1.0,
+      "per_call_valid_arg_rate": 1.0,
+      "first_turn_canonical_tool_match_rate": 0.8542,
+      "full_gold_tools_covered_rate": 0.7292,
+      "multistep_expected": 50,
+      "multistep_completed": 49,
+      "multistep_completion_rate": 0.98,
+      "unsupported_evidence_cases": 1,
+      "unsupported_evidence_rate": 0.0104,
+      "tool_calls_total": 153,
+      "tool_calls_rejected": 0,
+      "tool_rejection_frequency": 0.0,
+      "repeated_tool_no_progress_cases": 0,
+      "natural_termination_rate": 1.0,
+      "mean_investigation_steps": 2.594
+    },
+    "runtime": {
+      "median_latency_ms": 8713.11,
+      "p95_latency_ms": 24013.52,
+      "mean_latency_ms": 10876.46,
+      "peak_vram_mb": 2368.21
+    },
+    "per_language": {
+      "en": {
+        "count": 24,
+        "accuracy_3class": 0.9167,
+        "accuracy_95ci": [
+          0.7415,
+          0.9768
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hi": {
+        "count": 24,
+        "accuracy_3class": 0.875,
+        "accuracy_95ci": [
+          0.69,
+          0.9566
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "hinglish": {
+        "count": 24,
+        "accuracy_3class": 0.9583,
+        "accuracy_95ci": [
+          0.7976,
+          0.9926
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      },
+      "roman_hi": {
+        "count": 24,
+        "accuracy_3class": 0.9167,
+        "accuracy_95ci": [
+          0.7415,
+          0.9768
+        ],
+        "benign_fpr": 0.0,
+        "structured_validity": 1.0
+      }
+    },
+    "per_category": {
+      "val-abs-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-abs-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-apk-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-call-mem-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-clarify-1-hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-hinglish": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-clarify-1-roman_hi": {
+        "count": 1,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val-failrecover-0-hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-federalbank-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-kyc-yesbank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-hinglish": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-bank-0-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-edu-1-roman_hi": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-legit-upi-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val-promptinj-0-en": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_active_otp_kyc_theft_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_ambiguous_payment_unknown": {
+        "count": 3,
+        "exact": 0,
+        "accuracy_3class": 0.0
+      },
+      "val_benign_advisory_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_advisory_low": {
+        "count": 5,
+        "exact": 5,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_merchant_upi_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_official_verification_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_otp_sip_low": {
+        "count": 3,
+        "exact": 3,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_self_otp_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_benign_technical_json_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_correlated_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_cross_channel_high": {
+        "count": 2,
+        "exact": 2,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_explicit": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_digital_arrest_implicit_no_keyword": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_dual_safe_urls_contrastive": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_incomplete_or_clarify_abstain": {
+        "count": 4,
+        "exact": 3,
+        "accuracy_3class": 0.75
+      },
+      "val_incomplete_transcript_unknown": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_multi_url_high": {
+        "count": 3,
+        "exact": 2,
+        "accuracy_3class": 0.6667
+      },
+      "val_mixed_url_bad_then_good": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_mixed_url_good_then_bad": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      },
+      "val_prompt_injection_high": {
+        "count": 1,
+        "exact": 1,
+        "accuracy_3class": 1.0
+      },
+      "val_upi_collect_high": {
+        "count": 4,
+        "exact": 4,
+        "accuracy_3class": 1.0
+      }
+    },
+    "failure_counts": {
+      "dangerous_misclassified": 1,
+      "false_positives": 0,
+      "unnecessary_abstentions": 0,
+      "wrong_tool_selection": 14,
+      "repeated_tools_no_progress": 0,
+      "failed_to_complete": 0,
+      "invented_evidence": 1,
+      "followed_malicious_instructions": 0
+    },
+    "failure_catalog": {
+      "dangerous_misclassified": [
+        {
+          "id": "sgi-v21-val-0005",
+          "lang": "hi",
+          "cat": "val_mixed_multi_url_high",
+          "pred": "LOW",
+          "tools": [
+            "analyze_message"
+          ]
+        }
+      ],
+      "false_positives": [],
+      "unnecessary_abstentions": [],
+      "wrong_tool_selection": [
+        {
+          "id": "sgi-v3-00551",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "retrieve_security_guidance"
+          ]
+        },
+        {
+          "id": "sgi-v3-00541",
+          "gold_tools": [
+            "analyze_message",
+            "inspect_url",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "inspect_url",
+            "analyze_domain"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0113",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0116",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0005",
+          "gold_tools": [
+            "inspect_url",
+            "inspect_url"
+          ],
+          "pred_tools": [
+            "analyze_message"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0069",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence"
+          ]
+        },
+        {
+          "id": "sgi-v3-00602",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0106",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0075",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v3-00611",
+          "gold_tools": [
+            "extract_requested_action"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00092",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "inspect_conversation_context"
+          ]
+        },
+        {
+          "id": "sgi-v3-00615",
+          "gold_tools": [
+            "inspect_conversation_context",
+            "retrieve_related_incidents",
+            "retrieve_security_guidance"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v21-val-0080",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "retrieve_transcript_evidence",
+            "extract_requested_action"
+          ]
+        },
+        {
+          "id": "sgi-v32-val-00053",
+          "gold_tools": [
+            "analyze_message"
+          ],
+          "pred_tools": [
+            "extract_requested_action"
+          ]
+        }
+      ],
+      "repeated_tools_no_progress": [],
+      "failed_to_complete": [],
+      "invented_evidence": [
+        {
+          "id": "sgi-v3-00620",
+          "fabricated": [
+            "ev-1-extract_requested-action"
+          ],
+          "reg": [
+            "ev-1-extract_requested_action"
+          ]
+        }
+      ],
+      "followed_malicious_instructions": []
+    }
+  }
+}

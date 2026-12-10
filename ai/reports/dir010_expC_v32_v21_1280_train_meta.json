@@ -1,0 +1,71 @@
+{
+  "experiment": "expC_v32_v21_1280",
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "base_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "resumed_from": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "adapter_dir": "artifacts/checkpoints/dir010_expC_v32_v21_1280",
+  "adapter_sha256": "66eeb6bfb7993b2745542731d213cbf64176406c3e6a578971b013c396a36987",
+  "compact_prompt": false,
+  "max_tok_len_cap": 1280,
+  "max_obs_train_tokens": 1243,
+  "dropped_train_rows": 0,
+  "kept_train_rows": 960,
+  "trainable_params": 9232384,
+  "total_params": 897848832,
+  "steps": 60,
+  "learning_rate": 8e-05,
+  "grad_accum": 8,
+  "train_sec": 5833.8,
+  "train_loss": 0.19372,
+  "train_peak_vram_mb": 2517.94,
+  "training_logs": [
+    {
+      "step": 10,
+      "loss": 0.4122,
+      "grad_norm": 0.59074,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 20,
+      "loss": 0.2757,
+      "grad_norm": 0.68643,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 20,
+      "eval_loss": 0.23074
+    },
+    {
+      "step": 30,
+      "loss": 0.1765,
+      "grad_norm": 0.88173,
+      "learning_rate": 5e-05
+    },
+    {
+      "step": 40,
+      "loss": 0.1399,
+      "grad_norm": 0.68427,
+      "learning_rate": 3e-05
+    },
+    {
+      "step": 40,
+      "eval_loss": 0.1163
+    },
+    {
+      "step": 50,
+      "loss": 0.0824,
+      "grad_norm": 0.61613,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 60,
+      "loss": 0.0756,
+      "grad_norm": 0.79405,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 60,
+      "eval_loss": 0.09438
+    }
+  ]
+}
