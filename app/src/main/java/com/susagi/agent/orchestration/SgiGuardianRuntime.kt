@@ -139,7 +139,7 @@ object SgiGuardianRuntime {
 
     fun recordDirectInvestigationTrace(trace: AgentExecutionTrace) {
         synchronized(initLock) {
-            if (trace.inferenceStatus == InferenceStatus.READY && trace.toolCallsExecuted.isNotEmpty()) {
+            if (trace.isAgenticVerified()) {
                 lastAgenticVerifiedModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
             }
             _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
@@ -610,7 +610,7 @@ object SgiGuardianRuntime {
                         if (capturedEpoch != generationEpoch.get() || isSubjectRevoked(trace.incidentId, task.sessionId)) {
                             return@startWorker
                         }
-                        if (trace.inferenceStatus == InferenceStatus.READY && trace.toolCallsExecuted.isNotEmpty()) {
+                        if (trace.isAgenticVerified()) {
                             lastAgenticVerifiedModelId = resolvedClient.capability.modelId
                         }
                         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
@@ -685,11 +685,11 @@ object SgiGuardianRuntime {
 
         val origin = when {
             customModelClient == null && llama?.isRealNativeJniActive == true &&
-                (latestTrace?.inferenceStatus == InferenceStatus.READY ||
+                (latestTrace?.inferenceTelemetry?.isNativeExecutionVerifiedForRequest() == true ||
                     lastAgenticVerifiedModelId != null ||
                     lastSmokeVerifiedModelId != null) ->
                 ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
-            latestTrace != null && latestTrace.inferenceStatus == InferenceStatus.READY ->
+            latestTrace != null && latestTrace.inferenceTelemetry?.isGenuineModelExecution == true ->
                 (customModelClient?.capability?.originClassification ?: ModelOriginClassification.PRETRAINED_REFERENCE)
             customModelClient != null && customModelClient?.currentStatus() == InferenceStatus.READY ->
                 customModelClient!!.capability.originClassification

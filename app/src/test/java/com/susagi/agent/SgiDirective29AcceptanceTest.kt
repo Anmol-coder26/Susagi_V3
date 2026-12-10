@@ -272,4 +272,157 @@ class SgiDirective29AcceptanceTest {
         assertTrue(unverifiedBlock.contains("https://second-link.example.net/b"))
         SgiGuardianRuntime.releaseResources()
     }
+
+    @Test
+    fun workstreamsABEF_verificationPredicate_multiUrlPathCoverage_typedMemory_andBenignChatIsolation() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+
+        // Workstream A: Mandatory fast-0 / scripted double must NOT count as genuine completed agentic investigation
+        val scriptedOrch = GuardianAgentOrchestrator(
+            modelClient = object : AgentModelClient {
+                override val capability = ModelCapability("scripted-double", "1", ModelChatTemplate.QWEN2_CHATML, true, true, 2048, "kotlin_unit_test_stub")
+                override fun currentStatus() = InferenceStatus.READY
+                override suspend fun decideNextStep(request: AgentModelRequest) = AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = emptyList(),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        userExplanation = "ok"
+                    ),
+                    capability = capability,
+                    rawOutput = """{"decision_type":"FINAL_ASSESSMENT"}""",
+                    generatedTokenCount = 5
+                )
+            }
+        )
+        val scriptedTrace = scriptedOrch.investigate(
+            SecurityObservation(
+                sessionId = "ws-a-scripted",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Meeting at 3pm today",
+                authorizationContext = AuthorizationContext(explicitOwnerConsent = true, protectionSettingEnabled = true, inspectSubmittedContentAllowed = true)
+            )
+        )
+        assertFalse(scriptedTrace.isAgenticVerified())
+        assertEquals(
+            com.susagi.agent.orchestration.AgenticVerificationClassification.SCRIPTED_OR_CONTROLLED_DOUBLE,
+            scriptedTrace.inferenceTelemetry!!.verificationClassification
+        )
+        SgiGuardianRuntime.recordDirectInvestigationTrace(scriptedTrace)
+        assertTrue(SgiGuardianRuntime.runtimeStatus.value.readinessStage != com.susagi.agent.orchestration.ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED)
+
+        // Workstream A: Immediate clarification by genuine hosted client -> GENUINE_CLARIFICATION_OR_ABSTENTION (not multi-step completed)
+        val hostedClarifyOrch = GuardianAgentOrchestrator(
+            modelClient = object : AgentModelClient {
+                override val capability = ModelCapability("Qwen/Qwen2.5-1.5B-Instruct", "remote", ModelChatTemplate.QWEN2_CHATML, true, true, 4096, "remote-http-reference", originClassification = ModelOriginClassification.REMOTE_REFERENCE)
+                override fun currentStatus() = InferenceStatus.READY
+                override suspend fun decideNextStep(request: AgentModelRequest) = AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = AgentDecision(
+                        decisionType = AgentDecisionType.REQUEST_CLARIFICATION,
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        clarificationQuestion = "Who sent this link?",
+                        userExplanation = "Need sender context."
+                    ),
+                    capability = capability,
+                    rawOutput = """{"decision_type":"REQUEST_CLARIFICATION"}""",
+                    generatedTokenCount = 14
+                )
+            }
+        )
+        val clarifyTrace = hostedClarifyOrch.investigate(
+            SecurityObservation(
+                sessionId = "ws-a-clarify",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Please check this",
+                authorizationContext = AuthorizationContext(explicitOwnerConsent = true, protectionSettingEnabled = true, inspectSubmittedContentAllowed = true)
+            )
+        )
+        assertEquals(
+            com.susagi.agent.orchestration.AgenticVerificationClassification.GENUINE_CLARIFICATION_OR_ABSTENTION,
+            clarifyTrace.inferenceTelemetry!!.verificationClassification
+        )
+        assertTrue(clarifyTrace.inferenceTelemetry!!.isGenuineModelExecution)
+        assertFalse(clarifyTrace.isAgenticVerified())
+
+        // Workstream B: Same hostname with different paths & failed URL tool must NEVER be conflated as inspected
+        val sameHostPrompt = com.susagi.agent.contracts.AgentPromptConstructor.buildStructuredAgentPrompt(
+            AgentModelRequest(
+                sessionId = "ws-b-same-host",
+                iteration = 2,
+                remainingStepBudget = 3,
+                remainingToolCallBudget = 4,
+                inputChannel = CanonicalInputType.MESSAGE,
+                sanitizedObservation = "Compare https://portal.example.org/info and https://portal.example.org/payload.apk and https://fail.example.net/broken",
+                conversationContext = emptyList(),
+                availableTools = emptyList(),
+                registeredEvidence = emptyList(),
+                previousToolResults = listOf(
+                    com.susagi.agent.contracts.ToolResult(
+                        callId = "c-domain",
+                        toolId = "analyze_domain",
+                        succeeded = true,
+                        status = com.susagi.agent.contracts.ToolResultStatus.CONFIRMED_OBSERVATION,
+                        facts = mapOf("normalizedHost" to "portal.example.org")
+                    ),
+                    com.susagi.agent.contracts.ToolResult(
+                        callId = "c-info",
+                        toolId = "inspect_url",
+                        succeeded = true,
+                        status = com.susagi.agent.contracts.ToolResultStatus.CONFIRMED_OBSERVATION,
+                        facts = mapOf("canonicalDestination" to "https://portal.example.org/info")
+                    ),
+                    com.susagi.agent.contracts.ToolResult(
+                        callId = "c-fail",
+                        toolId = "inspect_url",
+                        succeeded = false,
+                        status = com.susagi.agent.contracts.ToolResultStatus.FAILED_OPERATION,
+                        facts = mapOf("canonicalDestination" to "https://fail.example.net/broken"),
+                        error = "TIMEOUT"
+                    )
+                ),
+                incidentMemoryHints = emptyList()
+            ),
+            ModelCapability("test", "1", ModelChatTemplate.QWEN2_CHATML, true, true, 4096, "test")
+        )
+        val blockB = sameHostPrompt.userPayload.substringAfter("<unverified_artifacts>").substringBefore("</unverified_artifacts>")
+        assertFalse(blockB.contains("https://portal.example.org/info"))
+        assertTrue("Different path on same domain must still need inspect_url", blockB.contains("https://portal.example.org/payload.apk"))
+        assertTrue("Failed URL must be flagged explicitly as failed, never as inspected", blockB.contains("https://fail.example.net/broken"))
+
+        // Workstream E: Typed incident memory prevents substring / unrelated cross-contamination
+        val mem = SgiGuardianRuntime.memorySystem
+        mem.recordIncident(
+            com.susagi.agent.memory.IncidentMemoryEntry(
+                incidentId = "INC-WS-E-1",
+                createdAtMs = System.currentTimeMillis(),
+                threatCategory = "BANK_KYC_IMPERSONATION",
+                entities = setOf("evil-portal.example.top", "scammer@ybl"),
+                confirmedFindings = listOf("Prior spoofed portal"),
+                protectiveActionsTaken = listOf("BLOCK_NAVIGATION"),
+                resolutionStatus = "BLOCKED",
+                sessionId = "s-prior-e"
+            )
+        )
+        val unrelated = mem.retrieveAuthorizedRelatedIncidentsDetailed(
+            queryEntities = setOf("https://safe-portal.example.org/view/42", "portal"),
+            queryCategory = "GENERAL"
+        )
+        assertTrue("Unrelated 'portal' substring must NOT match evil-portal.example.top", unrelated.isEmpty())
+        val related = mem.retrieveAuthorizedRelatedIncidentsDetailed(
+            queryEntities = setOf("https://evil-portal.example.top/pan"),
+            queryCategory = ""
+        )
+        assertEquals(1, related.size)
+        assertEquals(com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.EXACT_DOMAIN_RELATIONSHIP, related.first().matchType)
+
+        // Workstream F: Benign conversational queries do NOT route to security incident creation
+        assertFalse(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Hello, how can I stay safe online?"))
+        assertFalse(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("What is two factor authentication?"))
+        assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Check https://sbi-kyc.example.top/pan now"))
+        assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Send urgent fee to scammer@ybl"))
+
+        SgiGuardianRuntime.releaseResources()
+    }
 }

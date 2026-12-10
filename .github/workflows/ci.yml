@@ -190,7 +190,7 @@ jobs:
   android-emulator-level-b:
     name: Level-B Emulator UI & Permission Smoke (x86_64 only)
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 75
     needs:
       - android-build-and-tests
     if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator' || startsWith(github.ref, 'refs/heads/integration/')))
@@ -381,7 +381,7 @@ jobs:
             timeout 15 adb shell "run-as com.susagi.guardian2 tee files/ephemeral_ref_bridge.json >/dev/null" < /tmp/ephemeral_ref_bridge.json
             rm -f /tmp/ephemeral_ref_bridge.json
 
-            timeout -k 15 1600 adb shell am instrument -w -r \
+            timeout -k 15 2400 adb shell am instrument -w -r \
               -e class com.susagi.agent.GenuineReferenceInferenceDeviceTest \
               com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument_genuine_llm.log 2>&1
             GENUINE_EXIT=$?
@@ -519,9 +519,12 @@ jobs:
               gen_log = open("build_evidence/instrument_genuine_llm.log", encoding="utf-8", errors="replace").read()
           gen_ok = any(line.startswith("OK (") for line in gen_log.splitlines())
           if genuine_exit != 0 or not gen_ok or not os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
-              for c in (telem.get("calls") or [])[:9]:
-                  out_s = str(c.get("generated_output", "")).replace("\n", " ")[:260]
+              for c in (telem.get("calls") or []):
+                  out_s = str(c.get("generated_output", "")).replace("\n", " ")[:220]
                   print(f"::warning::LLM_CALL_{c.get('call_index')} ms={c.get('latency_ms')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')} out={out_s}")
+              if os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
+                  partial = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
+                  print(f"::warning::PARTIAL_TRACE_DUMP runStatus={partial.get('runStatus')} fail={partial.get('failureReason')} completed={list((partial.get('scenarios') or {}).keys())}")
               stack_lines = [l for l in gen_log.splitlines() if "stack=" in l or "Assertion" in l or "Failure" in l or "Exception" in l or "GenuineReferenceInferenceDeviceTest" in l]
               head = " | ".join(stack_lines[:10] if stack_lines else gen_log.splitlines()[:20])
               print(f"::error::GENUINE_LLM_DEVICE_TEST_FAILED exit={genuine_exit} ok={gen_ok} detail={head[:700]}")
@@ -557,11 +560,17 @@ jobs:
                   fin_a = v.get("finalAssessment") or {}
                   base_a = v.get("deterministicBaseline") or {}
                   tools_ex = [f"{t.get('toolId')}->{t.get('status')}" for t in (v.get("toolsExecuted") or [])]
-                  init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:220]
-                  last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:260]
+                  init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:180]
+                  last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:220]
+                  per_tel = v.get("perRequestInferenceTelemetry") or {}
+                  tb = per_tel.get("timingBreakdown") or {}
+                  cov = v.get("destinationCoverage") or []
+                  cov_s = [f"{c.get('host')}{c.get('pathAndQuery')}={c.get('status')}" for c in cov]
                   parts.append(
-                      f"[{k}] status={v.get('completionStatus')} schema={v.get('schemaValidationStatus')} "
+                      f"[{k}] status={v.get('completionStatus')} class={per_tel.get('verificationClassification')} schema={v.get('schemaValidationStatus')} "
                       f"base={base_a.get('riskBand')}:{base_a.get('threatCategory')} inf={v.get('modelInfluencedOutcome')} "
+                      f"timings={tb.get('queueWaitMs')}/{tb.get('modelInferenceMs')}/{tb.get('toolExecutionMs')}ms "
+                      f"mtools={per_tel.get('modelSelectedToolsExecuted')} cov={cov_s} "
                       f"init={init_d.get('decisionType')}:{init_d.get('toolId')}({init_d.get('latencyMs')}ms) "
                       f"tools={tools_ex} subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) + '(' + str(s.get('latencyMs')) + 'ms)' for s in subs]} "
                       f"risk={fin_a.get('riskBand')} cat={fin_a.get('threatCategory')} prop={v.get('proposedProtectiveAction')} "

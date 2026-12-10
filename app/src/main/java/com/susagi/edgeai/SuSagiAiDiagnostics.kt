@@ -817,11 +817,14 @@ class SuSagiAiDiagnosticsRunner(
             val nativeVerified = isNativeActive &&
                 telemetry != null &&
                 telemetry.isNativeExecutionVerifiedForRequest() &&
+                telemetry.isGenuineModelExecution &&
                 trace.inferenceStatus == com.susagi.agent.contracts.InferenceStatus.READY &&
                 !trace.modelOutputDiscarded
             val backendLabel = telemetry?.actualBackendUsed ?: "Deterministic-SafetyBarrier-Fallback"
             val modelId = telemetry?.modelArtifactId ?: (trace?.aiModelUsed ?: "Deterministic-Shield")
-            val tools = trace?.toolCallsExecuted?.joinToString(",") { it.toolId }?.ifBlank { "none" } ?: "none"
+            val tools = telemetry?.modelSelectedToolsExecuted?.joinToString(",")?.ifBlank { "none" } ?: "none"
+            val fastTools = telemetry?.deterministicFastToolsExecuted?.joinToString(",")?.ifBlank { "none" } ?: "none"
+            val verifClass = telemetry?.verificationClassification?.name ?: "DETERMINISTIC_PROTECTION_ONLY"
             val evRefs = trace?.registeredEvidence?.joinToString(",") { it.evidenceId }?.ifBlank { "none" } ?: "none"
             val schemaOutcome = telemetry?.schemaValidationOutcome ?: "NOT_INVOKED"
             val finalBand = trace?.canonicalAssessment?.riskBand ?: handle.immediate.riskBand
@@ -843,10 +846,10 @@ class SuSagiAiDiagnosticsRunner(
                 stepId = DiagnosticStepId.STEP_11_STRUCTURED_SGI,
                 title = DiagnosticStepId.STEP_11_STRUCTURED_SGI.title,
                 status = status,
-                details = "DeterministicFloor=${if (detFloorOk) "PASS" else "FAIL"}, NativeVerified=$nativeVerified, " +
+                details = "DeterministicFloor=${if (detFloorOk) "PASS" else "FAIL"}, NativeVerified=$nativeVerified, Class=$verifClass, " +
                     "InvId=${telemetry?.investigationId ?: "none"}, ObsId=${telemetry?.observationId ?: "none"}, " +
                     "InfId=[$infIds], Backend=$backendLabel, Artifact=$modelId, Tokens=$genTokens, Ts=[$tsRange], " +
-                    "Schema=$schemaOutcome, Tools=[${telemetry?.toolExecutionOutcome ?: tools}], Evidence=[${telemetry?.evidenceValidationOutcome ?: evRefs}], " +
+                    "Schema=$schemaOutcome, ModelTools=[$tools], FastTools=[$fastTools], Tools=[${telemetry?.toolExecutionOutcome ?: tools}], Evidence=[${telemetry?.evidenceValidationOutcome ?: evRefs}], " +
                     "Provenance=$provenance, FallbackInvoked=$fallbackFlag, Risk=${finalBand.name}, " +
                     "L1=${handle.immediate.layer1DeterministicMs}ms, L3=${deep.layer3LatencyMs}ms, OtpRedacted=$memoryOk, Raw='$rawRedacted'" +
                     if (!nativeVerified) " | Native token generation NOT verified for this request (${telemetry?.fallbackReason ?: "MODEL_NOT_PROVISIONED"}; install Tier 2 Llama 3.2 1B for native reasoning)." else "",

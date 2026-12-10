@@ -629,28 +629,39 @@ class SecurityToolRegistry(
                 val resp = router.execute(SecurityToolName.QUERY_INCIDENT_HISTORY, query)
                 val urlHosts = Regex("""https?://([^\s/]+)""", RegexOption.IGNORE_CASE)
                     .findAll(query).map { it.groupValues[1].lowercase(Locale.ROOT) }.toSet()
-                val rawTokens = Regex("""[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+|\b[a-z0-9._-]+\.(?:net|org|com|in|xyz|apk|top|click|link)\b""", RegexOption.IGNORE_CASE)
-                    .findAll(query).map { it.value.lowercase(Locale.ROOT) }.toSet()
-                val wordTokens = query.lowercase(Locale.ROOT).split(Regex("""[^a-z0-9._@-]+""")).filter { it.length >= 4 }.toSet()
-                val queryEntities = (urlHosts + rawTokens + wordTokens + setOf(query.trim().lowercase(Locale.ROOT))).filter { it.isNotBlank() }.toSet()
-                val memMatches = memorySystem?.retrieveAuthorizedRelatedIncidents(
-                    queryEntities = queryEntities.filter { it.isNotBlank() }.toSet(),
-                    queryCategory = query.trim(),
+                val structuredTokens = Regex("""sender:[A-Za-z0-9._+-]+|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s<>"\)]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b|\b(?:\+?91[- ]?)?[6-9]\d{9}\b""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.value.trim().trimEnd('.', ',', ';').lowercase(Locale.ROOT) }.toSet()
+                val rawCatOrId = query.trim().takeIf { !it.contains(' ') }?.lowercase(Locale.ROOT)
+                val queryEntities = (urlHosts + structuredTokens + listOfNotNull(rawCatOrId)).filter { it.isNotBlank() }.toSet()
+                val detailedMatches = memorySystem?.retrieveAuthorizedRelatedIncidentsDetailed(
+                    queryEntities = queryEntities,
+                    queryCategory = rawCatOrId ?: "",
                     includeCrossSessionSharedIncidents = true
                 ).orEmpty()
+                val memMatches = detailedMatches.map { it.entry }
                 val totalMatched = resp.matchedIncidentCount + memMatches.size
-                val status = if (memMatches.isNotEmpty()) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION
+                val hasStrongEntityMatch = detailedMatches.any {
+                    it.matchType in setOf(
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.EXACT_ENTITY,
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.EXACT_DOMAIN_RELATIONSHIP,
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.SENDER_RELATIONSHIP
+                    )
+                }
+                val status = if (hasStrongEntityMatch) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION
                 val evList = mutableListOf<RegisteredEvidence>()
-                memMatches.forEach { inc ->
+                detailedMatches.forEach { m ->
+                    val inc = m.entry
+                    val isStrong = m.matchType != com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.CATEGORY_SIMILARITY &&
+                        m.matchType != com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.UNVERIFIED_CONTEXT_ONLY
                     evList.add(
                         reg(
-                            status = ToolResultStatus.SUSPICIOUS_INDICATOR,
-                            desc = "Authorized prior incident [${inc.incidentId}] cat=${inc.threatCategory} entities=${inc.entities.joinToString()}: ${inc.confirmedFindings.firstOrNull().orEmpty()}",
-                            dest = inc.entities.firstOrNull(),
-                            relevance = ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW,
-                            risk = Risk.REVIEW,
+                            status = if (isStrong) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION,
+                            desc = "Authorized prior incident [${inc.incidentId}] matchType=${m.matchType.name} matched=${m.matchedIdentifiers.joinToString()} cat=${inc.threatCategory}: ${inc.confirmedFindings.firstOrNull().orEmpty()}",
+                            dest = m.matchedIdentifiers.firstOrNull() ?: inc.entities.firstOrNull(),
+                            relevance = if (isStrong) ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW else ThreatRelevance.INFORMATIONAL_ONLY,
+                            risk = if (isStrong) Risk.REVIEW else Risk.LOW,
                             category = inc.threatCategory,
-                            corroborated = inc.confirmedFindings.isNotEmpty()
+                            corroborated = false
                         )
                     )
                 }
@@ -670,14 +681,16 @@ class SecurityToolRegistry(
                     toolId = call.toolId,
                     succeeded = true,
                     status = status,
-                    observedRiskBand = if (memMatches.isNotEmpty()) Risk.REVIEW else Risk.LOW,
+                    observedRiskBand = if (hasStrongEntityMatch) Risk.REVIEW else Risk.LOW,
                     facts = resp.structuredFacts + mapOf(
                         "authorizedMemoryMatchCount" to memMatches.size.toString(),
                         "matchedMemoryIds" to memMatches.joinToString(",") { it.incidentId },
+                        "matchTypes" to detailedMatches.joinToString(",") { it.matchType.name }.ifBlank { "NONE" },
                         "totalMatchedIncidents" to totalMatched.toString(),
                         "memoryAccessAuthorized" to "true",
                         "fixtureMode" to fixtureMode
                     ),
+                    limitations = listOf("Prior incident recall is historical context only and never alone establishes current observation malice."),
                     registeredEvidence = evList
                 )
             }

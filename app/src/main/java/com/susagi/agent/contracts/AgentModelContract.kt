@@ -93,6 +93,138 @@ enum class ThreatRelevance {
     DANGEROUS_THREAT_FLOOR
 }
 
+enum class DestinationCoverageStatus {
+    INSPECTED_URL,
+    DOMAIN_ONLY_ANALYZED,
+    FAILED_INSPECTION,
+    PENDING_OR_UNINSPECTED
+}
+
+data class DestinationCoverageEntry(
+    val rawUrl: String,
+    val normalizedUrl: String,
+    val host: String,
+    val pathAndQuery: String,
+    val status: DestinationCoverageStatus,
+    val inspectedByTools: List<String> = emptyList(),
+    val lastError: String? = null
+)
+
+/**
+ * Tracks exact URL-level (`scheme://host/path?query`) vs domain-level (`analyze_domain`) coverage.
+ * Never conflates a matching hostname with distinct paths or query parameters, and never treats
+ * unsuccessful/failed tool executions as completed inspections.
+ */
+object DestinationCoverageEvaluator {
+    val urlExtractRegex = Regex("""https?://[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
+
+    fun normalizeExactUrl(raw: String): String {
+        val cleaned = raw.trim().trimEnd('.', ',', ';')
+        val candidate = if ("://" in cleaned) cleaned else "https://$cleaned"
+        return runCatching {
+            val uri = java.net.URI(candidate)
+            val scheme = (uri.scheme ?: "https").lowercase(Locale.ROOT)
+            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+            val port = if (uri.port > 0) ":${uri.port}" else ""
+            val path = uri.rawPath.orEmpty().ifBlank { "/" }
+            val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            if (host.isBlank()) cleaned.lowercase(Locale.ROOT) else "$scheme://$host$port$path$query"
+        }.getOrElse { cleaned.lowercase(Locale.ROOT) }
+    }
+
+    fun extractHost(raw: String): String {
+        val candidate = if ("://" in raw) raw else "https://$raw"
+        return runCatching { java.net.URI(candidate).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+    }
+
+    fun extractPathAndQuery(raw: String): String {
+        val candidate = if ("://" in raw) raw else "https://$raw"
+        return runCatching {
+            val uri = java.net.URI(candidate)
+            val path = uri.rawPath.orEmpty().ifBlank { "/" }
+            val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            "$path$query"
+        }.getOrDefault("/")
+    }
+
+    fun extractHttpUrls(text: String, explicitUrls: List<String> = emptyList()): List<String> {
+        return (explicitUrls + urlExtractRegex.findAll(text).map { it.value.trim().trimEnd('.', ',', ';') }.toList())
+            .map { it.trim().trimEnd('.', ',', ';') }
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            .distinctBy { normalizeExactUrl(it) }
+    }
+
+    fun evaluateCoverage(
+        urls: List<String>,
+        toolCalls: List<ToolCall> = emptyList(),
+        toolResults: List<ToolResult>
+    ): List<DestinationCoverageEntry> {
+        val callById = toolCalls.associateBy { it.callId }
+        val urlInspectedOk = mutableSetOf<String>()
+        val urlFailed = mutableMapOf<String, String?>()
+        val domainsOk = mutableSetOf<String>()
+        val domainsFailed = mutableMapOf<String, String?>()
+        val toolsForUrl = mutableMapOf<String, MutableSet<String>>()
+        val toolsForHost = mutableMapOf<String, MutableSet<String>>()
+
+        for (r in toolResults) {
+            val call = callById[r.callId]
+            when (r.toolId) {
+                "inspect_url" -> {
+                    val destRaw = r.facts["canonicalDestination"]
+                        ?: r.facts["url"]
+                        ?: call?.arguments?.get("url")
+                        ?: continue
+                    val norm = normalizeExactUrl(destRaw)
+                    toolsForUrl.getOrPut(norm) { linkedSetOf() }.add("inspect_url")
+                    if (r.succeeded && r.status != ToolResultStatus.FAILED_OPERATION) {
+                        urlInspectedOk.add(norm)
+                    } else {
+                        urlFailed[norm] = r.error ?: "FAILED_OPERATION"
+                    }
+                }
+                "analyze_domain" -> {
+                    val domRaw = r.facts["normalizedHost"]
+                        ?: call?.arguments?.get("url_or_host")
+                        ?: continue
+                    val host = extractHost(domRaw).ifBlank { domRaw.trim().lowercase(Locale.ROOT) }
+                    if (host.isNotBlank()) {
+                        toolsForHost.getOrPut(host) { linkedSetOf() }.add("analyze_domain")
+                        if (r.succeeded && r.status != ToolResultStatus.FAILED_OPERATION) {
+                            domainsOk.add(host)
+                        } else {
+                            domainsFailed[host] = r.error ?: "FAILED_OPERATION"
+                        }
+                    }
+                }
+            }
+        }
+
+        return urls.map { raw ->
+            val norm = normalizeExactUrl(raw)
+            val host = extractHost(raw)
+            val pathAndQuery = extractPathAndQuery(raw)
+            val tools = (toolsForUrl[norm].orEmpty() + toolsForHost[host].orEmpty()).toList()
+            val (status, err) = when {
+                norm in urlInspectedOk -> DestinationCoverageStatus.INSPECTED_URL to null
+                norm in urlFailed -> DestinationCoverageStatus.FAILED_INSPECTION to urlFailed[norm]
+                host.isNotBlank() && host in domainsOk -> DestinationCoverageStatus.DOMAIN_ONLY_ANALYZED to null
+                host.isNotBlank() && host in domainsFailed -> DestinationCoverageStatus.FAILED_INSPECTION to domainsFailed[host]
+                else -> DestinationCoverageStatus.PENDING_OR_UNINSPECTED to null
+            }
+            DestinationCoverageEntry(
+                rawUrl = raw,
+                normalizedUrl = norm,
+                host = host,
+                pathAndQuery = pathAndQuery,
+                status = status,
+                inspectedByTools = tools,
+                lastError = err
+            )
+        }
+    }
+}
+
 data class RegisteredEvidence(
     val evidenceId: String,
     val sourceToolId: String,
@@ -321,22 +453,17 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts=${r.facts.entries.take(4).joinToString { "${it.key}=${it.value.take(60)}" }} limitations=${r.limitations.take(2)}"
         }.ifBlank { "none" }
 
-        val urlExtractRegex = Regex("""https?://[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
-        val inspectedTargets = request.previousToolResults.flatMap { r ->
-            if (r.toolId in setOf("inspect_url", "analyze_domain")) {
-                listOfNotNull(r.facts["canonicalDestination"], r.facts["normalizedHost"], r.facts["url"])
-                    .map { it.trim().lowercase(Locale.ROOT) }
-            } else emptyList()
-        }.toSet()
-        val uninspectedUrls = urlExtractRegex.findAll(request.sanitizedObservation)
-            .map { it.value.trim().trimEnd('.', ',', ';') }
-            .distinct()
-            .filter { url ->
-                val lowerUrl = url.lowercase(Locale.ROOT)
-                val host = runCatching { java.net.URI(lowerUrl).host.orEmpty() }.getOrDefault("")
-                lowerUrl !in inspectedTargets && (host.isBlank() || host !in inspectedTargets)
-            }
-            .toList()
+        val candidateUrls = DestinationCoverageEvaluator.extractHttpUrls(request.sanitizedObservation)
+        val urlCoverage = DestinationCoverageEvaluator.evaluateCoverage(
+            urls = candidateUrls,
+            toolResults = request.previousToolResults
+        )
+        val uninspectedUrls = urlCoverage
+            .filter { it.status == DestinationCoverageStatus.PENDING_OR_UNINSPECTED || it.status == DestinationCoverageStatus.DOMAIN_ONLY_ANALYZED }
+            .map { it.rawUrl }
+        val failedUrls = urlCoverage
+            .filter { it.status == DestinationCoverageStatus.FAILED_INSPECTION }
+            .map { "${it.rawUrl} (${it.lastError ?: "FAILED"})" }
 
         var memoryList = request.incidentMemoryHints.toList()
         var turnsList = request.conversationContext.toList()
@@ -368,9 +495,14 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             appendLine("<untrusted_input>")
             appendLine(sanitizeUntrustedEnvelopeText(request.sanitizedObservation).take(1200))
             appendLine("</untrusted_input>")
-            if (uninspectedUrls.isNotEmpty() && capability.maxContextTokens >= 1536) {
+            if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty()) && capability.maxContextTokens >= 1536) {
                 appendLine("<unverified_artifacts>")
-                appendLine("Uninspected URLs still present: ${uninspectedUrls.joinToString(", ")}. Inspect relevant unverified destinations, actions, or prior incidents before FINAL_ASSESSMENT.")
+                if (uninspectedUrls.isNotEmpty()) {
+                    appendLine("Uninspected full URLs still present: ${uninspectedUrls.joinToString(", ")}. Inspect each exact URL with inspect_url before FINAL_ASSESSMENT.")
+                }
+                if (failedUrls.isNotEmpty()) {
+                    appendLine("Failed URL inspections (error does NOT prove malice): ${failedUrls.joinToString(", ")}.")
+                }
                 appendLine("</unverified_artifacts>")
             } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
                 appendLine("<citation_reminder>")

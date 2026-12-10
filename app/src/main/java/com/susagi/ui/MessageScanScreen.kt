@@ -446,9 +446,10 @@ fun MessageScanScreen(
                                     Text(text = l3Text, color = GxTextMid, fontSize = 11.sp)
                                     asyncUpdate?.trace?.let { trace ->
                                         val base = trace.deterministicBaselineAssessment
+                                        val tel = trace.inferenceTelemetry
                                         if (base != null) {
                                             Text(
-                                                text = "Baseline vs Agent: Rules=${base.riskBand.name} -> Agent=${trace.canonicalAssessment.riskBand.name} (${trace.aiModelUsed})",
+                                                text = "Baseline vs Agent: Rules=${base.riskBand.name} -> Agent=${trace.canonicalAssessment.riskBand.name} (${trace.aiModelUsed}) | ${tel?.verificationClassification?.name ?: "DETERMINISTIC"}",
                                                 color = GxTextHi,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold
@@ -466,8 +467,16 @@ fun MessageScanScreen(
                                         if (trace.toolCallsExecuted.isNotEmpty()) {
                                             Text(
                                                 text = "Tools: " + trace.toolCallsExecuted.zip(trace.toolResults).joinToString("; ") { (c, r) ->
-                                                    "${c.toolId}=${r.observedRiskBand?.name ?: r.status.name}"
+                                                    val tag = if (c.callId == "fast-0" || c.callId.startsWith("fallback-")) "FAST" else "MODEL"
+                                                    "[$tag]${c.toolId}=${r.observedRiskBand?.name ?: r.status.name}"
                                                 },
+                                                color = GxTextMid,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        if (trace.destinationCoverage.isNotEmpty()) {
+                                            Text(
+                                                text = "Coverage: " + trace.destinationCoverage.joinToString("; ") { "${it.host}${it.pathAndQuery}=${it.status.name}" },
                                                 color = GxTextMid,
                                                 fontSize = 10.sp
                                             )
@@ -479,13 +488,26 @@ fun MessageScanScreen(
                                                 fontSize = 10.sp
                                             )
                                         }
-                                        trace.destinationRecords.firstOrNull()?.let { dRec ->
+                                        val uncertaintyText = trace.canonicalAssessment.uncertainty.takeIf { it.isNotBlank() }
+                                            ?: trace.canonicalAssessment.inspectionLimitations.firstOrNull()
+                                        if (!uncertaintyText.isNullOrBlank()) {
                                             Text(
-                                                text = "Protective Action: ${dRec.state.name} (${dRec.authorization.reason})",
+                                                text = "Uncertainty: ${uncertaintyText.take(140)}",
                                                 color = GxTextLo,
                                                 fontSize = 10.sp
                                             )
                                         }
+                                        val dRec = trace.destinationRecords.firstOrNull()
+                                        val proposedStr = trace.proposedProtectiveAction ?: trace.canonicalAssessment.recommendedProtectiveAction.name
+                                        val authStr = dRec?.authorization?.reason ?: trace.communicationAuthorization?.reason ?: "NO_ACTION_REQUIRED"
+                                        val outcomeStr = trace.communicationExecutionOutcome?.let { "${it.actionType.name}:${it.rtcMediaStatus.name}" }
+                                            ?: dRec?.state?.name
+                                            ?: "ADVISORY_ONLY"
+                                        Text(
+                                            text = "Action=$proposedStr | Auth=$authStr | Outcome=$outcomeStr",
+                                            color = GxTextLo,
+                                            fontSize = 10.sp
+                                        )
                                     }
                                     if (snap.correlatedHints.isNotEmpty()) {
                                         Text(

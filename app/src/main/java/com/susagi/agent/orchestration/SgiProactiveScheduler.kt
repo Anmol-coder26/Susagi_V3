@@ -96,7 +96,8 @@ data class ScheduledObservationTask(
     val createdMonotonicNs: Long = System.nanoTime(),
     val expiresAtMs: Long = enqueuedAtMs + 60_000L,
     val status: ScheduledTaskStatus = ScheduledTaskStatus.QUEUED,
-    val error: String? = null
+    val error: String? = null,
+    val queueWaitMs: Long = 0L
 )
 
 data class SchedulerTelemetry(
@@ -321,7 +322,8 @@ class SgiProactiveScheduler(
                             return@synchronized null
                         }
                         else -> {
-                            val running = task.copy(status = ScheduledTaskStatus.RUNNING)
+                            val waitMs = (now - task.enqueuedAtMs).coerceAtLeast(0L)
+                            val running = task.copy(status = ScheduledTaskStatus.RUNNING, queueWaitMs = waitMs)
                             taskRegistry[running.observationId] = running
                             return running
                         }
@@ -345,7 +347,11 @@ class SgiProactiveScheduler(
         try {
             val remainingMs = (task.expiresAtMs - clockMs()).coerceAtLeast(100L)
             val trace = withTimeoutOrNull(remainingMs) {
-                orchestrator.investigate(obs)
+                orchestrator.investigate(
+                    observation = obs,
+                    queueWaitMs = task.queueWaitMs,
+                    schedulerExpirationMs = (task.expiresAtMs - task.enqueuedAtMs).coerceAtLeast(0L)
+                )
             }
             val elapsedMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
             val wasCancelled = synchronized(lock) {

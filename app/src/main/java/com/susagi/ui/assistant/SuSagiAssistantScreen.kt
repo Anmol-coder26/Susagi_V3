@@ -127,6 +127,16 @@ enum class ToolMode {
     REVIEW_HISTORY
 }
 
+fun shouldRouteAssistantQueryToSecurityInvestigation(rawText: String): Boolean {
+    val trimmed = rawText.trim()
+    if (trimmed.isBlank()) return false
+    val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
+    val hasUrlOrDomain = Regex("""(?:https?://|hxxps?://|upi://|\bwww\.|\b[a-z0-9-]+\.(?:com|in|org|net|top|xyz|info|apk|click|link)\b)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+    val hasUpiVpa = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]+\b""").containsMatchIn(trimmed)
+    val securityCue = listOf("otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended", "urgent", "apk", "check this message", "is this safe", "scam", "verify").any { it in lowerTrimmed }
+    return hasUrlOrDomain || hasUpiVpa || securityCue
+}
+
 data class AgentObservabilitySnapshot(
     val observationPreview: String,
     val investigationStatus: String,
@@ -172,13 +182,13 @@ private fun buildAgentSnapshotFromTrace(
     val timelineSteps = buildList {
         trace.toolCallsExecuted.firstOrNull()?.let { firstTool ->
             val firstRes = trace.toolResults.firstOrNull()
-            add("L1 Fast Screen: ${firstTool.toolId} -> ${firstRes?.observedRiskBand?.name ?: "N/A"}")
+            add("[FAST] L1 Fast Screen (${firstTool.callId}): ${firstTool.toolId} -> ${firstRes?.observedRiskBand?.name ?: "N/A"}")
         }
         trace.iterationDecisions.forEach { d ->
             val argsStr = if (d.arguments.isNotEmpty()) {
                 "(" + d.arguments.entries.joinToString { "${it.key}=${it.value.take(36)}" } + ")"
             } else ""
-            val actionPart = d.toolId?.let { "$it$argsStr -> ${d.toolStatus ?: "OK"}" }
+            val actionPart = d.toolId?.let { "[MODEL] $it$argsStr -> ${d.toolStatus ?: "OK"}" }
                 ?: d.proposedAction
                 ?: d.note?.take(60)
                 ?: d.decisionType.name
@@ -187,6 +197,9 @@ private fun buildAgentSnapshotFromTrace(
     }
     val tierBadge = buildString {
         append(runtimeSnapshot.capabilityTierLabel.name)
+        trace.inferenceTelemetry?.let { tel ->
+            append(" | ").append(tel.verificationClassification.name)
+        }
         if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
         append(" | ").append(runtimeSnapshot.commsServicesStatus)
     }
@@ -199,11 +212,12 @@ private fun buildAgentSnapshotFromTrace(
     val tel = trace.inferenceTelemetry
     val comparison = if (base != null) {
         val shifted = base.riskBand != trace.canonicalAssessment.riskBand || trace.modelInfluencedOutcome
-        "Rules-Only=$baselineSummary vs Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | ModelInfluenced=${trace.modelInfluencedOutcome} (ShiftedOrEnriched=$shifted, Tokens=${tel?.generatedTokenCount ?: 0})"
+        "Rules-Only=$baselineSummary vs Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | Class=${tel?.verificationClassification?.name ?: "DETERMINISTIC"} | ModelInfluenced=${trace.modelInfluencedOutcome} (ShiftedOrEnriched=$shifted, Tokens=${tel?.generatedTokenCount ?: 0})"
     } else {
-        "Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | Tokens=${tel?.generatedTokenCount ?: 0}"
+        "Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | Class=${tel?.verificationClassification?.name ?: "DETERMINISTIC"} | Tokens=${tel?.generatedTokenCount ?: 0}"
     }
-    val uncertainty = trace.canonicalAssessment.inspectionLimitations.firstOrNull()
+    val uncertainty = trace.canonicalAssessment.uncertainty.takeIf { it.isNotBlank() }
+        ?: trace.canonicalAssessment.inspectionLimitations.firstOrNull()
         ?: if (trace.completionStatus != com.susagi.agent.orchestration.LoopCompletionStatus.COMPLETED) {
             "Investigation status=${trace.completionStatus.name}; verify independently."
         } else {
@@ -212,20 +226,34 @@ private fun buildAgentSnapshotFromTrace(
     val riskyUrl = trace.destinationRecords
         .firstOrNull { it.assessment.riskBand != com.susagi.safety.Risk.LOW }
         ?.canonicalDestination
+    val toolDisplayList = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
+        val originTag = if (c.callId == "fast-0" || c.callId.startsWith("fallback-")) "[FAST]" else "[MODEL]"
+        "$originTag ${c.toolId}(${c.arguments.entries.joinToString { "${it.key}=${it.value.take(36)}" }}) -> ${r.status.name} [${r.observedRiskBand?.name ?: "N/A"}]"
+    } + trace.destinationCoverage.map { cov ->
+        "[COVERAGE] ${cov.rawUrl} -> ${cov.status.name}"
+    }
+    val modelAvailabilityDetail = buildString {
+        append("${trace.aiModelUsed} | ${trace.inferenceStatus.name}")
+        if (tel != null) {
+            append(" | ${tel.verificationClassification.name}")
+            append(" | ${tel.actualBackendUsed}")
+            append(" (queue=${tel.timingBreakdown.queueWaitMs}ms, model=${tel.timingBreakdown.modelInferenceMs}ms, tools=${tel.timingBreakdown.toolExecutionMs}ms)")
+        } else {
+            append(" | runtime")
+        }
+    }
     return AgentObservabilitySnapshot(
         observationPreview = trace.observation.rawContent.take(120),
         investigationStatus = trace.completionStatus.name,
         capabilityTierSummary = tierBadge,
         decisionChainSummary = decisionChain,
-        toolsExecuted = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
-            "${c.toolId}(${c.arguments.entries.joinToString { "${it.key}=${it.value.take(36)}" }}) -> ${r.status.name} [${r.observedRiskBand?.name ?: "N/A"}]"
-        },
+        toolsExecuted = toolDisplayList,
         evidenceItems = trace.registeredEvidence.take(5).map { "${it.evidenceId}: ${it.description}" },
         uncertaintySummary = uncertainty,
         proposedAction = proposedAct,
         authorizationStatus = authStatus,
         executionOutcome = execOutcome,
-        modelIdentityAndAvailability = "${trace.aiModelUsed} | ${trace.inferenceStatus.name} | ${tel?.actualBackendUsed ?: "runtime"}",
+        modelIdentityAndAvailability = modelAvailabilityDetail,
         timelineSteps = timelineSteps,
         recalledIncidents = trace.memoryHintsUsed,
         deterministicBaselineSummary = baselineSummary,
@@ -735,19 +763,19 @@ fun SuSagiAssistantScreen(
             }
         }
 
-        // Automatic Agentic Observation Routing: any submitted message with URLs, UPI URIs, VPAs,
-        // or when hosted/native agentic model is ready for message/link inspection automatically runs GuardianAgentOrchestrator.
+        // Automatic Agentic Observation Routing: only messages containing suspicious URLs/domains,
+        // UPI URIs/VPAs, or scam/verification security cues are routed into GuardianAgentOrchestrator.
+        // Benign conversational inputs NEVER falsely trigger security investigations or incidents, even when hosted inference is active.
         val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
         val hasUrlOrDomain = Regex("""(?:https?://|hxxps?://|upi://|\bwww\.|\b[a-z0-9-]+\.(?:com|in|org|net|top|xyz|info|apk|click|link)\b)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
         val hasUpiVpa = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]+\b""").containsMatchIn(trimmed)
         val securityCue = listOf("otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended", "urgent", "apk", "check this message", "is this safe", "scam", "verify").any { it in lowerTrimmed }
-        val hostedAgentActive = liveRuntimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
         val pureStandaloneUrl = hasUrlOrDomain && !trimmed.contains(' ') && trimmed.startsWith("http", ignoreCase = true)
         if (pureStandaloneUrl) {
             executeInspectUrlTool(trimmed)
             return
         }
-        if (hasUrlOrDomain || hasUpiVpa || securityCue || hostedAgentActive) {
+        if (shouldRouteAssistantQueryToSecurityInvestigation(trimmed)) {
             runAgentToolInspection(
                 inputChannel = when {
                     trimmed.startsWith("upi://", ignoreCase = true) -> com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT

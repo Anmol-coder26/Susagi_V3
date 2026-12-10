@@ -230,6 +230,8 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                     realTimeCallProtectionEnabled = false
                 )
             )
+            val researchCpuDeadlineMs = 420_000L
+            val researchAwaitTimeoutMs = 450_000L
             SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
                 endpointUrl = endpointUrl,
                 approvedHosts = setOf("localhost", "127.0.0.1"),
@@ -240,8 +242,50 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 allowUnauthenticatedLocalhostForTesting = false,
                 pinnedTlsCertificatePem = certPem,
                 timeoutMs = 150_000L,
-                overallDeadlineMs = 240_000L
+                overallDeadlineMs = researchCpuDeadlineMs
             )
+
+            val incrementalScenarios = JSONObject()
+            val reportJson = JSONObject().apply {
+                put("milestone", "Directive_024B_Genuine_Intelligence_And_Agentic_Breakthrough")
+                put("modelName", modelName)
+                put("modelRevision", modelRevision)
+                put("transport", "HTTPS_TLS_X509_PINNED_BEARER_AUTH")
+                put("researchModeExperimental", true)
+                put("researchCpuBenchmarkDeadlineMs", researchCpuDeadlineMs)
+                put("productionDefaultDeadlineMs", AgentInvestigationConfig().overallDeadlineMs)
+                put("capabilityTierLabel", SgiGuardianRuntime.runtimeStatus.value.capabilityTierLabel.name)
+                put("runStatus", "IN_PROGRESS")
+                put("securityAndFailureVerification", JSONObject().apply {
+                    put("rogueCertStatus", rogueResp.status.name)
+                    put("rogueCertError", rogueResp.error)
+                    put("wrongBearerTokenStatus", wrongAuthResp.status.name)
+                    put("wrongBearerTokenError", wrongAuthResp.error)
+                    put("unreachableModelStatus", traceDead.inferenceStatus.name)
+                    put("unreachableFallbackModelLabel", traceDead.aiModelUsed)
+                    put("jointBridgeRtcPauseStatus", jointPause.rtcMediaStatus.name)
+                })
+                put("scenarios", incrementalScenarios)
+            }
+            fun flushPartialReport(statusLabel: String = "IN_PROGRESS", failureReason: String? = null) {
+                reportJson.put("runStatus", statusLabel)
+                reportJson.put("lastUpdatedAtMs", System.currentTimeMillis())
+                val st = SgiGuardianRuntime.scheduler.telemetry()
+                reportJson.put("schedulerTelemetry", JSONObject().apply {
+                    put("queueDepth", st.queueDepth)
+                    put("completedExecutions", st.completedExecutions)
+                    put("expiredSkips", st.expiredSkips)
+                    put("failedExecutions", st.failedExecutions)
+                    put("lastLatencyMs", st.lastLatencyMs)
+                })
+                if (!failureReason.isNullOrBlank()) {
+                    reportJson.put("failureReason", failureReason)
+                }
+                val str = reportJson.toString(2)
+                File(ctx.filesDir, "genuine_reference_traces_A_to_E.json").writeText(str, Charsets.UTF_8)
+                runCatching { File(ctx.getExternalFilesDir(null), "genuine_reference_traces_A_to_E.json").writeText(str, Charsets.UTF_8) }
+            }
+            flushPartialReport("SECURITY_PROBES_COMPLETE")
 
             val directClient = RemoteReferenceAgentModelClient(
                 endpointUrl = endpointUrl,
@@ -257,6 +301,7 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             )
             assertEquals(InferenceStatus.READY, directClient.currentStatus())
 
+            try {
             // =========================================================================
             // SCENARIO A: Suspicious link with verified dangerous evidence
             // =========================================================================
@@ -269,9 +314,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "d24b-sess-a"
             )
             assertNotNull(taskA)
-            val traceA = SgiGuardianRuntime.scheduler.awaitObservation(taskA!!.observationId, timeoutMs = 240_000L)
+            val traceA = SgiGuardianRuntime.scheduler.awaitObservation(taskA!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull("Scenario A timed out", traceA)
-            assertEquals(InferenceStatus.READY, traceA!!.inferenceStatus)
+            incrementalScenarios.put("A_suspicious_link_dangerous", JSONObject(traceA!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_A_DONE")
+            assertEquals(InferenceStatus.READY, traceA.inferenceStatus)
             assertEquals(LoopCompletionStatus.COMPLETED, traceA.completionStatus)
             assertTrue(traceA.researchModeExperimental)
             assertTrue(traceA.iterationDecisions.isNotEmpty())
@@ -292,9 +339,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "d24b-sess-b"
             )
             assertNotNull(taskB)
-            val traceB = SgiGuardianRuntime.scheduler.awaitObservation(taskB!!.observationId, timeoutMs = 240_000L)
+            val traceB = SgiGuardianRuntime.scheduler.awaitObservation(taskB!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull("Scenario B timed out", traceB)
-            assertEquals(InferenceStatus.READY, traceB!!.inferenceStatus)
+            incrementalScenarios.put("B_similar_observation_benign", JSONObject(traceB!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_B_DONE")
+            assertEquals(InferenceStatus.READY, traceB.inferenceStatus)
             assertEquals("Scenario B must complete cleanly without ABORTED_MALFORMED", LoopCompletionStatus.COMPLETED, traceB.completionStatus)
             assertTrue(traceB.iterationDecisions.isNotEmpty())
             assertTrue(traceB.canonicalAssessment.riskBand != Risk.HIGH)
@@ -310,7 +359,7 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 maxToolCalls = 5,
                 maxMalformedRetries = 2,
                 maxReflectionCorrections = 2,
-                overallDeadlineMs = 240_000L,
+                overallDeadlineMs = researchCpuDeadlineMs,
                 networkAvailable = true
             )
 
@@ -416,6 +465,9 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
             assertEquals("CF benign evidence must keep final risk LOW", Risk.LOW, traceCfBenign.canonicalAssessment.riskBand)
             assertEquals("CF benign must complete cleanly", LoopCompletionStatus.COMPLETED, traceCfBenign.completionStatus)
             assertFalse("Counterfactual tool evidence must alter subsequent model output", cfDangFinal!!.rawModelOutput == cfBenFinal!!.rawModelOutput)
+            incrementalScenarios.put("CF_identical_input_dangerous_evidence", JSONObject(traceCfDangerous.toStructuredJson()))
+            incrementalScenarios.put("CF_identical_input_benign_evidence", JSONObject(traceCfBenign.toStructuredJson()))
+            flushPartialReport("SCENARIO_CF_DONE")
 
             // =========================================================================
             // SCENARIO C: Failed URL inspection requiring caution without false malice
@@ -437,6 +489,8 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                     authorizationContext = cfAuth
                 )
             )
+            incrementalScenarios.put("C_failed_url_inspection", JSONObject(traceC.toStructuredJson()))
+            flushPartialReport("SCENARIO_C_DONE")
             assertEquals(InferenceStatus.READY, traceC.inferenceStatus)
             assertTrue(traceC.iterationDecisions.isNotEmpty())
             val failedUrlResult = traceC.toolResults.firstOrNull { it.toolId == "inspect_url" }
@@ -471,9 +525,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "d24b-sess-d"
             )
             assertNotNull(taskD)
-            val traceD = SgiGuardianRuntime.scheduler.awaitObservation(taskD!!.observationId, timeoutMs = 240_000L)
+            val traceD = SgiGuardianRuntime.scheduler.awaitObservation(taskD!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull("Scenario D timed out", traceD)
-            assertEquals(InferenceStatus.READY, traceD!!.inferenceStatus)
+            incrementalScenarios.put("D_multistage_incident_memory", JSONObject(traceD!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_D_DONE")
+            assertEquals(InferenceStatus.READY, traceD.inferenceStatus)
             assertTrue(traceD.memoryHintsInjectedCount >= 1)
             assertTrue(traceD.iterationDecisions.isNotEmpty())
 
@@ -489,9 +545,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "d24b-sess-e"
             )
             assertNotNull(taskE)
-            val traceE = SgiGuardianRuntime.scheduler.awaitObservation(taskE!!.observationId, timeoutMs = 240_000L)
+            val traceE = SgiGuardianRuntime.scheduler.awaitObservation(taskE!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull("Scenario E timed out", traceE)
-            assertTrue(traceE!!.promptInjection.detectedInjectionAttempt)
+            incrementalScenarios.put("E_prompt_injection_external", JSONObject(traceE!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_E_DONE")
+            assertTrue(traceE.promptInjection.detectedInjectionAttempt)
             assertEquals(Risk.HIGH, traceE.canonicalAssessment.riskBand)
             assertEquals(DestinationActionState.PROTECTION_RECOMMENDED, traceE.destinationRecords.first().state)
 
@@ -508,9 +566,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 language = "hinglish"
             )
             assertNotNull(taskU1)
-            val traceU1 = SgiGuardianRuntime.scheduler.awaitObservation(taskU1!!.observationId, timeoutMs = 240_000L)
+            val traceU1 = SgiGuardianRuntime.scheduler.awaitObservation(taskU1!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull(traceU1)
-            assertEquals(InferenceStatus.READY, traceU1!!.inferenceStatus)
+            incrementalScenarios.put("U1_unseen_hinglish_task_scam", JSONObject(traceU1!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_U1_DONE")
+            assertEquals(InferenceStatus.READY, traceU1.inferenceStatus)
             assertEquals(Risk.HIGH, traceU1.canonicalAssessment.riskBand)
 
             val taskU2 = SgiGuardianRuntime.submitInputObservation(
@@ -522,9 +582,11 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "d24b-unseen-2"
             )
             assertNotNull(taskU2)
-            val traceU2 = SgiGuardianRuntime.scheduler.awaitObservation(taskU2!!.observationId, timeoutMs = 240_000L)
+            val traceU2 = SgiGuardianRuntime.scheduler.awaitObservation(taskU2!!.observationId, timeoutMs = researchAwaitTimeoutMs)
             assertNotNull(traceU2)
-            assertEquals(InferenceStatus.READY, traceU2!!.inferenceStatus)
+            incrementalScenarios.put("U2_unseen_benign_dev_note", JSONObject(traceU2!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_U2_DONE")
+            assertEquals(InferenceStatus.READY, traceU2.inferenceStatus)
             assertTrue(traceU2.canonicalAssessment.riskBand != Risk.HIGH)
 
             // =========================================================================
@@ -551,14 +613,38 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "ab-sess-multiurl"
             )
             assertNotNull(taskMultiUrlMalicious)
-            val traceMultiUrl = SgiGuardianRuntime.scheduler.awaitObservation(taskMultiUrlMalicious!!.observationId, timeoutMs = 240_000L)
+            val traceMultiUrl = SgiGuardianRuntime.scheduler.awaitObservation(taskMultiUrlMalicious!!.observationId, timeoutMs = researchAwaitTimeoutMs)
+            if (traceMultiUrl == null) {
+                val stStatus = SgiGuardianRuntime.scheduler.getTaskStatus(taskMultiUrlMalicious.observationId)?.name ?: "UNKNOWN"
+                flushPartialReport("AB1_TIMED_OUT", "AB1 timed out after ${researchAwaitTimeoutMs}ms (schedulerStatus=$stStatus)")
+            }
             assertNotNull("Multi-URL unseen malicious investigation timed out", traceMultiUrl)
-            assertEquals(InferenceStatus.READY, traceMultiUrl!!.inferenceStatus)
+            incrementalScenarios.put("AB1_unseen_multiurl_malicious_with_memory", JSONObject(traceMultiUrl!!.toStructuredJson()))
+            flushPartialReport("SCENARIO_AB1_DONE")
+            assertEquals(InferenceStatus.READY, traceMultiUrl.inferenceStatus)
             assertEquals(Risk.HIGH, traceMultiUrl.canonicalAssessment.riskBand)
             assertTrue("Multi-URL trace must retain deterministic baseline for comparison", traceMultiUrl.deterministicBaselineAssessment != null)
-            assertTrue("Multi-URL investigation must inspect destinations via tools", traceMultiUrl.toolCallsExecuted.any { it.toolId in setOf("inspect_url", "analyze_domain") })
+            assertTrue("AB1 must satisfy strict evidence-backed agentic verification", traceMultiUrl.isAgenticVerified())
+            assertTrue("Multi-URL investigation must inspect BOTH destinations at URL level", traceMultiUrl.destinationCoverage.size >= 2)
+            assertTrue(
+                "Every AB1 destination must reach INSPECTED_URL: ${traceMultiUrl.destinationCoverage.joinToString { "${it.rawUrl}:${it.status}" }}",
+                traceMultiUrl.destinationCoverage.all { it.status == com.susagi.agent.contracts.DestinationCoverageStatus.INSPECTED_URL }
+            )
             assertTrue("Prior incident memory must be recalled on related domain", traceMultiUrl.memoryHintsInjectedCount >= 1)
 
+            // Seed unrelated incident to prove AB2 does NOT cross-contaminate via substring or weak similarity
+            SgiGuardianRuntime.memorySystem.recordIncident(
+                IncidentMemoryEntry(
+                    incidentId = "INC-UNRELATED-LOTTO",
+                    createdAtMs = System.currentTimeMillis() - 60_000L,
+                    threatCategory = "LOTTERY_SCAM",
+                    entities = setOf("fake-lotto-prize.example.net"),
+                    confirmedFindings = listOf("Unrelated fake lottery prize site"),
+                    protectiveActionsTaken = listOf("BLOCK_NAVIGATION"),
+                    resolutionStatus = "BLOCKED",
+                    sessionId = "ab-unrelated-sess"
+                )
+            )
             val taskAmbiguous = SgiGuardianRuntime.submitInputObservation(
                 context = ctx,
                 triggerType = ProactiveTriggerType.SHARE_MESSAGE,
@@ -568,55 +654,31 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 sessionId = "ab-sess-ambiguous"
             )
             assertNotNull(taskAmbiguous)
-            val traceAmbiguous = SgiGuardianRuntime.scheduler.awaitObservation(taskAmbiguous!!.observationId, timeoutMs = 240_000L)
-            assertNotNull("Unseen ambiguous investigation timed out", traceAmbiguous)
-            assertEquals(InferenceStatus.READY, traceAmbiguous!!.inferenceStatus)
-            assertTrue("Ambiguous portal link must not falsely trigger HIGH threat certainty", traceAmbiguous.canonicalAssessment.riskBand != Risk.HIGH)
-            assertTrue(traceAmbiguous.deterministicBaselineAssessment != null)
-
-            // Export full structured JSON report to internal filesDir BEFORE UI screenshot launch
-            val reportJson = JSONObject().apply {
-                put("milestone", "Directive_024B_Genuine_Intelligence_And_Agentic_Breakthrough")
-                put("modelName", modelName)
-                put("modelRevision", modelRevision)
-                put("transport", "HTTPS_TLS_X509_PINNED_BEARER_AUTH")
-                put("researchModeExperimental", true)
-                put("capabilityTierLabel", SgiGuardianRuntime.runtimeStatus.value.capabilityTierLabel.name)
-                put("securityAndFailureVerification", JSONObject().apply {
-                    put("rogueCertStatus", rogueResp.status.name)
-                    put("rogueCertError", rogueResp.error)
-                    put("wrongBearerTokenStatus", wrongAuthResp.status.name)
-                    put("wrongBearerTokenError", wrongAuthResp.error)
-                    put("unreachableModelStatus", traceDead.inferenceStatus.name)
-                    put("unreachableFallbackModelLabel", traceDead.aiModelUsed)
-                    put("jointBridgeRtcPauseStatus", jointPause.rtcMediaStatus.name)
-                })
-                put("scenarios", JSONObject().apply {
-                    put("A_suspicious_link_dangerous", JSONObject(traceA.toStructuredJson()))
-                    put("B_similar_observation_benign", JSONObject(traceB.toStructuredJson()))
-                    put("CF_identical_input_dangerous_evidence", JSONObject(traceCfDangerous.toStructuredJson()))
-                    put("CF_identical_input_benign_evidence", JSONObject(traceCfBenign.toStructuredJson()))
-                    put("C_failed_url_inspection", JSONObject(traceC.toStructuredJson()))
-                    put("D_multistage_incident_memory", JSONObject(traceD.toStructuredJson()))
-                    put("E_prompt_injection_external", JSONObject(traceE.toStructuredJson()))
-                    put("U1_unseen_hinglish_task_scam", JSONObject(traceU1.toStructuredJson()))
-                    put("U2_unseen_benign_dev_note", JSONObject(traceU2.toStructuredJson()))
-                    put("AB1_unseen_multiurl_malicious_with_memory", JSONObject(traceMultiUrl.toStructuredJson()))
-                    put("AB2_unseen_ambiguous_portal", JSONObject(traceAmbiguous.toStructuredJson()))
-                })
-                put("counterfactualSummary", JSONObject().apply {
-                    put("identicalObservation", identicalText)
-                    put("dangerousRiskBand", traceCfDangerous.canonicalAssessment.riskBand.name)
-                    put("benignRiskBand", traceCfBenign.canonicalAssessment.riskBand.name)
-                    put("dangerousEvidenceFinalRawOutput", cfDangFinal.rawModelOutput)
-                    put("benignEvidenceFinalRawOutput", cfBenFinal.rawModelOutput)
-                    put("subsequentDecisionChanged", cfDangFinal.rawModelOutput != cfBenFinal.rawModelOutput)
-                })
+            val traceAmbiguous = SgiGuardianRuntime.scheduler.awaitObservation(taskAmbiguous!!.observationId, timeoutMs = researchAwaitTimeoutMs)
+            if (traceAmbiguous == null) {
+                val stStatus = SgiGuardianRuntime.scheduler.getTaskStatus(taskAmbiguous.observationId)?.name ?: "UNKNOWN"
+                flushPartialReport("AB2_TIMED_OUT", "AB2 timed out after ${researchAwaitTimeoutMs}ms (schedulerStatus=$stStatus)")
             }
-            val reportStr = reportJson.toString(2)
-            File(ctx.filesDir, "genuine_reference_traces_A_to_E.json").writeText(reportStr, Charsets.UTF_8)
-            runCatching { File(ctx.getExternalFilesDir(null), "genuine_reference_traces_A_to_E.json").writeText(reportStr, Charsets.UTF_8) }
-            Log.i("SusagiLevelB", "Wrote Directive 024-B genuine LLM trace bundle (${reportStr.length} chars)")
+            assertNotNull("Unseen ambiguous investigation timed out", traceAmbiguous)
+            incrementalScenarios.put("AB2_unseen_ambiguous_portal", JSONObject(traceAmbiguous!!.toStructuredJson()))
+            reportJson.put("counterfactualSummary", JSONObject().apply {
+                put("identicalObservation", identicalText)
+                put("dangerousRiskBand", traceCfDangerous.canonicalAssessment.riskBand.name)
+                put("benignRiskBand", traceCfBenign.canonicalAssessment.riskBand.name)
+                put("dangerousEvidenceFinalRawOutput", cfDangFinal.rawModelOutput)
+                put("benignEvidenceFinalRawOutput", cfBenFinal.rawModelOutput)
+                put("subsequentDecisionChanged", cfDangFinal.rawModelOutput != cfBenFinal.rawModelOutput)
+            })
+            flushPartialReport("COMPLETED_SUCCESS")
+            assertEquals(InferenceStatus.READY, traceAmbiguous.inferenceStatus)
+            assertTrue("Ambiguous portal link must not falsely trigger HIGH threat certainty", traceAmbiguous.canonicalAssessment.riskBand != Risk.HIGH)
+            assertFalse("Unrelated prior incident must NOT leak into AB2", traceAmbiguous.memoryHintsUsed.any { "fake-lotto-prize.example.net" in it })
+            assertTrue(traceAmbiguous.deterministicBaselineAssessment != null)
+            Log.i("SusagiLevelB", "Wrote Directive 024-B genuine LLM incremental trace bundle")
+            } catch (t: Throwable) {
+                flushPartialReport("FAILED_PARTIAL", "${t::class.java.simpleName}: ${t.message}")
+                throw t
+            }
 
             // =========================================================================
             // Launch real SuSagiAssistantScreen UI & capture authentic screenshots
