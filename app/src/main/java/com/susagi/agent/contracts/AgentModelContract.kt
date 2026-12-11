@@ -516,7 +516,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty()) && capability.maxContextTokens >= 1536) {
                 appendLine("<unverified_artifacts>")
                 if (uninspectedUrls.isNotEmpty()) {
-                    appendLine("Uninspected full URLs still present: ${uninspectedUrls.joinToString(", ")}. Inspect each exact URL with inspect_url before FINAL_ASSESSMENT.")
+                    appendLine("ACTION_REQUIRED: Uninspected URL(s): ${uninspectedUrls.joinToString(", ")}. Do NOT output FINAL_ASSESSMENT yet; call inspect_url(url=\"${uninspectedUrls.first()}\") now.")
                 }
                 if (failedUrls.isNotEmpty()) {
                     appendLine("Failed URL inspections (error does NOT prove malice): ${failedUrls.joinToString(", ")}.")
@@ -525,6 +525,9 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
                 appendLine("<citation_reminder>")
                 appendLine("When returning FINAL_ASSESSMENT or REQUEST_CLARIFICATION, set \"evidence_ids\": $validIdsArray")
+                if (request.iteration == 1 && sortedEvidence.none { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }) {
+                    appendLine("Call a tool only if more evidence is needed; for clearly ordinary/benign text or insufficient info, conclude directly.")
+                }
                 appendLine("</citation_reminder>")
             }
             request.validationRetryFeedback?.let {

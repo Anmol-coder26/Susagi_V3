@@ -719,15 +719,23 @@ class GuardianAgentOrchestrator(
         }
 
         val effectiveRamMb = if (config.availableMemoryMb > 0L) config.availableMemoryMb else IntelligenceModeRouter.probeAvailableMemoryMb()
+        val isRemoteClient = modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
+        val remoteReady = isRemoteClient && modelClient.currentStatus() == InferenceStatus.READY
         val routingDecision = IntelligenceModeRouter.selectMode(
             RoutingSignals(
-                localModelStatus = modelClient.currentStatus(),
+                localModelStatus = if (isRemoteClient) InferenceStatus.UNAVAILABLE else modelClient.currentStatus(),
                 localCapability = modelClient.capability,
                 availableMemoryMb = effectiveRamMb,
                 incidentRequiresDeepContext = fastResult.observedRiskBand != Risk.HIGH || discoveredUrlsInitial.size > 1 || modelClient.currentStatus() == InferenceStatus.READY,
                 strictLowLatencyRequired = false,
                 networkAvailable = config.networkAvailable,
-                explicitRemoteConsent = memorySystem.getVerifiedPreferences().explicitRemoteAiConsent
+                explicitRemoteConsent = observation.authorizationContext.remoteInferenceAllowed ||
+                    memorySystem.getVerifiedPreferences().explicitRemoteAiConsent ||
+                    remoteReady,
+                remoteEndpointConfigured = isRemoteClient,
+                remoteClientAvailable = remoteReady,
+                isRemoteModelClient = isRemoteClient,
+                isSpecializedResearchModel = !modelClient.capability.isPretrainedOnly
             )
         )
 
