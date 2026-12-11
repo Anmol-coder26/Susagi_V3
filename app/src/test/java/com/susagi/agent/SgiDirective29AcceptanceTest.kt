@@ -423,6 +423,42 @@ class SgiDirective29AcceptanceTest {
         assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Check https://sbi-kyc.example.top/pan now"))
         assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Send urgent fee to scammer@ybl"))
 
+        // Workstream A & B (Phase II): Prompt compactness under multi-URL load + strict truncation/malformed honesty
+        assertFalse(com.susagi.agent.contracts.AgentResponseParser.containsCompleteDecisionJson("""{"decision_type":"FINAL_ASSESSMENT","user_explanation":"truncated..."""))
+        assertTrue(
+            com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+                rawText = """{"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"evidence_ids":["EV-1"],"proposed_protective_action":["BLOCK_OR_DECLINE"],"user_explanation":"spoof"}"""
+            ).isSuccess
+        )
+        assertTrue(
+            com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+                rawText = """{"decision_type":"FINAL_ASSESSMENT","threat_categories":["phishing"],"user_explanation":"truncated"""
+            ).isFailure
+        )
+        val multiUrlCompact = com.susagi.agent.contracts.AgentPromptConstructor.buildStructuredAgentPrompt(
+            AgentModelRequest(
+                sessionId = "compact-budget",
+                iteration = 3,
+                remainingStepBudget = 2,
+                remainingToolCallBudget = 3,
+                inputChannel = CanonicalInputType.MESSAGE,
+                sanitizedObservation = "Urgent alert: https://a.example.top/pan and https://b.example.net/app.apk",
+                conversationContext = listOf("turn 1 user msg", "turn 2 long history msg", "turn 3 older context"),
+                availableTools = com.susagi.agent.tools.SecurityToolRegistry().definitions.values.toList(),
+                registeredEvidence = listOf(
+                    com.susagi.agent.contracts.RegisteredEvidence("ev-danger", "inspect_url", com.susagi.agent.contracts.ToolResultStatus.SUSPICIOUS_INDICATOR, "Spoofed PAN domain", "https://a.example.top/pan", com.susagi.agent.contracts.ThreatRelevance.DANGEROUS_THREAT_FLOOR, com.susagi.safety.Risk.HIGH),
+                    com.susagi.agent.contracts.RegisteredEvidence("ev-info", "analyze_message", com.susagi.agent.contracts.ToolResultStatus.CONFIRMED_OBSERVATION, "Message length check", null, com.susagi.agent.contracts.ThreatRelevance.INFORMATIONAL_ONLY, com.susagi.safety.Risk.LOW)
+                ),
+                previousToolResults = emptyList(),
+                incidentMemoryHints = listOf("[PRIOR_INCIDENT id=INC-1 cat=KYC]"),
+                validationRetryFeedback = "Inspect https://b.example.net/app.apk first."
+            ),
+            ModelCapability("Qwen/Qwen2.5-1.5B-Instruct", "cpu", ModelChatTemplate.QWEN2_CHATML, true, true, 4096, "remote-http-reference", recommendedPromptBudgetTokens = 1536, maxOutputTokens = 280)
+        )
+        assertTrue("Prompt with all 10 tools + evidence must stay compact (< 1536 tokens, got ${multiUrlCompact.estimatedTokens})", multiUrlCompact.estimatedTokens < 1536)
+        assertTrue("Dangerous evidence ID must survive compaction", multiUrlCompact.userPayload.contains("ev-danger"))
+        assertTrue("Retry feedback must survive compaction", multiUrlCompact.userPayload.contains("Inspect https://b.example.net/app.apk first."))
+
         SgiGuardianRuntime.releaseResources()
     }
 }

@@ -154,7 +154,7 @@ def main() -> None:
     parser.add_argument("--rogue-cert-out", default="", help="Optional second distinct X.509 cert for negative pinning verification")
     parser.add_argument("--telemetry-out", required=True, help="Output path for sanitized inference telemetry JSON")
     parser.add_argument("--ready-file", default="", help="Optional marker file written once HTTPS socket is listening")
-    parser.add_argument("--max-new-tokens", type=int, default=180)
+    parser.add_argument("--max-new-tokens", type=int, default=280)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -306,6 +306,11 @@ def main() -> None:
                 if not isinstance(messages, list) or not messages:
                     self._send_json(400, {"error": "MESSAGES_REQUIRED"})
                     return
+                raw_max_tokens = req_json.get("max_tokens", req_json.get("max_new_tokens", args.max_new_tokens))
+                try:
+                    effective_max_new_tokens = max(32, min(int(raw_max_tokens), 384))
+                except (TypeError, ValueError):
+                    effective_max_new_tokens = args.max_new_tokens
 
                 with infer_lock:
                     t0 = time.time()
@@ -320,7 +325,7 @@ def main() -> None:
                     with torch.no_grad():
                         out_ids = model.generate(
                             **inputs,
-                            max_new_tokens=args.max_new_tokens,
+                            max_new_tokens=effective_max_new_tokens,
                             do_sample=False,
                             use_cache=True,
                             pad_token_id=tokenizer.eos_token_id,
@@ -330,12 +335,17 @@ def main() -> None:
                     completion_tokens = int(gen_ids.shape[0])
                     reply_text = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
                     elapsed_ms = round((time.time() - t0) * 1000.0, 1)
+                    json_complete = is_balanced_json_complete(reply_text)
+                    finish_reason = "length" if (completion_tokens >= effective_max_new_tokens and not json_complete) else "stop"
 
                     telemetry_records.append(
                         {
                             "call_index": len(telemetry_records) + 1,
                             "prompt_tokens": prompt_len,
+                            "requested_max_new_tokens": effective_max_new_tokens,
                             "completion_tokens": completion_tokens,
+                            "stop_reason": finish_reason,
+                            "json_complete": json_complete,
                             "latency_ms": elapsed_ms,
                             "generated_output": reply_text,
                         }
@@ -353,7 +363,7 @@ def main() -> None:
                             {
                                 "index": 0,
                                 "message": {"role": "assistant", "content": reply_text},
-                                "finish_reason": "stop",
+                                "finish_reason": finish_reason,
                             }
                         ],
                         "usage": {

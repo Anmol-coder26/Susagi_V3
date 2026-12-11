@@ -330,7 +330,13 @@ data class PerRequestInferenceTelemetry(
     val verificationClassification: AgenticVerificationClassification = AgenticVerificationClassification.DETERMINISTIC_PROTECTION_ONLY,
     val isGenuineModelExecution: Boolean = false,
     val isCompletedAgenticInvestigation: Boolean = false,
-    val verificationFailureReasons: List<String> = emptyList()
+    val verificationFailureReasons: List<String> = emptyList(),
+    val modelContextCapacity: Int = 0,
+    val effectivePromptTokens: Int = 0,
+    val requestedGenerationTokens: Int = 0,
+    val lastStopReason: String = "",
+    val lastParserFailure: String? = null,
+    val reflectionFeedbackHistory: List<String> = emptyList()
 ) {
     fun isNativeExecutionVerifiedForRequest(): Boolean =
         realNativeJniExecuted &&
@@ -499,6 +505,12 @@ data class AgentExecutionTrace(
                 put("modelSelectedToolsSucceeded", tel.modelSelectedToolsSucceeded)
                 put("deterministicFastToolsExecuted", org.json.JSONArray(tel.deterministicFastToolsExecuted))
                 put("verificationFailureReasons", org.json.JSONArray(tel.verificationFailureReasons))
+                put("modelContextCapacity", tel.modelContextCapacity)
+                put("effectivePromptTokens", tel.effectivePromptTokens)
+                put("requestedGenerationTokens", tel.requestedGenerationTokens)
+                if (tel.lastStopReason.isNotBlank()) put("lastStopReason", tel.lastStopReason)
+                if (tel.lastParserFailure != null) put("lastParserFailure", tel.lastParserFailure)
+                put("reflectionFeedbackHistory", org.json.JSONArray(tel.reflectionFeedbackHistory))
                 put("timingBreakdown", org.json.JSONObject().apply {
                     put("queueWaitMs", tel.timingBreakdown.queueWaitMs)
                     put("orchestrationTotalMs", tel.timingBreakdown.orchestrationTotalMs)
@@ -731,7 +743,12 @@ class GuardianAgentOrchestrator(
         val rawRejectedFromFinalDecision = mutableListOf<String>()
         val iterationDecisions = mutableListOf<IterationDecisionRecord>()
         val inferenceExecutionIds = mutableListOf<String>()
+        val reflectionFeedbackHistory = mutableListOf<String>()
         var totalGeneratedTokens = 0
+        var maxEffectivePromptTokens = 0
+        var lastRequestedGenerationTokens = 0
+        var lastStopReason = ""
+        var lastParserFailure: String? = null
         var firstGenStartedAtMs = 0L
         var lastGenCompletedAtMs = 0L
         var lastBackendUsed = "Deterministic-SafetyBarrier-Fallback"
@@ -826,6 +843,16 @@ class GuardianAgentOrchestrator(
                 lastInferStatus = modelResp.status
                 inferenceExecutionIds.add(modelResp.inferenceExecutionId)
                 totalGeneratedTokens += modelResp.generatedTokenCount.coerceAtLeast(0)
+                val turnPromptTokens = if (modelResp.authoritativePromptTokens > 0) modelResp.authoritativePromptTokens else modelResp.promptTokenEstimate
+                if (turnPromptTokens > maxEffectivePromptTokens) {
+                    maxEffectivePromptTokens = turnPromptTokens
+                }
+                if (modelResp.requestedMaxOutputTokens > 0) {
+                    lastRequestedGenerationTokens = modelResp.requestedMaxOutputTokens
+                }
+                if (modelResp.stopReason.isNotBlank()) {
+                    lastStopReason = modelResp.stopReason
+                }
                 if (firstGenStartedAtMs == 0L && modelResp.generationStartedAtMs > 0L) {
                     firstGenStartedAtMs = modelResp.generationStartedAtMs
                 }
@@ -842,9 +869,18 @@ class GuardianAgentOrchestrator(
                 }
 
                 if (modelResp.status == InferenceStatus.MALFORMED_OUTPUT || modelResp.decision == null) {
+                    lastParserFailure = modelResp.error ?: "MALFORMED_OR_NULL_DECISION"
+                    recordIterationTelemetry(
+                        iteration = iteration,
+                        decisionType = AgentDecisionType.STOP_INVESTIGATION,
+                        resp = modelResp,
+                        note = "MALFORMED_OUTPUT:${modelResp.error ?: "UNKNOWN"}:stop=${modelResp.stopReason.ifBlank { "n/a" }}"
+                    )
                     if (malformedRetries < config.maxMalformedRetries) {
                         malformedRetries++
-                        retryFeedback = "Previous output malformed (${modelResp.error}). Return valid JSON decision."
+                        val malFb = "Previous output invalid (${modelResp.error}). Return ONE compact complete raw JSON object within token budget."
+                        reflectionFeedbackHistory.add(malFb)
+                        retryFeedback = malFb
                         continue
                     } else {
                         completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
@@ -1607,7 +1643,13 @@ class GuardianAgentOrchestrator(
             verificationClassification = verificationResult.classification,
             isGenuineModelExecution = verificationResult.isGenuineModelExecution,
             isCompletedAgenticInvestigation = verificationResult.isCompletedAgenticInvestigation,
-            verificationFailureReasons = verificationResult.failureReasons
+            verificationFailureReasons = verificationResult.failureReasons,
+            modelContextCapacity = modelClient.capability.maxContextTokens,
+            effectivePromptTokens = maxEffectivePromptTokens,
+            requestedGenerationTokens = if (lastRequestedGenerationTokens > 0) lastRequestedGenerationTokens else modelClient.capability.maxOutputTokens,
+            lastStopReason = lastStopReason,
+            lastParserFailure = lastParserFailure,
+            reflectionFeedbackHistory = (reflectionFeedbackHistory + listOfNotNull(retryFeedback)).distinct()
         )
 
         AgentExecutionTrace(

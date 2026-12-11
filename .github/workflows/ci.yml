@@ -519,15 +519,15 @@ jobs:
               gen_log = open("build_evidence/instrument_genuine_llm.log", encoding="utf-8", errors="replace").read()
           gen_ok = any(line.startswith("OK (") for line in gen_log.splitlines())
           if genuine_exit != 0 or not gen_ok or not os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
-              for c in (telem.get("calls") or []):
-                  out_s = str(c.get("generated_output", "")).replace("\n", " ")[:220]
-                  print(f"::warning::LLM_CALL_{c.get('call_index')} ms={c.get('latency_ms')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')} out={out_s}")
-              if os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
-                  partial = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
-                  print(f"::warning::PARTIAL_TRACE_DUMP runStatus={partial.get('runStatus')} fail={partial.get('failureReason')} completed={list((partial.get('scenarios') or {}).keys())}")
               stack_lines = [l for l in gen_log.splitlines() if "stack=" in l or "Assertion" in l or "Failure" in l or "Exception" in l or "GenuineReferenceInferenceDeviceTest" in l]
               head = " | ".join(stack_lines[:10] if stack_lines else gen_log.splitlines()[:20])
               print(f"::error::GENUINE_LLM_DEVICE_TEST_FAILED exit={genuine_exit} ok={gen_ok} detail={head[:700]}")
+              if os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
+                  partial = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
+                  print(f"::warning::PARTIAL_TRACE_DUMP runStatus={partial.get('runStatus')} fail={partial.get('failureReason')} completed={list((partial.get('scenarios') or {}).keys())}")
+              for c in (telem.get("calls") or [])[-6:]:
+                  out_s = str(c.get("generated_output", "")).replace("\n", " ")[:240]
+                  print(f"::warning::LLM_CALL_{c.get('call_index')} ms={c.get('latency_ms')} stop={c.get('stop_reason','?')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')}/{c.get('requested_max_new_tokens','?')} out={out_s}")
               sys.exit(1)
 
           traces = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())

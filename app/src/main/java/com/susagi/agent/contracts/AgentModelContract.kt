@@ -259,7 +259,9 @@ data class ModelCapability(
     val maxContextTokens: Int,
     val runtimeBackend: String,
     val isPretrainedOnly: Boolean = false,
-    val originClassification: ModelOriginClassification = ModelOriginClassification.PRETRAINED_REFERENCE
+    val originClassification: ModelOriginClassification = ModelOriginClassification.PRETRAINED_REFERENCE,
+    val recommendedPromptBudgetTokens: Int = (maxContextTokens - 384).coerceIn(512, 1600),
+    val maxOutputTokens: Int = if (maxContextTokens >= 3072) 280 else 256
 )
 
 /**
@@ -349,7 +351,10 @@ data class AgentModelResponse(
     val generatedTokenCount: Int = 0,
     val generationStartedAtMs: Long = 0L,
     val generationCompletedAtMs: Long = 0L,
-    val isRealNativeJni: Boolean = false
+    val isRealNativeJni: Boolean = false,
+    val authoritativePromptTokens: Int = 0,
+    val requestedMaxOutputTokens: Int = 0,
+    val stopReason: String = ""
 ) {
     companion object {
         fun redactStructuredResponse(rawText: String, maxChars: Int = 512): String {
@@ -423,14 +428,16 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
         exactTokenCounter: ((String) -> Int)? = null
     ): ConstructedPrompt {
         fun countTokens(s: String): Int = exactTokenCounter?.invoke(s) ?: approximateCharTokens(s)
-        val outputReserve = 384
-        val inputBudgetTokens = (capability.maxContextTokens - outputReserve).coerceAtLeast(512)
-        val toolSchemasBlock = request.availableTools.joinToString("\n") { t ->
-            val params = t.parameters.joinToString(", ") { "${it.name}:${it.type}${if (it.required) "*" else ""}" }
-            "- ${t.id}($params) [${t.executionRestrictions.joinToString(",")}]: ${t.description}"
-        }
+        val outputReserve = capability.maxOutputTokens.coerceAtLeast(256)
+        val hardInputLimit = (capability.maxContextTokens - outputReserve).coerceAtLeast(512)
+        val inputBudgetTokens = minOf(hardInputLimit, capability.recommendedPromptBudgetTokens.coerceAtLeast(512))
+        val toolSchemasBlock = "Policy: READ_ONLY, NO_ARBITRARY_NETWORK, NO_SHELL, NO_FILE_WRITE\n" +
+            request.availableTools.joinToString("\n") { t ->
+                val params = t.parameters.joinToString(", ") { "${it.name}:${it.type}${if (it.required) "*" else ""}" }
+                "- ${t.id}($params): ${t.description.take(96)}"
+            }
 
-        // Preserve dangerous/suspicious evidence before benign items under tight context
+        // Preserve dangerous/suspicious/uncertain evidence before benign/informational items under tight context
         val sortedEvidence = request.registeredEvidence.sortedByDescending {
             when (it.threatRelevance) {
                 ThreatRelevance.DANGEROUS_THREAT_FLOOR -> 4
@@ -440,18 +447,29 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 ThreatRelevance.BENIGN_CONFIRMED -> 0
             }
         }
-        val validIdsArray = JSONArray(sortedEvidence.take(16).map { it.evidenceId }).toString()
-        val evidenceBlock = if (sortedEvidence.isEmpty()) {
+        val selectedEvidence = sortedEvidence.take(12)
+        val validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
+        val evidenceBlock = if (selectedEvidence.isEmpty()) {
             "none"
         } else {
-            "valid_evidence_ids=$validIdsArray\n" + sortedEvidence.take(16).joinToString("\n") { ev ->
-                "- id=${ev.evidenceId} tool=${ev.sourceToolId} relevance=${ev.threatRelevance.name} risk=${ev.observedRisk.name} dest=${ev.canonicalDestination ?: "none"} desc=${ev.description.take(140)}"
+            val descCap = if (selectedEvidence.size > 6) 100 else 130
+            "valid_evidence_ids=$validIdsArray\n" + selectedEvidence.joinToString("\n") { ev ->
+                "- id=${ev.evidenceId} tool=${ev.sourceToolId} rel=${ev.threatRelevance.name} risk=${ev.observedRisk.name} dest=${ev.canonicalDestination ?: "none"} desc=${ev.description.take(descCap)}"
             }
         }
 
-        val prevToolBlock = request.previousToolResults.takeLast(6).joinToString("\n") { r ->
-            "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts=${r.facts.entries.take(4).joinToString { "${it.key}=${it.value.take(60)}" }} limitations=${r.limitations.take(2)}"
-        }.ifBlank { "none" }
+        val noisyFactKeys = setOf("explanationEn", "fixtureMode")
+        var toolResultsForPrompt = request.previousToolResults.takeLast(4)
+        fun formatPrevTools(items: List<ToolResult>, compactFacts: Boolean): String =
+            items.joinToString("\n") { r ->
+                val keptFacts = r.facts.entries
+                    .filter { (k, _) -> k !in noisyFactKeys }
+                    .take(if (compactFacts) 2 else 3)
+                    .joinToString { "${it.key}=${it.value.take(if (compactFacts) 36 else 52)}" }
+                val lim = if (compactFacts) "" else r.limitations.firstOrNull()?.take(72)?.let { " lim=$it" }.orEmpty()
+                "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts={$keptFacts}$lim"
+            }.ifBlank { "none" }
+        var prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = false)
 
         val candidateUrls = DestinationCoverageEvaluator.extractHttpUrls(request.sanitizedObservation)
         val urlCoverage = DestinationCoverageEvaluator.evaluateCoverage(
@@ -517,13 +535,18 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
         }.trim()
 
         var userPayload = buildUserBody(memoryList, turnsList)
-        while (countTokens(trustedSystemPrompt + userPayload) > inputBudgetTokens && (turnsList.isNotEmpty() || memoryList.isNotEmpty())) {
+        while (countTokens(trustedSystemPrompt + userPayload) > inputBudgetTokens) {
             if (turnsList.isNotEmpty()) {
                 turnsList = turnsList.drop(1)
                 trimmedTurns++
             } else if (memoryList.isNotEmpty()) {
                 memoryList = memoryList.dropLast(1)
                 trimmedMem++
+            } else if (toolResultsForPrompt.size > 2) {
+                toolResultsForPrompt = toolResultsForPrompt.takeLast(2)
+                prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = true)
+            } else {
+                break
             }
             userPayload = buildUserBody(memoryList, turnsList)
         }
@@ -587,9 +610,17 @@ object AgentResponseParser {
     )
     private val protectiveActionAliases = mapOf(
         "PAUSE_NAVIGATION" to "HOLD_NAVIGATION",
+        "HOLD" to "HOLD_NAVIGATION",
         "PAUSE_DEBIT" to "WARN_USER",
         "SEND_PAUSED" to "WARN_USER",
-        "PAUSE_DEDICATE_VERIFICATION" to "WARN_USER"
+        "PAUSE_DEDICATE_VERIFICATION" to "WARN_USER",
+        "BLOCK_OR_DECLINE" to "BLOCK_NAVIGATION",
+        "BLOCK" to "BLOCK_NAVIGATION",
+        "BLOCK_URL" to "BLOCK_NAVIGATION",
+        "BLOCK_DOWNLOAD" to "BLOCK_NAVIGATION",
+        "WARNING" to "SHOW_WARNING",
+        "ALERT" to "WARN_USER",
+        "ALERT_USER" to "WARN_USER"
     )
     private val toolAliases = mapOf(
         "retrieve_guidance" to "retrieve_security_guidance",
@@ -760,7 +791,12 @@ object AgentResponseParser {
                 val up = it.uppercase(Locale.ROOT).trim()
                 up in allowedProtectiveActions
             }?.uppercase(Locale.ROOT)?.trim()
-            val rawActionCandidate = if (obj.isNull("proposed_protective_action")) "" else obj.optString("proposed_protective_action", "")
+            val rawActionCandidate = when {
+                obj.isNull("proposed_protective_action") -> ""
+                obj.optJSONArray("proposed_protective_action") != null ->
+                    obj.optJSONArray("proposed_protective_action")?.optString(0, "").orEmpty()
+                else -> obj.optString("proposed_protective_action", "")
+            }
             val rawActionNormalized = rawActionCandidate
                 .trim()
                 .trim('<', '>')
@@ -1000,7 +1036,9 @@ class RemoteReferenceAgentModelClient(
     private val allowInsecureLocalhostForTesting: Boolean = false,
     private val allowUnauthenticatedLocalhostForTesting: Boolean = false,
     private val pinnedTlsCertificatePem: String? = null,
-    private val timeoutMs: Long = 10_000L
+    private val timeoutMs: Long = 10_000L,
+    private val maxOutputTokens: Int = 280,
+    private val recommendedPromptBudgetTokens: Int = 1536
 ) : AgentModelClient {
 
     companion object {
@@ -1047,7 +1085,9 @@ class RemoteReferenceAgentModelClient(
         maxContextTokens = 4096,
         runtimeBackend = "remote-http-reference",
         isPretrainedOnly = true,
-        originClassification = ModelOriginClassification.REMOTE_REFERENCE
+        originClassification = ModelOriginClassification.REMOTE_REFERENCE,
+        recommendedPromptBudgetTokens = recommendedPromptBudgetTokens,
+        maxOutputTokens = maxOutputTokens
     )
 
     private val client = OkHttpClient.Builder()
@@ -1110,6 +1150,7 @@ class RemoteReferenceAgentModelClient(
         val bodyJson = JSONObject().apply {
             put("model", modelName)
             put("temperature", 0.1)
+            put("max_tokens", maxOutputTokens)
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", built.systemInstruction))
                 put(JSONObject().put("role", "user").put("content", built.userPayload))
@@ -1134,7 +1175,9 @@ class RemoteReferenceAgentModelClient(
         }
 
         return try {
+            var reportedPromptTokens = 0
             var reportedCompletionTokens = 0
+            var reportedStopReason = ""
             val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val call = client.newCall(reqBuilder.build())
                 call.execute().use { resp ->
@@ -1161,8 +1204,11 @@ class RemoteReferenceAgentModelClient(
                         return@withContext "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
                     }
                     val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
+                    reportedPromptTokens = respObj.optJSONObject("usage")?.optInt("prompt_tokens", 0) ?: 0
                     reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
-                    val msgObj = respObj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    val choiceObj = respObj.optJSONArray("choices")?.optJSONObject(0)
+                    reportedStopReason = choiceObj?.optString("finish_reason", "").orEmpty()
+                    val msgObj = choiceObj?.optJSONObject("message")
                     val content = msgObj?.optString("content", "").orEmpty()
                     if (content.isNotBlank()) {
                         content
@@ -1190,14 +1236,35 @@ class RemoteReferenceAgentModelClient(
                     capability = capability,
                     error = rawReply.removePrefix("__ERR__:"),
                     promptTokenEstimate = built.estimatedTokens,
-                    latencyMs = System.currentTimeMillis() - startMs
+                    latencyMs = System.currentTimeMillis() - startMs,
+                    requestedMaxOutputTokens = maxOutputTokens
                 )
             }
             val completedMs = System.currentTimeMillis()
+            val effectivePromptTokens = if (reportedPromptTokens > 0) reportedPromptTokens else built.estimatedTokens
             val estimatedCompletionTokens = when {
                 reportedCompletionTokens > 0 -> reportedCompletionTokens
                 rawReply.isBlank() -> 0
                 else -> ((rawReply.length + 3) / 4).coerceAtLeast(1)
+            }
+            if (reportedStopReason == "length" && !AgentResponseParser.containsCompleteDecisionJson(rawReply)) {
+                return AgentModelResponse(
+                    status = InferenceStatus.MALFORMED_OUTPUT,
+                    decision = null,
+                    capability = capability,
+                    rawOutput = rawReply,
+                    error = "OUTPUT_TRUNCATED_AT_MAX_TOKENS:$estimatedCompletionTokens",
+                    promptTokenEstimate = effectivePromptTokens,
+                    latencyMs = completedMs - startMs,
+                    backendUsed = "remote-http-reference",
+                    generatedTokenCount = estimatedCompletionTokens,
+                    generationStartedAtMs = startMs,
+                    generationCompletedAtMs = completedMs,
+                    isRealNativeJni = false,
+                    authoritativePromptTokens = reportedPromptTokens,
+                    requestedMaxOutputTokens = maxOutputTokens,
+                    stopReason = reportedStopReason
+                )
             }
             val parsed = AgentResponseParser.parseDecision(
                 rawText = rawReply,
@@ -1210,13 +1277,16 @@ class RemoteReferenceAgentModelClient(
                     decision = parsed.getOrThrow(),
                     capability = capability,
                     rawOutput = rawReply,
-                    promptTokenEstimate = built.estimatedTokens,
+                    promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
                     backendUsed = "remote-http-reference",
                     generatedTokenCount = estimatedCompletionTokens,
                     generationStartedAtMs = startMs,
                     generationCompletedAtMs = completedMs,
-                    isRealNativeJni = false
+                    isRealNativeJni = false,
+                    authoritativePromptTokens = reportedPromptTokens,
+                    requestedMaxOutputTokens = maxOutputTokens,
+                    stopReason = reportedStopReason
                 )
             } else {
                 AgentModelResponse(
@@ -1225,13 +1295,16 @@ class RemoteReferenceAgentModelClient(
                     capability = capability,
                     rawOutput = rawReply,
                     error = parsed.exceptionOrNull()?.message,
-                    promptTokenEstimate = built.estimatedTokens,
+                    promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
                     backendUsed = "remote-http-reference",
                     generatedTokenCount = estimatedCompletionTokens,
                     generationStartedAtMs = startMs,
                     generationCompletedAtMs = completedMs,
-                    isRealNativeJni = false
+                    isRealNativeJni = false,
+                    authoritativePromptTokens = reportedPromptTokens,
+                    requestedMaxOutputTokens = maxOutputTokens,
+                    stopReason = reportedStopReason
                 )
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

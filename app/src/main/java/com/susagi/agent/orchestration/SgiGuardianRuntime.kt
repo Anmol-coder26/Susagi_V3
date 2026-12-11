@@ -573,8 +573,8 @@ object SgiGuardianRuntime {
             val isRemoteRef = resolvedClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
             val orchConfig = if (isRemoteRef) {
                 AgentInvestigationConfig(
-                    maxIterations = 6,
-                    maxToolCalls = 6,
+                    maxIterations = 7,
+                    maxToolCalls = 7,
                     maxMalformedRetries = 2,
                     maxReflectionCorrections = 2,
                     overallDeadlineMs = customRemoteDeadlineMs,
