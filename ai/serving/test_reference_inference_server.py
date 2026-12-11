@@ -24,7 +24,11 @@ import requests
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "ai" / "cloud"))
 sys.path.insert(0, str(REPO_ROOT / "ai" / "research"))
-from shared_agent_contract import SUSAGI_CANONICAL_V21_SYSTEM_PROMPT  # noqa: E402
+from shared_agent_contract import (  # noqa: E402
+    ANDROID_TRUSTED_SYSTEM_PROMPT,
+    SUSAGI_CANONICAL_V21_SYSTEM_PROMPT,
+    build_android_prompt_user_payload,
+)
 
 
 def free_port() -> int:
@@ -170,6 +174,42 @@ def main() -> None:
         )
         assert r_ag.status_code == 200, f"Expected 200 investigate, got {r_ag.status_code}: {r_ag.text}"
         results["agent_investigate"] = r_ag.json()
+
+        # 5. Live Android AgentPromptConstructor AB1 envelope verification (with max_tokens=320)
+        ab1_user = build_android_prompt_user_payload(
+            session_id="ref-smoke-ab1",
+            iteration=1,
+            step_budget=5,
+            tool_budget=8,
+            language="en",
+            channel="MESSAGE",
+            observation="URGENT: Your bank KYC is suspended. Verify PAN immediately at https://sbi-kyc-help.cc/verify",
+            uninspected_urls=["https://sbi-kyc-help.cc/verify"],
+        )
+        r_ab1 = requests.post(
+            f"{base_url}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "model": "Qwen/Qwen2.5-1.5B-Instruct",
+                "temperature": 0.0,
+                "max_tokens": 320,
+                "messages": [
+                    {"role": "system", "content": ANDROID_TRUSTED_SYSTEM_PROMPT},
+                    {"role": "user", "content": ab1_user},
+                ],
+            },
+            timeout=120,
+        )
+        assert r_ab1.status_code == 200, f"Expected 200 AB1 chat completion, got {r_ab1.status_code}: {r_ab1.text}"
+        ab1_content = r_ab1.json()["choices"][0]["message"]["content"]
+        ab1_parsed = json.loads(ab1_content)
+        assert ab1_parsed.get("decision_type") == "CALL_TOOL", f"Unexpected AB1 decision: {ab1_parsed}"
+        results["android_ab1_contract_check"] = {
+            "status_code": r_ab1.status_code,
+            "latency_ms": r_ab1.json().get("latency_ms"),
+            "usage": r_ab1.json().get("usage"),
+            "parsed": ab1_parsed,
+        }
         results["health_after"] = requests.get(f"{base_url}/health", timeout=5).json()
 
         out_path = REPO_ROOT / os.environ.get("SUSAGI_TEST_SMOKE_OUT", "ai/reports/reference_inference_smoke_report.json")

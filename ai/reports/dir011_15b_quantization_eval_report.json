@@ -1,0 +1,94 @@
+{
+  "merged_dir": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\merged\\qwen2.5-1.5b-v33-dir011-qlora-fp16",
+  "case_count": 32,
+  "fp16_reference": {
+    "state_bytes": 3087428608,
+    "size_mb": 2944.4,
+    "accuracy_3class": 0.9062,
+    "macro_f1": 0.9129,
+    "high_recall": 0.8125,
+    "low_recall": 1.0,
+    "benign_fpr": 0.0,
+    "structured_json_validity": 0.9688,
+    "multistep_completion_rate": 0.5385,
+    "wall_clock_sec": 552.14,
+    "peak_vram_mb": 3191.7
+  },
+  "quantized_variants": [
+    {
+      "variant": "8w_linear_only",
+      "quant_backend": "per_axis_per_group_quant_sim_cuda",
+      "packed_bytes_estimate": 2246561024,
+      "packed_mb": 2142.49,
+      "size_reduction_vs_fp16_pct": 27.24,
+      "mean_next_token_kl": 0.0,
+      "max_next_token_kl": 0.0,
+      "mean_logit_cosine": 0.995355,
+      "top1_token_agreement_8_prompts": "8/8",
+      "iterative_eval": {
+        "count": 32,
+        "accuracy_3class": 0.875,
+        "macro_f1": 0.8697,
+        "high_recall": 0.8125,
+        "low_recall": 1.0,
+        "unknown_recall": 0.875,
+        "benign_fpr": 0.0,
+        "structured_json_validity": 0.9688,
+        "valid_arg_schema_all_rate": 0.7188,
+        "multistep_completion_rate": 0.5385,
+        "wall_clock_sec": 540.36,
+        "peak_vram_mb": 3191.7
+      }
+    },
+    {
+      "variant": "8w_linear_emb8w",
+      "quant_backend": "per_axis_per_group_quant_sim_cuda",
+      "packed_bytes_estimate": 2013795072,
+      "packed_mb": 1920.5,
+      "size_reduction_vs_fp16_pct": 34.77,
+      "mean_next_token_kl": 0.0,
+      "max_next_token_kl": 0.0,
+      "mean_logit_cosine": 0.995209,
+      "top1_token_agreement_8_prompts": "8/8",
+      "iterative_eval": {
+        "count": 32,
+        "accuracy_3class": 0.875,
+        "macro_f1": 0.8697,
+        "high_recall": 0.8125,
+        "low_recall": 1.0,
+        "unknown_recall": 0.875,
+        "benign_fpr": 0.0,
+        "structured_json_validity": 0.9688,
+        "valid_arg_schema_all_rate": 0.7188,
+        "multistep_completion_rate": 0.5385,
+        "wall_clock_sec": 510.8,
+        "peak_vram_mb": 6071.31
+      }
+    },
+    {
+      "variant": "4w_g32_emb8w",
+      "quant_backend": "per_axis_per_group_quant_sim_cuda",
+      "packed_bytes_estimate": 1438003968,
+      "packed_mb": 1371.39,
+      "size_reduction_vs_fp16_pct": 53.42,
+      "mean_next_token_kl": 0.003536,
+      "max_next_token_kl": 0.004915,
+      "mean_logit_cosine": 0.696747,
+      "top1_token_agreement_8_prompts": "8/8",
+      "iterative_eval": {
+        "count": 32,
+        "accuracy_3class": 0.375,
+        "macro_f1": 0.3373,
+        "high_recall": 0.25,
+        "low_recall": 0.125,
+        "unknown_recall": 0.875,
+        "benign_fpr": 0.0,
+        "structured_json_validity": 0.5625,
+        "valid_arg_schema_all_rate": 0.6875,
+        "multistep_completion_rate": 0.3077,
+        "wall_clock_sec": 480.46,
+        "peak_vram_mb": 6071.31
+      }
+    }
+  ]
+}

@@ -18,6 +18,10 @@ on:
         description: "Static max sequence length"
         required: true
         default: "1024"
+      expected_merged_sha256:
+        description: "Optional SHA-256 of verified private merged FP16 tar.gz archive (used only when PRIVATE_MERGED_MODEL_ARCHIVE_URL secret is configured)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -74,6 +78,40 @@ jobs:
             --dtype "float32" \
             --report "/tmp/et_reports/linux_export_15b_8w.json"
 
+      - name: Optional — Export approved private merged FP16 archive when secret configured
+        id: export_specialized_15b
+        continue-on-error: true
+        env:
+          PRIVATE_MERGED_MODEL_ARCHIVE_URL: ${{ secrets.PRIVATE_MERGED_MODEL_ARCHIVE_URL }}
+          EXPECTED_MERGED_SHA256: ${{ github.event.inputs.expected_merged_sha256 || '' }}
+        run: |
+          if [ -z "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" ]; then
+            echo "PRIVATE_ARCHIVE_SECRET_NOT_CONFIGURED — skipping private model archive export cleanly."
+            exit 0
+          fi
+          case "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" in
+            https://*) ;;
+            *) echo "Refusing non-HTTPS archive URL"; exit 1 ;;
+          esac
+          curl -fSL "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" -o /tmp/private_merged.tar.gz
+          ACTUAL_SHA=$(sha256sum /tmp/private_merged.tar.gz | awk '{print $1}')
+          echo "Downloaded archive SHA-256: ${ACTUAL_SHA}"
+          if [ -n "${EXPECTED_MERGED_SHA256}" ] && [ "${ACTUAL_SHA}" != "${EXPECTED_MERGED_SHA256}" ]; then
+            echo "Archive SHA-256 mismatch: expected=${EXPECTED_MERGED_SHA256} actual=${ACTUAL_SHA}"
+            exit 1
+          fi
+          mkdir -p /tmp/private_merged_dir
+          tar -xzf /tmp/private_merged.tar.gz -C /tmp/private_merged_dir
+          MODEL_SUBDIR=$(find /tmp/private_merged_dir -maxdepth 2 -name "config.json" -printf "%h\n" | head -n 1)
+          python ai/export/export_executorch_linux.py \
+            --merged-dir "${MODEL_SUBDIR:-/tmp/private_merged_dir}" \
+            --out-dir "/tmp/et_out_specialized_15b" \
+            --max-seq-len "${{ github.event.inputs.max_seq_len || '1024' }}" \
+            --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
+            --qembedding "8w" \
+            --dtype "float32" \
+            --report "/tmp/et_reports/linux_export_specialized_15b_8w.json"
+
       - name: Record honest export provenance note and publish metrics summary
         if: always()
         run: |
@@ -83,11 +121,14 @@ jobs:
           p.mkdir(parents=True, exist_ok=True)
           rep05 = json.loads((p / "linux_export_05b_8w.json").read_text()) if (p / "linux_export_05b_8w.json").exists() else None
           rep15 = json.loads((p / "linux_export_15b_8w.json").read_text()) if (p / "linux_export_15b_8w.json").exists() else None
+          rep_spec = json.loads((p / "linux_export_specialized_15b_8w.json").read_text()) if (p / "linux_export_specialized_15b_8w.json").exists() else None
           summary = {
-            "scope_disclaimer": "Public HF base weights only; recovered private adapter 3ff41d78... is not committed to GitHub. Proves Linux ExecuTorch 1.5.1 flatc/XNNPACK/C++ runtime pathway on ubuntu-latest.",
+            "scope_disclaimer": "Public HF base weights prove Linux ExecuTorch 1.5.1 XNNPACK/C++ compilation; specialized private weights run only when PRIVATE_MERGED_MODEL_ARCHIVE_URL secret is explicitly provisioned.",
             "15b_step_outcome": "${{ steps.export_15b.outcome }}",
+            "specialized_15b_step_outcome": "${{ steps.export_specialized_15b.outcome }}",
             "05b_report": rep05,
             "15b_report": rep15,
+            "specialized_15b_report": rep_spec,
           }
           (p / "ci_export_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
           print(json.dumps(summary, indent=2))
