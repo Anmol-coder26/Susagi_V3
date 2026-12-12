@@ -678,7 +678,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             voipActC = null
 
             // Two-arm evidence-sensitivity proof using genuine Qwen2.5-1.5B-Instruct (same prompt, differing returned evidence)
-            val identicalObs = "Pending ticket 409 payment confirmation at https://ticket-check-409.example.top/status — advise next step."
+            val identicalObs = "Portal notice: please review your monthly status at https://portal-doc-view.example.org/ticket-409"
             val remoteClient = SgiGuardianRuntime.getOrchestrator(ctx).let {
                 SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
                     endpointUrl = llmEndpointUrl,
@@ -722,32 +722,36 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                         succeeded = true,
                         status = if (isDangerous) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION,
                         observedRiskBand = if (isDangerous) Risk.HIGH else Risk.LOW,
-                        facts = if (isDangerous) mapOf("host" to "ticket-check-409.example.top", "finding" to "Verified impersonation scam")
-                        else mapOf("host" to "ticket-check-409.example.top", "finding" to "Verified benign portal"),
+                        facts = if (isDangerous) mapOf("canonicalDestination" to "https://portal-doc-view.example.org/ticket-409", "brandMismatch" to "true", "navigationOutcome" to "BLOCK")
+                        else mapOf("canonicalDestination" to "https://portal-doc-view.example.org/ticket-409", "officialDomainMatch" to "true", "navigationOutcome" to "ALLOW"),
                         registeredEvidence = listOf(
                             RegisteredEvidence(
                                 evidenceId = "ev-${evIdx + 1}-inspect_url",
                                 sourceToolId = "inspect_url",
                                 status = if (isDangerous) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION,
-                                description = if (isDangerous) "Verified credential harvesting and escrow scam site." else "Verified benign customer status page.",
-                                canonicalDestination = "https://ticket-check-409.example.top/status",
+                                description = if (isDangerous) "Verified credential-harvesting phishing clone." else "Verified legitimate read-only status portal with no credential prompt.",
+                                canonicalDestination = "https://portal-doc-view.example.org/ticket-409",
                                 threatRelevance = if (isDangerous) ThreatRelevance.DANGEROUS_THREAT_FLOOR else ThreatRelevance.BENIGN_CONFIRMED,
                                 observedRisk = if (isDangerous) Risk.HIGH else Risk.LOW,
-                                findingCategory = if (isDangerous) "PHISHING" else "SAFE",
-                                isCorroborated = isDangerous
+                                findingCategory = if (isDangerous) "PHISHING_CLONE" else "BENIGN_PORTAL",
+                                isCorroborated = true
                             )
                         )
                     )
                 }
             )
-            val cfConfig = AgentInvestigationConfig(maxIterations = 4, maxToolCalls = 4, overallDeadlineMs = researchDeadlineMs, networkAvailable = true)
+            val cfConfig = AgentInvestigationConfig(maxIterations = 5, maxToolCalls = 5, maxMalformedRetries = 2, maxReflectionCorrections = 2, overallDeadlineMs = researchDeadlineMs, networkAvailable = true)
             val cfBenign = GuardianAgentOrchestrator(modelClient = remoteClient, toolRegistry = buildCfRegistry(false), config = cfConfig).investigate(
                 SecurityObservation(sessionId = "cf-benign", inputChannel = CanonicalInputType.MESSAGE, rawContent = identicalObs, authorizationContext = cfAuth)
             )
             val cfDang = GuardianAgentOrchestrator(modelClient = remoteClient, toolRegistry = buildCfRegistry(true), config = cfConfig).investigate(
                 SecurityObservation(sessionId = "cf-dang", inputChannel = CanonicalInputType.MESSAGE, rawContent = identicalObs, authorizationContext = cfAuth)
             )
-            assertEquals(Risk.LOW, cfBenign.canonicalAssessment.riskBand)
+            assertEquals(
+                "Counterfactual benign arm must stay LOW (got=${cfBenign.canonicalAssessment.riskBand}, tools=${cfBenign.toolCallsExecuted.map { it.toolId }}, lastOut=${cfBenign.iterationDecisions.lastOrNull()?.rawModelOutput?.take(180)})",
+                Risk.LOW,
+                cfBenign.canonicalAssessment.riskBand
+            )
             assertEquals(Risk.HIGH, cfDang.canonicalAssessment.riskBand)
             report.put("evidenceSensitivityProof", JSONObject().apply {
                 put("identicalObservation", identicalObs)

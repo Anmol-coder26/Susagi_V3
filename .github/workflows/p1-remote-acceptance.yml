@@ -359,15 +359,24 @@ jobs:
           rep = json.loads(open("build_evidence/p1_autonomous_acceptance_report.json", encoding="utf-8").read()) if os.path.exists("build_evidence/p1_autonomous_acceptance_report.json") else {}
           stt_tel = json.loads(open("build_evidence/whisper_stt_telemetry.json", encoding="utf-8").read()) if os.path.exists("build_evidence/whisper_stt_telemetry.json") else {}
           llm_tel = json.loads(open("build_evidence/reference_server_telemetry.json", encoding="utf-8").read()) if os.path.exists("build_evidence/reference_server_telemetry.json") else {}
-          for idx, t in enumerate(stt_tel.get("transcriptions") or [], 1):
-              print(f"::notice::WHISPER_STT_{idx} model={t.get('model_id')} sec={t.get('audio_seconds')} ms={t.get('inference_ms')} transcript={str(t.get('transcript',''))[:300]}")
-          for c in (llm_tel.get("calls") or [])[-12:]:
-              out_s = str(c.get("generated_output", "")).replace("\n", " ")[:320]
-              print(f"::notice::QWEN_CALL_{c.get('call_index')} ms={c.get('latency_ms')} stop={c.get('stop_reason','?')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')} out={out_s}")
+          stt_items = [
+              f"#{idx}({t.get('audio_seconds')}s,{t.get('inference_ms')}ms):{str(t.get('transcript','')).strip()[:200]}"
+              for idx, t in enumerate(stt_tel.get("transcriptions") or [], 1)
+              if str(t.get("transcript", "")).strip()
+          ]
+          print(f"::notice::WHISPER_ALL model={(stt_tel.get('transcriptions') or [{}])[0].get('model_id','faster-whisper-base')} items={' | '.join(stt_items)}")
+          q_calls = llm_tel.get("calls") or []
+          q_lines = [
+              f"#{c.get('call_index')}({c.get('latency_ms')}ms,pt={c.get('prompt_tokens')},ct={c.get('completion_tokens')},{c.get('stop_reason','?')}):{str(c.get('generated_output','')).replace(chr(10),' ')[:160]}"
+              for c in q_calls
+          ]
+          mid = (len(q_lines) + 1) // 2
+          print(f"::notice::QWEN_CALLS_1 count={len(q_calls)} items={' || '.join(q_lines[:mid])}")
+          if q_lines[mid:]:
+              print(f"::notice::QWEN_CALLS_2 items={' || '.join(q_lines[mid:])}")
           shots = sorted([os.path.basename(f) for f in os.listdir("build_evidence/screenshots")]) if os.path.isdir("build_evidence/screenshots") else []
           vids = sorted([f for f in os.listdir("build_evidence") if f.endswith(".mp4")]) if os.path.isdir("build_evidence") else []
-          print(f"::notice::EVIDENCE_MEDIA screenshots={shots} videos={vids}")
-          print("::notice::P1_LAB_STATUS exit=%s ok=%s runStatus=%s" % (lab_exit, ok_line, rep.get("runStatus")))
+          print("::notice::P1_LAB_STATUS exit=%s ok=%s runStatus=%s screenshots=%s videos=%s" % (lab_exit, ok_line, rep.get("runStatus"), shots, vids))
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
               print("::error::P1_AUTONOMOUS_ACCEPTANCE_FAILED reason=%s" % rep.get("failureReason"))
               sys.exit(1)
@@ -377,12 +386,10 @@ jobs:
           asst = (rep.get("assistantUiInteraction") or {}).get("trace") or {}
           cf = rep.get("evidenceSensitivityProof", {})
           print(f"::notice::ASSISTANT_UI submitted={(rep.get('assistantUiInteraction') or {}).get('submittedViaAccessibilityUi')} base={(asst.get('deterministicBaseline') or {}).get('riskBand')} prov={json.dumps(asst.get('toolProvenance'))} risk={(asst.get('finalAssessment') or {}).get('riskBand')}")
-          print(f"::notice::CONV_A transcript={conv_a.get('genuineWhisperTranscript')} det={conv_a.get('deterministicBaselineRisk')} warn_ms={conv_a.get('firstWarningLatencyMs')} stt_ms={conv_a.get('audioToTranscriptLatencyMs')} sgi_ms={conv_a.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_a.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
-          print(f"::notice::CONV_B transcript={conv_b.get('genuineWhisperTranscript')} det={conv_b.get('deterministicBaselineRisk')} stt_ms={conv_b.get('audioToTranscriptLatencyMs')} sgi_ms={conv_b.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_b.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_b.get('uiRiskBand')}")
-          print(f"::notice::CONV_C transcript={conv_c.get('genuineWhisperTranscript')} stt_ms={conv_c.get('audioToTranscriptLatencyMs')} sgi_ms={conv_c.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_c.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_c.get('uiRiskBand')}")
-          print(f"::notice::COUNTERFACTUAL changed={cf.get('decisionChangedFromReturnedEvidence')} benign={cf.get('benignEvidenceRisk')} dangerous={cf.get('dangerousEvidenceRisk')}")
-          print(f"::notice::BACKEND {json.dumps(rep.get('callingBackendVerification', {}))}")
-          print(f"::notice::NATIVE_WHISPER_X86_64 {json.dumps(rep.get('nativeEmulatorWhisperProbe', {}))}")
+          print(f"::notice::CONV_A det={conv_a.get('deterministicBaselineRisk')} warn_ms={conv_a.get('firstWarningLatencyMs')} stt_ms={conv_a.get('audioToTranscriptLatencyMs')} sgi_ms={conv_a.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_a.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
+          print(f"::notice::CONV_B det={conv_b.get('deterministicBaselineRisk')} stt_ms={conv_b.get('audioToTranscriptLatencyMs')} sgi_ms={conv_b.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_b.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_b.get('uiRiskBand')}")
+          print(f"::notice::CONV_C stt_ms={conv_c.get('audioToTranscriptLatencyMs')} sgi_ms={conv_c.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_c.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_c.get('uiRiskBand')}")
+          print(f"::notice::COUNTERFACTUAL changed={cf.get('decisionChangedFromReturnedEvidence')} benign={cf.get('benignEvidenceRisk')} dangerous={cf.get('dangerousEvidenceRisk')} | BACKEND={json.dumps(rep.get('callingBackendVerification', {}))} | NATIVE_WHISPER={json.dumps(rep.get('nativeEmulatorWhisperProbe', {}))}")
           PY
 
       - name: Upload P1 Complete Evidence Bundle (Screenshots, Video, Logs, Traces)
