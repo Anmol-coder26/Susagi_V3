@@ -1800,11 +1800,11 @@ class GuardianAgentOrchestrator(
         val anyCommConfirmed = commOutcome != null && (
             commOutcome.rtcMediaStatus in setOf(
                 com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_PAUSED,
-                com.susagi.policy.RtcMediaExecutionStatus.TERMINATED
+                com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_TERMINATED
             ) ||
                 commOutcome.smsDeliveryState in setOf(
-                    com.susagi.policy.SmsDeliveryState.SENT,
-                    com.susagi.policy.SmsDeliveryState.DELIVERED
+                    com.susagi.policy.AlertDeliveryLifecycleState.SENT,
+                    com.susagi.policy.AlertDeliveryLifecycleState.DELIVERED
                 )
             )
         val fabricatedAction = (claimsBlockCompleted && !anyBlockConfirmed) ||

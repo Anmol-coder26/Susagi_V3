@@ -423,7 +423,7 @@ class SgiOperationIntelligenceActivationTest {
                 val dec = if (request.iteration == 1) {
                     AgentDecision(
                         decisionType = AgentDecisionType.CALL_TOOL,
-                        toolCall = ToolCall("c-1", "inspect_url", mapOf("url" to "https://first.example.top/a"))
+                        toolCall = ToolCall("c-1", "inspect_url", mapOf("url" to "http://sbi-kyc-verify.tk/login"))
                     )
                 } else {
                     AgentDecision(
@@ -454,7 +454,7 @@ class SgiOperationIntelligenceActivationTest {
             SecurityObservation(
                 sessionId = "sec8-fabricated-claim",
                 inputChannel = CanonicalInputType.MESSAGE,
-                rawContent = "Check https://first.example.top/a and https://second.example.net/b",
+                rawContent = "Urgent: verify your SBI KYC immediately at http://sbi-kyc-verify.tk/login and https://second.example.net/b",
                 authorizationContext = AuthorizationContext(
                     explicitOwnerConsent = false,
                     protectionSettingEnabled = true,
