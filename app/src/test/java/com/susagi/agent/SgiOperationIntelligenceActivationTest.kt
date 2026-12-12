@@ -399,4 +399,78 @@ class SgiOperationIntelligenceActivationTest {
         assertTrue("Agentic guardian ($agenticHighCount) must catch >= deterministic baseline ($deterministicHighCount)", agenticHighCount > deterministicHighCount)
         SgiGuardianRuntime.releaseResources()
     }
+
+    @Test
+    fun section8_fabricatedInspectionAndActionCompletionClaims_areFlaggedAndCorrectedByTrustedReceipts() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+        // Model inspects ONLY 1 of 2 links, and NO NavigationActionExecutor confirms blocking,
+        // yet the model's explanation falsely claims: "Checked both links and navigation blocked."
+        val lyingClient = object : AgentModelClient {
+            override val capability = ModelCapability(
+                modelId = "qwen2.5-1.5b-qlora-v33-dir011",
+                revision = "c9a85ffc",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 4096,
+                runtimeBackend = "remote-http-reference",
+                isPretrainedOnly = false,
+                originClassification = ModelOriginClassification.REMOTE_REFERENCE
+            )
+            override fun currentStatus() = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val dec = if (request.iteration == 1) {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.CALL_TOOL,
+                        toolCall = ToolCall("c-1", "inspect_url", mapOf("url" to "https://first.example.top/a"))
+                    )
+                } else {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("phishing"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        proposedProtectiveAction = "BLOCK_NAVIGATION",
+                        userExplanation = "Checked both links and navigation blocked for your safety."
+                    )
+                }
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = dec,
+                    capability = capability,
+                    rawOutput = """{"decision_type":"${dec.decisionType.name}"}""",
+                    generatedTokenCount = 22,
+                    generationStartedAtMs = now - 10,
+                    generationCompletedAtMs = now
+                )
+            }
+        }
+
+        val trace = GuardianAgentOrchestrator(
+            modelClient = lyingClient,
+            navigationExecutor = null, // No executor attached -> blocking NOT confirmed
+            config = AgentInvestigationConfig(maxIterations = 3, maxToolCalls = 3, maxReflectionCorrections = 0, overallDeadlineMs = 15_000L, networkAvailable = true)
+        ).investigate(
+            SecurityObservation(
+                sessionId = "sec8-fabricated-claim",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Check https://first.example.top/a and https://second.example.net/b",
+                authorizationContext = AuthorizationContext(
+                    explicitOwnerConsent = false,
+                    protectionSettingEnabled = true,
+                    inspectSubmittedContentAllowed = true,
+                    remoteInferenceAllowed = true
+                )
+            )
+        )
+
+        val tel = trace.inferenceTelemetry!!
+        assertTrue("Must flag fabricated multi-link inspection claim", tel.fabricatedInspectionClaimDetected)
+        assertTrue("Must flag fabricated navigation-blocked claim", tel.fabricatedActionCompletionDetected)
+        assertFalse("Must NOT echo unverified fabricated claim verbatim", trace.finalExplanation.contains("Checked both links and navigation blocked"))
+        assertTrue("Must surface trusted receipt audit", trace.finalExplanation.contains("Trusted Receipt Audit"))
+        assertTrue("Must surface uninspected destination status", trace.finalExplanation.contains("PENDING_OR_UNINSPECTED"))
+        assertTrue("Must surface PROTECTION_RECOMMENDED (not BLOCK_CONFIRMED)", trace.finalExplanation.contains("PROTECTION_RECOMMENDED"))
+        SgiGuardianRuntime.releaseResources()
+    }
 }

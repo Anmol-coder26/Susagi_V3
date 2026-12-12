@@ -147,6 +147,7 @@ def is_balanced_json_complete(text: str) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description="SuSagi Authenticated HTTPS Reference Inference Server")
     parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
+    parser.add_argument("--adapter-dir", default="", help="Optional PEFT LoRA adapter directory (e.g., qwen2.5-1.5b-qlora-v33-dir011)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
@@ -154,7 +155,7 @@ def main() -> None:
     parser.add_argument("--rogue-cert-out", default="", help="Optional second distinct X.509 cert for negative pinning verification")
     parser.add_argument("--telemetry-out", required=True, help="Output path for sanitized inference telemetry JSON")
     parser.add_argument("--ready-file", default="", help="Optional marker file written once HTTPS socket is listening")
-    parser.add_argument("--max-new-tokens", type=int, default=280)
+    parser.add_argument("--max-new-tokens", type=int, default=320)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -193,6 +194,12 @@ def main() -> None:
         torch_dtype=dtype,
         low_cpu_mem_usage=True,
     ).to(device)
+    adapter_dir = str(args.adapter_dir or "").strip()
+    is_specialized = False
+    if adapter_dir:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, adapter_dir).to(device)
+        is_specialized = True
     model.eval()
     load_sec = round(time.time() - load_t0, 2)
 
@@ -279,6 +286,8 @@ def main() -> None:
                         "status": "ready",
                         "model_id": args.model_id,
                         "model_revision": model_revision,
+                        "adapter_dir": adapter_dir or None,
+                        "is_specialized": is_specialized,
                         "device": device,
                         "dtype": str(dtype),
                         "requests_served": len(telemetry_records),
@@ -308,7 +317,7 @@ def main() -> None:
                     return
                 raw_max_tokens = req_json.get("max_tokens", req_json.get("max_new_tokens", args.max_new_tokens))
                 try:
-                    effective_max_new_tokens = max(32, min(int(raw_max_tokens), 384))
+                    effective_max_new_tokens = max(64, min(int(raw_max_tokens), 512))
                 except (TypeError, ValueError):
                     effective_max_new_tokens = args.max_new_tokens
 

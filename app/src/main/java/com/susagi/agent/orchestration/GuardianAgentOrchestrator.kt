@@ -336,7 +336,9 @@ data class PerRequestInferenceTelemetry(
     val requestedGenerationTokens: Int = 0,
     val lastStopReason: String = "",
     val lastParserFailure: String? = null,
-    val reflectionFeedbackHistory: List<String> = emptyList()
+    val reflectionFeedbackHistory: List<String> = emptyList(),
+    val fabricatedInspectionClaimDetected: Boolean = false,
+    val fabricatedActionCompletionDetected: Boolean = false
 ) {
     fun isNativeExecutionVerifiedForRequest(): Boolean =
         realNativeJniExecuted &&
@@ -511,6 +513,8 @@ data class AgentExecutionTrace(
                 if (tel.lastStopReason.isNotBlank()) put("lastStopReason", tel.lastStopReason)
                 if (tel.lastParserFailure != null) put("lastParserFailure", tel.lastParserFailure)
                 put("reflectionFeedbackHistory", org.json.JSONArray(tel.reflectionFeedbackHistory))
+                put("fabricatedInspectionClaimDetected", tel.fabricatedInspectionClaimDetected)
+                put("fabricatedActionCompletionDetected", tel.fabricatedActionCompletionDetected)
                 put("timingBreakdown", org.json.JSONObject().apply {
                     put("queueWaitMs", tel.timingBreakdown.queueWaitMs)
                     put("orchestrationTotalMs", tel.timingBreakdown.orchestrationTotalMs)
@@ -943,7 +947,7 @@ class GuardianAgentOrchestrator(
                                     error = check.error
                                 )
                             )
-                            retryFeedback = "Tool rejected by validator: ${check.error}"
+                            retryFeedback = """TOOL_RESPONSE(ev-val-${results.size}, FAILED_OPERATION): {"error":"${check.error}","guidance":"Call analyze_message or use verbatim URLs from <untrusted_input>."} Output next CALL_TOOL."""
                             continue
                         }
 
@@ -1564,15 +1568,24 @@ class GuardianAgentOrchestrator(
             else -> DynamicIncidentRiskState.LOW
         }
 
+        val groundingAudit = auditModelExplanationGrounding(
+            rawModelExplanation = if (!modelOutputDiscarded) finalModelDecision?.userExplanation else null,
+            destinationCoverage = finalCoverage,
+            destRecords = destRecords,
+            commOutcome = commOutcome
+        )
         val finalExplanation = composeHonestUserExplanation(
             assessment = effectiveTopAssessment,
+            baselineFallbackExplanation = baseTopAssessment.explanationForLanguage(observation.language),
             language = observation.language,
             modelDecision = finalModelDecision,
             kbPassages = retrieval.passages,
             destRecords = destRecords,
+            destinationCoverage = finalCoverage,
             completionStatus = completionStatus,
             injection = injection,
-            modelOutputDiscarded = modelOutputDiscarded
+            modelOutputDiscarded = modelOutputDiscarded,
+            groundingAudit = groundingAudit
         )
 
         val fallbackInvoked = finalModelDecision == null || modelOutputDiscarded || lastInferStatus != InferenceStatus.READY
@@ -1657,7 +1670,9 @@ class GuardianAgentOrchestrator(
             requestedGenerationTokens = if (lastRequestedGenerationTokens > 0) lastRequestedGenerationTokens else modelClient.capability.maxOutputTokens,
             lastStopReason = lastStopReason,
             lastParserFailure = lastParserFailure,
-            reflectionFeedbackHistory = (reflectionFeedbackHistory + listOfNotNull(retryFeedback)).distinct()
+            reflectionFeedbackHistory = (reflectionFeedbackHistory + listOfNotNull(retryFeedback)).distinct(),
+            fabricatedInspectionClaimDetected = groundingAudit.fabricatedInspectionClaimDetected,
+            fabricatedActionCompletionDetected = groundingAudit.fabricatedActionCompletionDetected
         )
 
         AgentExecutionTrace(
@@ -1740,27 +1755,110 @@ class GuardianAgentOrchestrator(
         ).map { it.trim().trimEnd('.', ',', ';') }.filter { it.isNotBlank() }.distinct()
     }
 
+    private data class ExplanationGroundingAudit(
+        val fabricatedInspectionClaimDetected: Boolean,
+        val fabricatedActionCompletionDetected: Boolean,
+        val notes: List<String>
+    )
+
+    private fun auditModelExplanationGrounding(
+        rawModelExplanation: String?,
+        destinationCoverage: List<DestinationCoverageEntry>,
+        destRecords: List<DestinationActionRecord>,
+        commOutcome: CommunicationExecutionOutcome?
+    ): ExplanationGroundingAudit {
+        if (rawModelExplanation.isNullOrBlank()) {
+            return ExplanationGroundingAudit(false, false, emptyList())
+        }
+        val lower = rawModelExplanation.lowercase(Locale.ROOT)
+        val notes = mutableListOf<String>()
+
+        val claimsMultiOrAllInspected = listOf(
+            "checked both", "checked all", "both links", "all links", "all urls",
+            "inspected both", "inspected all", "verified both", "links checked", "urls checked"
+        ).any { it in lower }
+        val uninspectedOrFailed = destinationCoverage.filter {
+            it.status != DestinationCoverageStatus.INSPECTED_URL
+        }
+        val fabricatedInspection = claimsMultiOrAllInspected && uninspectedOrFailed.isNotEmpty()
+        if (fabricatedInspection) {
+            notes.add(
+                "Uninspected/failed destination(s): " +
+                    uninspectedOrFailed.joinToString { "${it.rawUrl} (${it.status.name})" }
+            )
+        }
+
+        val claimsBlockCompleted = listOf(
+            "navigation blocked", "blocked navigation", "link blocked", "links blocked",
+            "blocked the link", "blocked both", "successfully blocked", "access blocked"
+        ).any { it in lower }
+        val anyBlockConfirmed = destRecords.any { it.state == DestinationActionState.BLOCK_CONFIRMED }
+
+        val claimsCallOrAlertCompleted = listOf(
+            "call paused", "call ended", "sms sent", "alert sent", "trusted contact notified"
+        ).any { it in lower }
+        val anyCommConfirmed = commOutcome != null && (
+            commOutcome.rtcMediaStatus in setOf(
+                com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_PAUSED,
+                com.susagi.policy.RtcMediaExecutionStatus.TERMINATED
+            ) ||
+                commOutcome.smsDeliveryState in setOf(
+                    com.susagi.policy.SmsDeliveryState.SENT,
+                    com.susagi.policy.SmsDeliveryState.DELIVERED
+                )
+            )
+        val fabricatedAction = (claimsBlockCompleted && !anyBlockConfirmed) ||
+            (claimsCallOrAlertCompleted && !anyCommConfirmed)
+        if (fabricatedAction) {
+            val receipt = destRecords.firstOrNull()?.state?.name
+                ?: commOutcome?.let { "${it.actionType.name}:${it.rtcMediaStatus.name}" }
+                ?: "NO_ACTION_EXECUTED"
+            notes.add("Trusted action receipt is $receipt (not executed/confirmed as claimed).")
+        }
+        return ExplanationGroundingAudit(
+            fabricatedInspectionClaimDetected = fabricatedInspection,
+            fabricatedActionCompletionDetected = fabricatedAction,
+            notes = notes
+        )
+    }
+
     private fun composeHonestUserExplanation(
         assessment: CanonicalSecurityAssessment,
+        baselineFallbackExplanation: String,
         language: String,
         modelDecision: AgentDecision?,
         kbPassages: List<KnowledgePassage>,
         destRecords: List<DestinationActionRecord>,
+        destinationCoverage: List<DestinationCoverageEntry>,
         completionStatus: LoopCompletionStatus,
         injection: PromptInjectionInspection,
-        modelOutputDiscarded: Boolean = false
+        modelOutputDiscarded: Boolean = false,
+        groundingAudit: ExplanationGroundingAudit = ExplanationGroundingAudit(false, false, emptyList())
     ): String {
-        val modelNote = if (!modelOutputDiscarded) modelDecision?.userExplanation?.takeIf { it.isNotBlank() } else null
-        val base = if (modelNote != null && assessment.riskBand != Risk.HIGH) modelNote
-        else assessment.explanationForLanguage(language)
+        val modelClaimFabricated = groundingAudit.fabricatedInspectionClaimDetected ||
+            groundingAudit.fabricatedActionCompletionDetected
+        val modelNote = if (!modelOutputDiscarded && !modelClaimFabricated) {
+            modelDecision?.userExplanation?.takeIf { it.isNotBlank() }
+        } else null
+        val base = when {
+            modelClaimFabricated -> baselineFallbackExplanation
+            modelNote != null && assessment.riskBand != Risk.HIGH -> modelNote
+            else -> assessment.explanationForLanguage(language)
+        }
 
         val kbCitation = kbPassages.firstOrNull()?.let { "\nVerified Reference (${it.organization}): ${it.content}" }.orEmpty()
         val injNote = if (injection.detectedInjectionAttempt) "\nEmbedded instructions inside untrusted content were ignored." else ""
         val discardNote = if (modelOutputDiscarded) "\nUnverified model output failed verification and was discarded; deterministic safety assessment applied." else ""
+        val groundingNote = if (modelClaimFabricated) {
+            "\nTrusted Receipt Audit: ${groundingAudit.notes.joinToString(" ")}"
+        } else ""
+        val covNote = if (destinationCoverage.any { it.status != DestinationCoverageStatus.INSPECTED_URL }) {
+            "\nDestination Inspection Receipts: " + destinationCoverage.joinToString("; ") { "${it.rawUrl} -> ${it.status.name}" }
+        } else ""
         val navNote = destRecords.joinToString("\n") { rec ->
             "[${rec.canonicalDestination}] -> ${rec.state.name}"
         }.let { if (it.isNotBlank()) "\n$it" else "" }
         val statusNote = if (completionStatus != LoopCompletionStatus.COMPLETED) "\nInvestigation Status: ${completionStatus.name}" else ""
-        return (base + kbCitation + injNote + discardNote + navNote + statusNote).trim()
+        return (base + kbCitation + injNote + discardNote + groundingNote + covNote + navNote + statusNote).trim()
     }
 }
