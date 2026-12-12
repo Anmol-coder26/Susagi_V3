@@ -385,6 +385,12 @@ fun SuSagiAssistantScreen(
         }
     }
 
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            runCatching { listState.scrollToItem(messages.lastIndex) }
+        }
+    }
+
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             capabilityController.refreshCapabilityState()
@@ -1288,7 +1294,7 @@ fun SuSagiAssistantScreen(
                     }
                 }
 
-                if (!isLlmReady) {
+                if (!isLlmReady && !isHostedRefActive && messages.size <= 1) {
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         color = GxPrimarySoft.copy(alpha = 0.5f),

@@ -255,7 +255,8 @@ class VoipP1CallIntelligenceTest {
             Triple("D_ambiguous", "hi_scam.wav", listOf("Please send that pending charge immediately before four PM today."))
         )
 
-        for ((tag, wavName, utterances) in scenarios) {
+        try {
+            for ((tag, wavName, utterances) in scenarios) {
             SgiGuardianRuntime.releaseResources()
             SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
                 com.susagi.agent.memory.VerifiedUserPreferences(realTimeCallProtectionEnabled = true)
@@ -360,6 +361,8 @@ class VoipP1CallIntelligenceTest {
             SgiGuardianRuntime.recentTraces.value.none { it.observation.sessionId == noConsentSess }
         )
         noConsentVm.endCall()
-        SgiGuardianRuntime.releaseResources()
+        } finally {
+            SgiGuardianRuntime.releaseResources()
+        }
     }
 }

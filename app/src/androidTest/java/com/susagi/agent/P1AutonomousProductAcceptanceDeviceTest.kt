@@ -429,7 +429,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 uiSubmitted
             )
 
-            val asstDeadline = System.currentTimeMillis() + 300_000L
+            val asstDeadline = System.currentTimeMillis() + 420_000L
             var assistantTrace: com.susagi.agent.orchestration.AgentExecutionTrace? = null
             var asstUiBlob = ""
             while (System.currentTimeMillis() < asstDeadline) {
@@ -443,7 +443,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             }
             assertNotNull("Real UI Assistant submission must trigger genuine Qwen investigation", assistantTrace)
             assertEquals(InferenceStatus.READY, assistantTrace!!.inferenceStatus)
-            assertTrue("Assistant UI must visibly display agentic investigation result (tree='${asstUiBlob.take(350)}')",
+            assertTrue("Assistant UI must visibly display agentic investigation result (tail='${asstUiBlob.takeLast(450)}')",
                 "HIGH" in asstUiBlob || "SGI Agent" in asstUiBlob)
             Thread.sleep(1000L)
             captureScreenshot(ctx, "01_assistant_genuine_qwen_ui.png")

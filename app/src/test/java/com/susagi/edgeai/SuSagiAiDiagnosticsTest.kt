@@ -202,6 +202,7 @@ class SuSagiAiDiagnosticsTest {
 
     @Test
     fun testStep11StructuredSgi_blocksWhenNativeWeightsUnprovisionedButDeterministicFloorPasses() = runBlocking {
+        com.susagi.agent.orchestration.SgiGuardianRuntime.releaseResources()
         val step11 = runner.runStructuredSgiTest(isNativeActive = false)
         assertEquals(DiagnosticStepId.STEP_11_STRUCTURED_SGI, step11.stepId)
         assertEquals(DiagnosticStepStatus.BLOCKED, step11.status)

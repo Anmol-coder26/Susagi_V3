@@ -17,6 +17,7 @@ import io.agora.rtc2.IRtcEngineEventHandler
 import io.agora.rtc2.IRtcEngineEventHandler.RtcStats
 import io.agora.rtc2.RtcEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -373,8 +374,8 @@ class VoiceCallManager(
 
     init {
         if (enableAiPipeline) {
-            // Forward transcripts from the pipeline merger to the UI flow
-            scope.launch {
+            // Forward transcripts from the pipeline merger to the UI flow immediately before any PCM frames arrive
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 pipelineCoordinator.transcriptsFlow.collect { line ->
                     val speaker = if (line.source == AudioSource.LOCAL) Speaker.LOCAL else Speaker.REMOTE
                     _transcripts.tryEmit(
@@ -389,7 +390,7 @@ class VoiceCallManager(
             }
 
             // Forward risk updates from the pipeline risk engine to the UI flow
-            scope.launch {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 pipelineCoordinator.riskFlow.collect { risk ->
                     val victim = when (risk.victimRole) {
                         "local" -> Speaker.LOCAL
