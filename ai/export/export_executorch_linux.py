@@ -33,6 +33,7 @@ def main() -> None:
     parser.add_argument("--out-dir", required=True, help="Destination directory for model.pte and assets")
     parser.add_argument("--max-seq-len", type=int, default=1024)
     parser.add_argument("--qlinear", default="8w", choices=["8w", "8da4w", "4w"])
+    parser.add_argument("--qembedding", default="8w", choices=["8w", "4w"])
     parser.add_argument("--dtype", default="float32", choices=["float32", "bfloat16", "float16"])
     parser.add_argument("--report", default="", help="Optional JSON report path")
     args = parser.parse_args()
@@ -71,7 +72,7 @@ def main() -> None:
         "--qlinear_group_size",
         "0" if args.qlinear == "8w" else "32",
         "--qembedding",
-        "8w",
+        args.qembedding,
         "--max_seq_len",
         str(args.max_seq_len),
         "--dtype",
@@ -136,6 +137,7 @@ def main() -> None:
         "android_runtime_target": "org.pytorch:executorch-android:1.5.1",
         "source_model_arg": args.merged_dir,
         "qlinear": args.qlinear,
+        "qembedding": args.qembedding,
         "dtype": args.dtype,
         "max_seq_len": args.max_seq_len,
         "export_time_sec": export_sec,

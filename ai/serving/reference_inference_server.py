@@ -29,7 +29,7 @@ from typing import Any
 
 import torch
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, StoppingCriteria, StoppingCriteriaList
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, LogitsProcessorList, StoppingCriteria, StoppingCriteriaList
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "ai" / "cloud"))
@@ -38,6 +38,7 @@ sys.path.insert(0, str(REPO_ROOT / "ai" / "research"))
 
 import compare_models as cm  # noqa: E402
 from shared_agent_contract import (  # noqa: E402
+    JsonPrefixAndKeyGuardLogitsProcessor,
     SUSAGI_CANONICAL_V21_SYSTEM_PROMPT,
     apply_chat_template_compat,
     parse_and_normalize_agent_json,
@@ -46,7 +47,8 @@ from teacher_student_distill import deterministic_tool_executor  # noqa: E402
 
 MAX_REQUEST_BYTES = 32_768
 MAX_RESPONSE_BYTES = 16_384
-MAX_OUTPUT_TOKENS = 384
+MAX_OUTPUT_TOKENS = 512
+DEFAULT_OUTPUT_TOKENS = 320
 
 
 class _TimeBudgetCriteria(StoppingCriteria):
@@ -103,10 +105,11 @@ def generate_ephemeral_tls_files(cert_out: Path | None = None) -> tuple[Path, Pa
 
 
 class InferenceRuntime:
-    def __init__(self, model_id: str, adapter_dir: Path | None, bearer_token: str | None) -> None:
+    def __init__(self, model_id: str, adapter_dir: Path | None, bearer_token: str | None, json_constrain: bool = False) -> None:
         self.model_id = model_id
         self.adapter_dir = adapter_dir
         self.bearer_token = bearer_token
+        self.json_constrain = json_constrain
         self.lock = threading.Lock()
         self.ready = False
         self.load_error: str | None = None
@@ -150,7 +153,7 @@ class InferenceRuntime:
     def generate_chat(
         self,
         messages: list[dict[str, str]],
-        max_tokens: int = 192,
+        max_tokens: int = DEFAULT_OUTPUT_TOKENS,
         temperature: float = 0.0,
         timeout_ms: int = 120_000,
     ) -> dict[str, Any]:
@@ -179,6 +182,8 @@ class InferenceRuntime:
                 "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
                 "eos_token_id": self.tokenizer.eos_token_id,
             }
+            if self.json_constrain:
+                gen_kwargs["logits_processor"] = LogitsProcessorList([JsonPrefixAndKeyGuardLogitsProcessor(self.tokenizer, len(ids))])
             if do_sample:
                 gen_kwargs["temperature"] = float(temperature)
             with torch.no_grad():
@@ -315,7 +320,7 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                 return None
 
         def do_GET(self) -> None:
-            if self.path.split("?", 1)[0] != "/health":
+            if self.path.split("?", 1)[0] not in {"/health", "/v1/health"}:
                 self._send_json(404, {"error": "NOT_FOUND"})
                 return
             vram_mb = round(torch.cuda.memory_allocated() / 1024**2, 1) if torch.cuda.is_available() else 0.0
@@ -359,7 +364,7 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
                 try:
                     gen = runtime.generate_chat(
                         messages=[{"role": str(m["role"]), "content": str(m["content"])} for m in msgs],
-                        max_tokens=int(body.get("max_tokens", 192)),
+                        max_tokens=int(body.get("max_tokens", DEFAULT_OUTPUT_TOKENS)),
                         temperature=float(body.get("temperature", 0.0)),
                         timeout_ms=int(body.get("timeout_ms", 120_000)),
                     )
@@ -436,6 +441,7 @@ def main() -> None:
     parser.add_argument("--tls-key", default="")
     parser.add_argument("--ephemeral-tls", action="store_true", help="Generate ephemeral self-signed X.509 RSA cert for 127.0.0.1/localhost")
     parser.add_argument("--cert-out", default="", help="Optional path to write public ephemeral cert PEM when --ephemeral-tls is set")
+    parser.add_argument("--json-constrain", action="store_true", help="Enable server-side JsonPrefixAndKeyGuardLogitsProcessor")
     args = parser.parse_args()
 
     is_local = args.host in {"127.0.0.1", "localhost", "::1"}
@@ -446,7 +452,7 @@ def main() -> None:
         token = None if (args.allow_unauth_localhost and is_local and not args.bearer_token) else args.bearer_token
 
     adapter_path = (REPO_ROOT / args.adapter_dir) if args.adapter_dir and args.adapter_dir.lower() != "none" else None
-    runtime = InferenceRuntime(args.model_id, adapter_path, token)
+    runtime = InferenceRuntime(args.model_id, adapter_path, token, json_constrain=bool(args.json_constrain))
     print(f"[ref-inference] Loading {args.model_id} (adapter={adapter_path})...", flush=True)
     runtime.load()
 

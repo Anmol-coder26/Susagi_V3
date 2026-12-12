@@ -66,6 +66,56 @@ class HarshQloraMaskingTests(unittest.TestCase):
         print(f"VERIFIED MAX TRAIN TOKENS = {max_len} (limit 1024), SAMPLE AGENTIC TRAINED TOKENS = {diag['trained_tokens']}/{diag['total_tokens']}")
         self.assertLessEqual(max_len, 1024)
 
+    def test_v33_recovery_isolation_and_contract_masking(self) -> None:
+        v33_dir = qt.resolve_dataset_root(None) / "sgi_agentic_v3_3"
+        if not (v33_dir / "manifest.json").exists():
+            self.skipTest("sgi_agentic_v3_3 not present")
+        repo_root = Path(__file__).resolve().parents[2]
+        for p in (repo_root, repo_root / "ai" / "cloud", repo_root / "ai" / "research", repo_root / "ai" / "training"):
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+        import json as _json
+        import shared_agent_contract as sc  # noqa: E402
+        import run_directive010_recovery as r10  # noqa: E402
+
+        manifest = _json.loads((v33_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["validation_summary"]["cross_split_family_overlap"], 0)
+        self.assertEqual(manifest["validation_summary"]["near_duplicate_or_leak_hits"], 0)
+        self.assertEqual(manifest["human_review_rubric"]["human_reviewed_count"], 0)
+
+        train_rows = r10.load_jsonl(v33_dir / "train_recovery.jsonl")
+        and_rows = r10.load_jsonl(v33_dir / "android_contract_train.jsonl")
+        held_out = (
+            {r["id"] for r in r10.load_jsonl(v33_dir / "locked_eval_v33.jsonl")}
+            | {r["id"] for r in r10.load_jsonl(v33_dir / "android_contract_eval.jsonl")}
+            | {r["id"] for r in r10.load_jsonl(v33_dir / "val_recovery.jsonl")}
+        )
+        self.assertTrue({r["id"] for r in train_rows}.isdisjoint(held_out))
+        self.assertTrue({r["id"] for r in and_rows}.isdisjoint(held_out))
+
+        # Verify assistant-only masking covers post-tool turns and Android envelope without truncation at 1360
+        for row in train_rows[:12]:
+            conv = r10.build_conversation(row, compact=False)
+            enc = sc.tokenize_with_assistant_loss_mask(self.tokenizer, conv)
+            diag = qt.compute_masking_diagnostics(self.tokenizer, enc)
+            self.assertLessEqual(diag["total_tokens"], 1360)
+            self.assertGreaterEqual(len(diag["unmasked_assistant_spans"]), 2)
+            joined = "\n".join(diag["unmasked_assistant_spans"])
+            self.assertNotIn("TOOL_RESPONSE", joined)
+            self.assertNotIn("<untrusted_input>", joined)
+
+        for row in and_rows[:8]:
+            conv = [
+                {"role": "system", "content": sc.ANDROID_TRUSTED_SYSTEM_PROMPT},
+                {"role": "user", "content": row["user_payload"]},
+                {"role": "assistant", "content": row["assistant_json"]},
+            ]
+            enc = sc.tokenize_with_assistant_loss_mask(self.tokenizer, conv)
+            diag = qt.compute_masking_diagnostics(self.tokenizer, enc)
+            self.assertLessEqual(diag["total_tokens"], 1360)
+            self.assertEqual(len(diag["unmasked_assistant_spans"]), 1)
+            self.assertNotIn("<allowed_tools>", diag["unmasked_assistant_spans"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

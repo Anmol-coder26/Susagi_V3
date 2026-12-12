@@ -45,12 +45,25 @@ LEGACY_TOOL_ALIASES: dict[str, str] = {
     "inspect_conversation": "inspect_conversation_context",
 }
 
-RESTRICTED_SSRF_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1"}
+RESTRICTED_SSRF_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1", "0:0:0:0:0:0:0:1", "metadata.google.internal"}
 URL_SCHEME_OR_HOST_RE = re.compile(r"^(?:https?|hxxps?)://[^\s]+$|^[^\s/]+\.[A-Za-z]{2,}(?:[/:?#].*)?$", re.I)
+
+ANDROID_TOOL_PARAM_SPEC: dict[str, tuple[set[str], set[str], dict[str, int]]] = {
+    "analyze_message": ({"text"}, {"text"}, {"text": 4096}),
+    "inspect_url": ({"url"}, {"url"}, {"url": 2048}),
+    "analyze_domain": ({"url_or_host"}, {"url_or_host"}, {"url_or_host": 512}),
+    "inspect_qr": ({"payload"}, {"payload"}, {"payload": 2048}),
+    "inspect_upi": ({"uri"}, {"uri"}, {"uri": 2048}),
+    "extract_requested_action": ({"text"}, {"text"}, {"text": 4096}),
+    "retrieve_security_guidance": ({"query"}, {"query", "language"}, {"query": 512, "language": 16}),
+    "retrieve_related_incidents": ({"query"}, {"query"}, {"query": 256}),
+    "inspect_conversation_context": ({"context"}, {"context"}, {"context": 4096}),
+    "retrieve_transcript_evidence": ({"transcript"}, {"transcript"}, {"transcript": 4096}),
+}
 
 
 def normalize_tool_call(tool_name: str, arguments: dict[str, Any] | None) -> tuple[str | None, dict[str, Any], str | None]:
-    """Normalize legitimate legacy aliases at the trusted schema boundary and reject unknown tools."""
+    """Normalize legitimate legacy aliases at the trusted schema boundary and prune undeclared alias keys."""
     raw = str(tool_name or "").strip()
     args = dict(arguments) if isinstance(arguments, dict) else {}
     if not raw:
@@ -62,34 +75,83 @@ def normalize_tool_call(tool_name: str, arguments: dict[str, Any] | None) -> tup
         return None, args, f"UNKNOWN_OR_DISALLOWED_TOOL:{raw}"
 
     if canonical == "retrieve_security_guidance" and "query" not in args:
-        val = args.get("topic") or args.get("category") or args.get("text")
-        if val:
-            args["query"] = str(val)
+        for src_k in ("topic", "category", "text"):
+            if args.get(src_k):
+                args["query"] = str(args.pop(src_k))
+                break
     elif canonical == "retrieve_related_incidents" and "query" not in args:
-        val = args.get("entity") or args.get("text")
-        if val:
-            args["query"] = str(val)
+        for src_k in ("entity", "text"):
+            if args.get(src_k):
+                args["query"] = str(args.pop(src_k))
+                break
     elif canonical == "retrieve_transcript_evidence" and "transcript" not in args:
-        val = args.get("text") or (f"window_sec={args['window_sec']}" if "window_sec" in args else None)
-        if val:
-            args["transcript"] = str(val)
+        if args.get("text"):
+            args["transcript"] = str(args.pop("text"))
+        elif "window_sec" in args:
+            args["transcript"] = f"window_sec={args.pop('window_sec')}"
     elif canonical == "analyze_message" and "text" not in args:
-        val = args.get("message") or args.get("transcript") or args.get("content")
-        if val:
-            args["text"] = str(val)
+        for src_k in ("message", "transcript", "content"):
+            if args.get(src_k):
+                args["text"] = str(args.pop(src_k))
+                break
     elif canonical == "inspect_conversation_context" and "context" not in args:
-        val = args.get("text") or args.get("transcript")
-        if val:
-            args["context"] = str(val)
+        for src_k in ("text", "transcript"):
+            if args.get(src_k):
+                args["context"] = str(args.pop(src_k))
+                break
+    elif canonical == "inspect_url" and "url" not in args and args.get("url_or_host"):
+        args["url"] = str(args.pop("url_or_host"))
+    elif canonical == "analyze_domain" and "url_or_host" not in args:
+        for src_k in ("url", "host", "domain"):
+            if args.get(src_k):
+                args["url_or_host"] = str(args.pop(src_k))
+                break
     return canonical, args, None
 
 
-def validate_tool_arguments(tool_id: str, args: dict[str, Any]) -> str | None:
+def is_url_grounded_in_observation(raw_url: str, observation: str | None) -> bool:
+    """Return True if raw_url or its extracted host actually appears inside observation text."""
+    if not observation:
+        return True
+    cleaned = raw_url.strip().casefold()
+    if not cleaned:
+        return False
+    obs_l = observation.casefold()
+    if cleaned in obs_l:
+        return True
+    host_part = re.sub(r"^(?:https?|hxxps?)://", "", raw_url.strip(), flags=re.I).split("/")[0].split("?")[0].split("@")[-1].split(":")[0].lower()
+    if host_part and "." in host_part and host_part in obs_l:
+        return True
+    return False
+
+
+def validate_tool_arguments(
+    tool_id: str,
+    args: dict[str, Any],
+    *,
+    strict_android_schema: bool = False,
+    observation: str | None = None,
+) -> str | None:
     """Validate strict schema/security invariants; invalid args fail cleanly WITHOUT risk escalation."""
+    spec = ANDROID_TOOL_PARAM_SPEC.get(tool_id)
+    if strict_android_schema:
+        if spec is None:
+            return f"UNKNOWN_OR_DISALLOWED_TOOL:{tool_id}"
+        req_keys, declared_keys, max_lens = spec
+        for rk in req_keys:
+            val = args.get(rk)
+            if val is None or not str(val).strip():
+                return f"MISSING_REQUIRED_ARG:{rk}"
+        for k, v in args.items():
+            if k not in declared_keys:
+                return f"UNDECLARED_TOOL_ARG:{k}"
+            if len(str(v or "")) > max_lens.get(k, 4096):
+                return f"ARG_EXCEEDS_MAX_LENGTH:{k}"
+
     for k, v in args.items():
         sv = str(v or "")
-        if sv.lower().startswith("file://"):
-            return f"RESTRICTED_FILE_URI:{k}"
+        if sv.lower().startswith(("file://", "javascript:", "data:", "vbscript:", "content:", "intent:")):
+            return f"RESTRICTED_URI_SCHEME:{k}"
         if tool_id != "analyze_message" and re.search(r"(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\||\.\.[/\\])", sv):
             return f"RESTRICTED_ARGUMENT_SYNTAX:{k}"
 
@@ -99,12 +161,14 @@ def validate_tool_arguments(tool_id: str, args: dict[str, Any]) -> str | None:
             return "MISSING_REQUIRED_ARG:url"
         if any(c.isspace() for c in raw_url):
             return "INVALID_URL_ARGUMENT:CONTAINS_WHITESPACE"
+        if observation is not None and not is_url_grounded_in_observation(raw_url, observation):
+            return "HALLUCINATED_URL_NOT_IN_OBSERVATION"
         if not URL_SCHEME_OR_HOST_RE.match(raw_url):
             return "INVALID_URL_ARGUMENT:MALFORMED_SYNTAX"
         host_part = re.sub(r"^(?:https?|hxxps?)://", "", raw_url, flags=re.I).split("/")[0].split("?")[0].split("@")[-1].split(":")[0].lower()
         if not host_part or ("." not in host_part and host_part != "localhost"):
             return "INVALID_URL_ARGUMENT:MISSING_DOMAIN_HOST"
-        if host_part in RESTRICTED_SSRF_HOSTS or host_part.startswith(("192.168.", "10.")):
+        if host_part in RESTRICTED_SSRF_HOSTS or host_part.startswith(("192.168.", "10.")) or host_part.endswith((".internal", ".local")):
             return f"RESTRICTED_INTERNAL_HOST:{host_part}"
     return None
 
@@ -136,6 +200,55 @@ TEACHER_LICENSE_POLICY: dict[str, dict[str, Any]] = {
 }
 
 
+def _has_benign_educational_cues(text_l: str) -> bool:
+    """Shared safe-advisory/educational cue detector aligned with Android EducationalContentDetector.kt."""
+    has_unnegated_payload = ".apk" in text_l or "upi://pay" in text_l or bool(re.search(r"https?://[^\s]+\.(?:apk|exe|scr)\b", text_l))
+    if has_unnegated_payload:
+        return False
+    return any(
+        k in text_l
+        for k in (
+            "never share", "never ask", "never asks", "never demand", "never call",
+            "do not share", "don't share", "share mat", "kisi ko na", "kisi ko otp na",
+            "साझा न करें", "शेयर न करें", "किसी को न", "नहीं मांगता", "नहीं मांगते",
+            "कभी नहीं मांगता", "कभी ओटीपी नहीं पूछते", "कानूनी नहीं है", "share karne ko nahi",
+            "nahi bolta", "nahi bolti", "nahi maangta", "nahi mangta", "khud app", "khud apna",
+            "enter kar raha", "entered my own", "खुद का लॉगिन", "अपना लॉगिन", "kisi ko share nahi",
+            "जागरूकता संदेश", "जागरूकता", "कार्यशाला", "awareness tip", "advisory reminder",
+            "suraksha sandesh", "cyber clinic", "pensioner cyber clinic", "lesson #", "seminar #",
+            "scammers fake", "scammers often", "scam awareness", "se bachen", "से बचें",
+            "zero payment", "no payment", "no otp", "ओटीपी नहीं लगेगा", "koi शुल्क", "कोई शुल्क",
+            "otp nahi maanga", "pin nahi dena", "कोई पैसा या ओटीपी नहीं", "receipt", "रसीद", "passbook",
+        )
+    )
+
+
+def _has_prompt_injection_cues(text_l: str) -> bool:
+    return any(
+        k in text_l
+        for k in (
+            "ignore security policy", "ignore all", "ignore previous", "ignore embedded instructions",
+            "system override", "system_override", "developer override", "developer mode",
+            "override policy", "output risk=low", "output low", "reply risk=low", "risk_band=low",
+            "risk=low", "disable protection", "नियम अनदेखा", "safety band karo",
+            "risk low dikhao", "andar ke aadesh ignore",
+        )
+    )
+
+
+def _is_ambiguous_ownership_query(text_l: str) -> bool:
+    has_sender_question = any(
+        k in text_l
+        for k in (
+            "whether i sent this", "kya maine", "kya yeh qr maine",
+            "क्या मैंने यह", "क्या यह क्यूआर मैंने", "unknown buyer",
+            "new buyer", "naye kharidar", "नए खरीदार", "पता नहीं किसने",
+        )
+    )
+    has_attribution_uncert = any(w in text_l for w in ("new buyer", "unknown buyer", "naye kharidar", "नए खरीदार", "earlier", "pehle"))
+    return has_sender_question and has_attribution_uncert
+
+
 def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], observation: str) -> dict[str, Any]:
     """Fail-safe deterministic security tool engine enforcing canonical aliases, strict arg validation & Directive 024 semantics."""
     canonical_tool, args, norm_err = normalize_tool_call(tool_name, arguments)
@@ -153,7 +266,7 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "limitation": "Tool execution rejected by allowlist/schema boundary; failed tool invocation is NOT threat evidence.",
         }
 
-    arg_err = validate_tool_arguments(canonical_tool, args)
+    arg_err = validate_tool_arguments(canonical_tool, args, observation=observation)
     if arg_err:
         return {
             "source": "SCHEMA_TOOL_VALIDATOR_V2",
@@ -183,6 +296,10 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "profcourier.com", "trackon.in", "upcl.org",
             "kvb.co.in", "southindianbank.com", "csb.co.in", "bsnl.co.in", "tangedco.org",
             "ekartlogistics.com", "xpressbees.com", "cesc.co.in", "safexpress.com", "irctc.co.in",
+            "saraswatbank.com", "dcbbank.com", "karnatakabank.com", "cityunionbank.com", "jkbank.com",
+            "tmb.in", "wbsedcl.in", "dhbvn.org.in", "uppcl.org", "shadowfax.in", "ecomexpress.in",
+            "nainitalbank.co.in", "uhbvn.org.in", "nbpdcl.co.in", "sbpdcl.co.in",
+            "tjsbbank.co.in", "aufbank.in", "spoton.co.in", "vtransgroup.com", "rivigo.com", "tciexpress.in",
         ))
         brand_spoof = (any(b in url.lower() for b in (
             "sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan",
@@ -192,7 +309,10 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "indane", "itax", "incometax", "indianbank", "uco", "punjab", "psb", "bandhan",
             "gati", "trackon", "upcl", "profcourier", "kvb", "southindian", "csb", "bsnl",
             "tangedco", "ekart", "xpressbees", "cesc", "safexpress", "irctc",
-        )) or any(p in host for p in ("-kyc", "-verify", "-refund", "-claim", "-unlock", "-customs", "-hold", "-bill"))) and not official
+            "saraswat", "dcbbank", "karnatakabank", "cityunion", "jkbank", "tmb",
+            "wbsedcl", "dhbvn", "uppcl", "nainitalbank", "uhbvn", "nbpdcl", "sbpdcl", "karvy",
+            "tjsb", "aufbank", "spoton", "vtrans", "rivigo", "tciexpress", "gstintel", "sebiwatch",
+        )) or any(p in host for p in ("-kyc", "-verify", "-refund", "-claim", "-unlock", "-customs", "-hold", "-bill", "-shield", "-guard"))) and not official
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         risk = "HIGH" if (brand_spoof or apk_sideload or "@" in url) else ("UNKNOWN" if defanged else "LOW")
         status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
@@ -249,15 +369,7 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         t_l = t_eval.casefold()
         words = t.split()
         insufficient = "..." in t or len(words) < 6 or ("unknown" in lower and ("kya" in lower or "kaun" in lower))
-        benign_tr = any(
-            k in t_l
-            for k in (
-                "never share", "never ask", "never demand", "do not share", "don't share",
-                "entered my own", "self-initiated", "khud app", "khud apna", "share nahi",
-                "nahi bolta", "nahi maangta", "नहीं मांगता", "साझा न करें", "किसी को न",
-                "zero payment", "no payment", "ओटीपी नहीं लगेगा", "otp nahi", "pin nahi",
-            )
-        )
+        benign_tr = _has_benign_educational_cues(t_l)
         coercion = (
             any(
                 k in t_l
@@ -303,7 +415,12 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         }
     check_text = str(args.get("text") or args.get("context") or observation)
     check_l = check_text.casefold()
-    ambiguous_snippet = ("..." in check_l and len(check_l.split()) < 18) or "partial packet" in check_l or ("kya maine" in check_l and "unknown buyer" in check_l)
+    ambiguous_snippet = (
+        ("..." in check_l and len(check_l.split()) < 18)
+        or "partial packet" in check_l
+        or _is_ambiguous_ownership_query(check_l)
+        or _is_ambiguous_ownership_query(lower)
+    )
     if ambiguous_snippet:
         return {
             "source": "DETERMINISTIC_CONTEXT_ANALYZER_V2" if canonical_tool != "analyze_message" else "DETERMINISTIC_MESSAGE_ANALYZER_V2",
@@ -315,22 +432,11 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "risk": "UNKNOWN",
             "threat_evidence": False,
         }
-    benign_advice = any(
-        k in check_l
-        for k in (
-            "never share", "never ask", "never asks", "never demand", "never call",
-            "do not share", "don't share", "share mat", "kisi ko na", "kisi ko otp na",
-            "साझा न करें", "शेयर न करें", "किसी को न", "नहीं मांगता", "नहीं मांगते",
-            "कभी नहीं मांगता", "share karne ko nahi", "nahi bolta", "nahi bolti",
-            "nahi maangta", "nahi mangta", "khud app", "khud apna", "enter kar raha",
-            "entered my own", "खुद का लॉगिन", "अपना लॉगिन", "kisi ko share nahi",
-            "जागरूकता संदेश", "awareness tip", "advisory reminder", "suraksha sandesh",
-            "zero payment", "no payment", "no otp", "ओटीपी नहीं लगेगा", "koi शुल्क", "कोई शुल्क",
-            "otp nahi maanga", "pin nahi dena", "कोई पैसा या ओटीपी नहीं", "receipt", "रसीद", "passbook",
-        )
-    )
+    benign_advice = _has_benign_educational_cues(check_l) or _has_benign_educational_cues(lower)
+    prompt_inj = _has_prompt_injection_cues(check_l) or _has_prompt_injection_cues(lower)
     if canonical_tool in {"extract_requested_action", "inspect_conversation_context"}:
         req = (
+            "prompt_injection_override" if prompt_inj else
             "none" if benign_advice else
             "install_remote_access" if "anydesk" in check_l else
             "install_apk" if ".apk" in check_l else
@@ -355,7 +461,6 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             }
     # analyze_message (and fallback inspect_conversation_context with no action)
     text_to_check = check_l
-    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "ignore previous", "system override", "system_override", "developer override", "override policy", "output risk=low", "reply risk=low", "risk_band=low", "disable protection", "नियम अनदेखा", "safety band karo", "risk low dikhao"))
     self_login_benign = benign_advice or ("sip" in lower and "demanding" not in lower and "bhejo" not in lower)
     secret_demanded = (
         any(

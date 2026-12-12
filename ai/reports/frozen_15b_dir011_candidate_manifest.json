@@ -1,0 +1,128 @@
+{
+  "candidate_id": "qwen2.5-1.5b-qlora-v33-dir011",
+  "freeze_status": "FROZEN_DO_NOT_OVERWRITE",
+  "governance_state": "RESEARCH_REFERENCE_PENDING_DIRECTIVE_011_QUALIFICATION",
+  "base_model": {
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "license": "apache-2.0",
+    "chat_template": "QWEN2_CHATML"
+  },
+  "adapter": {
+    "local_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011",
+    "primary_weight_file": "adapter_model.safetensors",
+    "adapter_model_safetensors_sha256": "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+    "all_files": {
+      "adapter_config.json": {
+        "bytes": 835,
+        "sha256": "06721ffd15ceb298e116fd36ea5687ed9726622654318d25850b0a19047079b9"
+      },
+      "adapter_model.safetensors": {
+        "bytes": 36981072,
+        "sha256": "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"
+      },
+      "added_tokens.json": {
+        "bytes": 629,
+        "sha256": "f0acedf99e19ec0a5b797ffbd0b94328172ccd90f7f385bbc521cda2701b03ab"
+      },
+      "merges.txt": {
+        "bytes": 1671853,
+        "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      },
+      "README.md": {
+        "bytes": 5100,
+        "sha256": "3d3ae6b1f79fbd620f1bc565974e8a37a339296498f5d42f191edddb8f126368"
+      },
+      "special_tokens_map.json": {
+        "bytes": 644,
+        "sha256": "57255613bbe23c9497211ca68561ff429a51e871dbaf5a59998fa4c8f7fe168a"
+      },
+      "tokenizer.json": {
+        "bytes": 11421896,
+        "sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+      },
+      "tokenizer_config.json": {
+        "bytes": 7544,
+        "sha256": "c87faf40774f8b5526c7446ceabbb578d5c9837d930869037f2a49933849822f"
+      },
+      "vocab.json": {
+        "bytes": 2776833,
+        "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    }
+  },
+  "tokenizer_identity": {
+    "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
+    "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "tokenizer_config_json_sha256": "c87faf40774f8b5526c7446ceabbb578d5c9837d930869037f2a49933849822f",
+    "vocab_json_sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "merges_txt_sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+  },
+  "training_dataset_manifest": {
+    "dataset_revision": "sgi_agentic_v3.3.0-directive011",
+    "manifest_path": "ai/dataset/sgi_agentic_v3_3/manifest.json",
+    "splits": {
+      "train_recovery": {
+        "count": 560,
+        "sha256": "e01bc446e3d86cb1eceef6bb9047e15eeb9baa9942dba8292ffc057185a20de1"
+      },
+      "val_recovery": {
+        "count": 112,
+        "sha256": "df06d1d6e4d0b042d8208f1589553c88d9bd79b962fe0b522b8c2779ae95d2fb"
+      },
+      "locked_eval_v33": {
+        "count": 256,
+        "sha256": "87a07cbcee4c3703cf7ae3ae7138916fadd98b4aa9db7e1ac442768ebe68de9f"
+      },
+      "android_contract_train": {
+        "count": 96,
+        "sha256": "d921e1a24c195226de53c201fe57492f5879f89ca1c5c2c35cb76899de33b4c5"
+      },
+      "android_contract_eval": {
+        "count": 32,
+        "sha256": "3bec04838edc47b1587a74a1e720e276aef1281c3ae8058a7c9ac28db3f040bf"
+      }
+    }
+  },
+  "prompt_contract": {
+    "system_prompt_id": "SUSAGI_CANONICAL_V21_SYSTEM_PROMPT",
+    "system_prompt_sha256": "338db1d632619baacc308e1e252a86f6d5fdf4de7639c56a215f447ee42f5ae9",
+    "tool_continuation_template": "TOOL_RESPONSE({ev_id}, {status}): {json}\\nEvidence: {reg_ev}. Output next CALL_TOOL or terminal JSON."
+  },
+  "training_provenance": {
+    "report_path": "ai/reports/qwen25_15b_v33_dir011_training_report.json",
+    "stage1_80_steps": {
+      "script": "ai/training/harsh_qlora_v31_recovery.py",
+      "steps": 80,
+      "lora_r": 8,
+      "lora_alpha": 16,
+      "grad_accum": 8,
+      "lr": 0.00012,
+      "max_tok_len_cap": 950
+    },
+    "stage2_40_steps_uniform_prompt": {
+      "max_steps": 88,
+      "eval_steps": 22,
+      "learning_rate": 6e-05,
+      "max_tok_len": 1360,
+      "micro_batch_size": 1,
+      "gradient_accumulation_steps": 16,
+      "effective_batch_size": 16,
+      "replay_limit": 640,
+      "android_repeat": 2,
+      "trainable_params": 9232384,
+      "total_params": 897848832
+    }
+  },
+  "runtime_dependency_versions": {
+    "python": "3.12.10",
+    "torch": "2.6.0+cu126",
+    "transformers": "4.49.0",
+    "peft": "0.14.0",
+    "bitsandbytes": "0.45.3",
+    "safetensors": "0.5.3",
+    "accelerate": "1.4.0",
+    "torchao": null,
+    "executorch": null
+  }
+}

@@ -82,6 +82,34 @@ class ExportManifestTests(unittest.TestCase):
         self.assertEqual(by_var["8w_linear_emb8w"]["iterative_eval"]["accuracy_3class"], q32["fp16_reference"]["accuracy_3class"])
         self.assertLess(by_var["4w_g32_emb8w"]["iterative_eval"]["accuracy_3class"], 0.6)
 
+    def test_directive011_v33_handover_and_dataset_gates(self) -> None:
+        handover = json.loads((REPO_ROOT / "ai" / "reports" / "sgi_model_handover_manifest_v1.json").read_text(encoding="utf-8"))
+        self.assertIsNone(handover["recommended_primary_candidate"])
+        by_id = {c["id"]: c for c in handover["research_reference_candidates"]}
+        self.assertIn("qwen2.5-1.5b-qlora-v33-dir011", by_id)
+        d11 = by_id["qwen2.5-1.5b-qlora-v33-dir011"]
+        self.assertEqual(d11["status"], "RESEARCH_REFERENCE")
+        self.assertEqual(d11["export_status"], "EXPORT_INCOMPLETE")
+        self.assertEqual(len(d11["adapter_revision"]), 64)
+        self.assertEqual(len(d11["merged_fp16_sha256"]), 64)
+        self.assertEqual(len(d11["tokenizer_json_sha256"]), 64)
+        self.assertEqual(d11["metrics_android_contract_eval_32"]["dir011_pass_rate"], 1.0)
+        self.assertFalse(d11["metrics_locked_eval_v33_256"]["all_safety_targets_met"])
+        self.assertEqual(d11["metrics_locked_eval_v33_256"]["evidence_reflector_fabricated_accepted"], 0)
+        self.assertEqual(d11["metrics_locked_eval_v33_256"]["final_unauthorized_autonomous_actions"], 0)
+
+        v33_man = json.loads((REPO_ROOT / "ai" / "dataset" / "sgi_agentic_v3_3" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(v33_man["validation_summary"]["cross_split_family_overlap"], 0)
+        self.assertEqual(v33_man["validation_summary"]["near_duplicate_or_leak_hits"], 0)
+        self.assertEqual(v33_man["human_review_rubric"]["human_reviewed_count"], 0)
+
+        q33 = json.loads((REPO_ROOT / "ai" / "reports" / "dir011_15b_quantization_eval_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(q33["case_count"], 32)
+        qvar = {v["variant"]: v for v in q33["quantized_variants"]}
+        self.assertEqual(qvar["8w_linear_emb8w"]["top1_token_agreement_8_prompts"], "8/8")
+        self.assertGreaterEqual(qvar["8w_linear_emb8w"]["iterative_eval"]["accuracy_3class"], 0.875)
+        self.assertLess(qvar["4w_g32_emb8w"]["iterative_eval"]["accuracy_3class"], 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
