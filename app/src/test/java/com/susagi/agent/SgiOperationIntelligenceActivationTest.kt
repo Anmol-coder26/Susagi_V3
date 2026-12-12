@@ -155,6 +155,10 @@ class SgiOperationIntelligenceActivationTest {
         )
         assertTrue(urlPrompt.userPayload.contains("ACTION_REQUIRED: Uninspected URL(s)"))
         assertTrue(urlPrompt.userPayload.contains("Do NOT output FINAL_ASSESSMENT yet"))
+        assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Is this message safe?"))
+        assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Someone is asking me to pay through this link."))
+        assertTrue(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Should I trust this payment request?"))
+        assertFalse(com.susagi.ui.assistant.shouldRouteAssistantQueryToSecurityInvestigation("Hello, how are you?"))
 
         val benignPrompt = AgentPromptConstructor.buildStructuredAgentPrompt(
             AgentModelRequest(

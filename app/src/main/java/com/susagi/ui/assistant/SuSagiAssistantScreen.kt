@@ -133,7 +133,11 @@ fun shouldRouteAssistantQueryToSecurityInvestigation(rawText: String): Boolean {
     val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
     val hasUrlOrDomain = Regex("""(?:https?://|hxxps?://|upi://|\bwww\.|\b[a-z0-9-]+\.(?:com|in|org|net|top|xyz|info|apk|click|link)\b)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
     val hasUpiVpa = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]+\b""").containsMatchIn(trimmed)
-    val securityCue = listOf("otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended", "urgent", "apk", "check this message", "is this safe", "scam", "verify").any { it in lowerTrimmed }
+    val securityCue = listOf(
+        "otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended",
+        "urgent", "apk", "check this message", "is this safe", "is this message safe",
+        "scam", "verify", "pay through this link", "payment request", "should i trust"
+    ).any { it in lowerTrimmed }
     return hasUrlOrDomain || hasUpiVpa || securityCue
 }
 
