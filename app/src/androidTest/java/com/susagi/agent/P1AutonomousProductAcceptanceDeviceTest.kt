@@ -375,6 +375,14 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                             upEv.recycle()
                         }
                     }
+                    if (!clickOk && okText && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        val focusedEdit = findFirstNode(refreshedRoot) {
+                            it.isEditable || it.className?.toString()?.contains("EditText") == true
+                        }
+                        if (focusedEdit?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true) {
+                            clickOk = true
+                        }
+                    }
                     lastUiDiag = "editFound=true okText=$okText sendFound=${sendNode != null} sendEnabled=${sendNode?.isEnabled} clickOk=$clickOk"
                     if (okText && sendNode != null && clickOk) {
                         uiSubmitted = true

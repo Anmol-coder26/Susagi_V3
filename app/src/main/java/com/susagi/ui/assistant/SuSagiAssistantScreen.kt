@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -80,8 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.guardian.app.KeywordScorer
@@ -1027,7 +1032,7 @@ fun SuSagiAssistantScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
@@ -1489,6 +1494,14 @@ fun SuSagiAssistantScreen(
                         unfocusedTextColor = GxTextHi
                     ),
                     maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (!isGenerating && inputText.isNotBlank()) {
+                                submitUserQuery(inputText)
+                            }
+                        }
+                    ),
                     enabled = !isGenerating
                 )
 
@@ -1499,7 +1512,7 @@ fun SuSagiAssistantScreen(
                         onClick = { stopGeneration() },
                         colors = ButtonDefaults.buttonColors(containerColor = GxDanger),
                         shape = CircleShape,
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(46.dp).semantics { contentDescription = "Stop" },
                         contentPadding = PaddingValues(0.dp)
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -1511,7 +1524,7 @@ fun SuSagiAssistantScreen(
                             containerColor = if (activeToolMode != ToolMode.CHAT) GxWarning else GxPrimary
                         ),
                         shape = CircleShape,
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(46.dp).semantics { contentDescription = "Send" },
                         contentPadding = PaddingValues(0.dp),
                         enabled = inputText.isNotBlank()
                     ) {
