@@ -1067,7 +1067,11 @@ class GuardianAgentOrchestrator(
                     )
                     if (malformedRetries < config.maxMalformedRetries) {
                         malformedRetries++
-                        val malFb = "Previous output invalid (${modelResp.error}). Return ONE compact complete raw JSON object within token budget."
+                        val validEvIds = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId)
+                            .map { it.evidenceId }.take(6)
+                        val validEvJson = org.json.JSONArray(validEvIds).toString()
+                        val malFb = "Previous output invalid (${modelResp.error}). Output ONE raw JSON object containing required keys: " +
+                            """"decision_type" ("FINAL_ASSESSMENT"|"CALL_TOOL"|"REQUEST_CLARIFICATION"|"ABSTAIN"), "threat_categories", "evidence_ids":$validEvJson, "uncertainties", "proposed_protective_action", "user_explanation"."""
                         reflectionFeedbackHistory.add(malFb)
                         retryFeedback = malFb
                         continue
