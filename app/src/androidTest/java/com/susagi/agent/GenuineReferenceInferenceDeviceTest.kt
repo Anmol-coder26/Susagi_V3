@@ -96,6 +96,8 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
         val modelRevision = cfg.optString("modelRevision", "hf-pretrained")
         val certPem = cfg.getString("certPem")
         val rogueCertPem = cfg.optString("rogueCertPem", "")
+        val expectedAdapterSha = cfg.optString("expectedAdapterSha256", "").trim().takeIf { it.isNotBlank() }
+        val isPretrainedOnly = cfg.optBoolean("isPretrainedOnly", expectedAdapterSha == null)
 
         var launchedActivity: MainActivity? = null
         try {
@@ -242,7 +244,10 @@ class GenuineReferenceInferenceDeviceTest : InstrumentationTestCase() {
                 allowUnauthenticatedLocalhostForTesting = false,
                 pinnedTlsCertificatePem = certPem,
                 timeoutMs = 150_000L,
-                overallDeadlineMs = researchCpuDeadlineMs
+                overallDeadlineMs = researchCpuDeadlineMs,
+                isPretrainedOnly = isPretrainedOnly,
+                adapterRevision = expectedAdapterSha.orEmpty(),
+                expectedAdapterSha256 = expectedAdapterSha
             )
 
             val incrementalScenarios = JSONObject()

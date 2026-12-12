@@ -542,7 +542,8 @@ object AgentReflector {
         registeredEvidence: List<EvidenceRecord>,
         sessionId: String? = null,
         nowMs: Long? = null,
-        validationDetail: EvidenceValidationResult? = null
+        validationDetail: EvidenceValidationResult? = null,
+        allowSpecializedSemanticCatch: Boolean = false
     ): ReflectionOutcome {
         val activeDeduplicated = registeredEvidence
             .filter {
@@ -584,13 +585,20 @@ object AgentReflector {
         }
 
         // 3. Refuse unsupported HIGH/REVIEW escalations when cited evidence contains ONLY benign/informational/uncertain entries
+        //    (Unless an authenticated specialized model genuinely flags semantic fraud over a succeeded non-failed observation.)
         if (claimedRisk == Risk.HIGH || claimedRisk == Risk.REVIEW) {
             val citedRecords = activeDeduplicated.filter { it.evidenceId in claimedEvidenceIds.toSet() }
             val hasThreatSupportingCitation = citedRecords.any {
                 it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR ||
                     it.threatRelevance == ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
             }
-            if (activeDeduplicated.isNotEmpty() && (claimedEvidenceIds.isEmpty() || !hasThreatSupportingCitation)) {
+            val hasValidSucceededCitation = allowSpecializedSemanticCatch &&
+                citedRecords.isNotEmpty() &&
+                citedRecords.all {
+                    it.verificationStatus != EvidenceVerificationStatus.FAILED &&
+                        it.threatRelevance != ThreatRelevance.UNCERTAIN
+                }
+            if (activeDeduplicated.isNotEmpty() && (claimedEvidenceIds.isEmpty() || (!hasThreatSupportingCitation && !hasValidSucceededCitation))) {
                 return ReflectionOutcome(
                     passed = false,
                     contradictoryDowngradeBlocked = false,

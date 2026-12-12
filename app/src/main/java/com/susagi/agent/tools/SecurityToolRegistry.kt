@@ -783,7 +783,7 @@ class SecurityToolRegistry(
         ).any { it in lower }
         val secrecyDetected = listOf(
             "do not tell", "don't tell", "do not inform", "don't inform", "keep secret",
-            "do not share with family", "mat batana", "फोन मत काटना"
+            "do not share with family", "mat batana", "bilkul mat batana", "phone mat kaatna", "mat kaatna", "फोन मत काटना"
         ).any { it in lower }
         val isEducational = com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(text)
         val signalCount = if (isEducational) 0 else listOf(authorityDetected, financialDemand, urgencyDetected, secrecyDetected).count { it }

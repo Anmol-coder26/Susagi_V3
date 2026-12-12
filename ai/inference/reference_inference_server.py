@@ -20,7 +20,9 @@ import hmac
 import ipaddress
 import json
 import os
+import signal
 import ssl
+import sys
 import tempfile
 import threading
 import time
@@ -28,8 +30,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+APPROVED_V33_ADAPTER_REL = "artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011"
+APPROVED_V33_ADAPTER_SHA256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"
+MAX_REQUEST_BYTES = 65536
 
-def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
+
+def _build_san_entries(extra_sans: list[str] | None = None) -> list[Any]:
+    from cryptography import x509
+
+    entries: list[Any] = [
+        x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+        x509.DNSName("localhost"),
+    ]
+    seen = {"127.0.0.1", "localhost"}
+    for raw in extra_sans or []:
+        item = raw.strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        try:
+            entries.append(x509.IPAddress(ipaddress.ip_address(item)))
+        except ValueError:
+            entries.append(x509.DNSName(item))
+    return entries
+
+
+def generate_ephemeral_tls_files(cert_out_path: Path, extra_sans: list[str] | None = None) -> tuple[Path, Path]:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -53,10 +79,7 @@ def generate_ephemeral_tls_files(cert_out_path: Path) -> tuple[Path, Path]:
         .not_valid_after(now + dt.timedelta(hours=12))
         .add_extension(
             x509.SubjectAlternativeName(
-                [
-                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
-                    x509.DNSName("localhost"),
-                ]
+                _build_san_entries(extra_sans)
             ),
             critical=False,
         )
@@ -170,6 +193,8 @@ def main() -> None:
     parser.add_argument("--local-files-only", action="store_true", help="Load base model/tokenizer strictly from local HuggingFace cache")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--extra-san", default="", help="Optional comma-separated extra SAN IPs/hostnames for authorized LAN/emulator access")
+    parser.add_argument("--allow-lan", action="store_true", help="Permit non-loopback bind host when TLS + Bearer token are active")
     parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
     parser.add_argument("--cert-out", required=True, help="Output path for ephemeral public X.509 cert")
     parser.add_argument("--rogue-cert-out", default="", help="Optional second distinct X.509 cert for negative pinning verification")
@@ -179,8 +204,8 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
-    if args.host not in ("127.0.0.1", "localhost"):
-        raise SystemExit(f"Refusing non-loopback bind host '{args.host}' for research reference server.")
+    if args.host not in ("127.0.0.1", "localhost") and not args.allow_lan:
+        raise SystemExit(f"Refusing non-loopback bind host '{args.host}' without --allow-lan for research reference server.")
 
     expected_token = os.environ.get(args.bearer_token_env, "").strip()
     if len(expected_token) < 16:
@@ -287,15 +312,19 @@ def main() -> None:
             pass
     if not model_revision:
         model_revision = "hf-resolved"
-    cert_path, key_path = generate_ephemeral_tls_files(Path(args.cert_out))
+    extra_sans = [s.strip() for s in str(args.extra_san or "").split(",") if s.strip()]
+    if args.host not in ("127.0.0.1", "localhost") and args.host not in extra_sans:
+        extra_sans.append(args.host)
+    cert_path, key_path = generate_ephemeral_tls_files(Path(args.cert_out), extra_sans=extra_sans)
     if args.rogue_cert_out:
-        _, rogue_key = generate_ephemeral_tls_files(Path(args.rogue_cert_out))
+        _, rogue_key = generate_ephemeral_tls_files(Path(args.rogue_cert_out), extra_sans=extra_sans)
         try:
             rogue_key.unlink(missing_ok=True)
         except OSError:
             pass
     telemetry_path = Path(args.telemetry_out)
     telemetry_path.parent.mkdir(parents=True, exist_ok=True)
+    server_start_mono = time.monotonic()
 
     infer_lock = threading.Lock()
     telemetry_records: list[dict[str, Any]] = []
@@ -312,20 +341,40 @@ def main() -> None:
             decoded = tokenizer.decode(gen_ids, skip_special_tokens=True)
             return is_balanced_json_complete(decoded)
 
+    def _vram_stats() -> tuple[float, float]:
+        if not use_cuda or not torch.cuda.is_available():
+            return 0.0, 0.0
+        try:
+            alloc_mb = round(torch.cuda.memory_allocated() / (1024.0 * 1024.0), 2)
+            peak_mb = round(torch.cuda.max_memory_allocated() / (1024.0 * 1024.0), 2)
+            return alloc_mb, peak_mb
+        except Exception:
+            return 0.0, 0.0
+
     def write_telemetry() -> None:
+        alloc_mb, peak_mb = _vram_stats()
         payload = {
+            "served_script": "ai/inference/reference_inference_server.py",
+            "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
             "model_id": args.model_id,
             "model_revision": model_revision,
             "adapter_id": adapter_id,
             "adapter_sha256": adapter_sha256,
+            "expected_adapter_sha256": expected_adapter_sha256,
+            "pinning_enforced": bool(expected_adapter_sha256),
             "is_specialized_model": is_specialized_model,
             "is_pretrained_only": is_pretrained_only,
             "model_origin": model_origin,
             "research_mode_only": True,
+            "research_mode_experimental": True,
+            "sensitive_autonomous_actions_supported": False,
             "quant_mode": actual_quant_mode,
             "device": device,
             "dtype": str(dtype),
+            "cuda_vram_allocated_mb": alloc_mb,
+            "cuda_vram_peak_mb": peak_mb,
             "model_load_seconds": load_sec,
+            "uptime_seconds": round(time.monotonic() - server_start_mono, 2),
             "requests_served": len(telemetry_records),
             "calls": telemetry_records,
         }
@@ -350,6 +399,7 @@ def main() -> None:
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
@@ -358,22 +408,32 @@ def main() -> None:
             if not self._check_auth():
                 self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
                 return
-            if self.path == "/v1/health":
+            path = self.path.split("?", 1)[0]
+            if path in ("/v1/health", "/health"):
+                alloc_mb, peak_mb = _vram_stats()
                 self._send_json(
                     200,
                     {
                         "status": "ready",
+                        "served_script": "ai/inference/reference_inference_server.py",
+                        "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                         "model_id": args.model_id,
                         "model_revision": model_revision,
                         "adapter_id": adapter_id,
                         "adapter_sha256": adapter_sha256,
+                        "pinning_enforced": bool(expected_adapter_sha256),
                         "is_specialized_model": is_specialized_model,
                         "is_pretrained_only": is_pretrained_only,
                         "model_origin": model_origin,
                         "research_mode_only": True,
+                        "research_mode_experimental": True,
+                        "sensitive_autonomous_actions_supported": False,
                         "quant_mode": actual_quant_mode,
                         "device": device,
                         "dtype": str(dtype),
+                        "cuda_vram_allocated_mb": alloc_mb,
+                        "cuda_vram_peak_mb": peak_mb,
+                        "uptime_seconds": round(time.monotonic() - server_start_mono, 2),
                         "requests_served": len(telemetry_records),
                     },
                 )
@@ -384,19 +444,38 @@ def main() -> None:
             if not self._check_auth():
                 self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
                 return
-            if self.path != "/v1/chat/completions":
+            path = self.path.split("?", 1)[0]
+            if path != "/v1/chat/completions":
                 self._send_json(404, {"error": "NOT_FOUND"})
                 return
 
             try:
-                content_len = int(self.headers.get("Content-Length", "0"))
-                if content_len <= 0 or content_len > 65536:
+                try:
+                    content_len = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
                     self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
                     return
+                if content_len <= 0:
+                    self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                    return
+                if content_len > MAX_REQUEST_BYTES:
+                    self._send_json(413, {"error": "REQUEST_TOO_LARGE", "max_bytes": MAX_REQUEST_BYTES})
+                    return
                 body = self.rfile.read(content_len).decode("utf-8")
-                req_json = json.loads(body)
+                try:
+                    req_json = json.loads(body)
+                except json.JSONDecodeError:
+                    self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
+                    return
+                if not isinstance(req_json, dict):
+                    self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
+                    return
                 messages = req_json.get("messages", [])
-                if not isinstance(messages, list) or not messages:
+                if (
+                    not isinstance(messages, list)
+                    or not messages
+                    or not all(isinstance(m, dict) and "role" in m and "content" in m for m in messages)
+                ):
                     self._send_json(400, {"error": "MESSAGES_REQUIRED"})
                     return
                 raw_max_tokens = req_json.get("max_tokens", req_json.get("max_new_tokens", args.max_new_tokens))
@@ -428,6 +507,8 @@ def main() -> None:
                     completion_tokens = int(gen_ids.shape[0])
                     reply_text = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
                     elapsed_ms = round((time.time() - t0) * 1000.0, 1)
+                    tps = round(completion_tokens / max(elapsed_ms / 1000.0, 1e-3), 2)
+                    alloc_mb, peak_mb = _vram_stats()
                     json_complete = is_balanced_json_complete(reply_text)
                     finish_reason = "length" if (completion_tokens >= effective_max_new_tokens and not json_complete) else "stop"
 
@@ -437,9 +518,12 @@ def main() -> None:
                             "prompt_tokens": prompt_len,
                             "requested_max_new_tokens": effective_max_new_tokens,
                             "completion_tokens": completion_tokens,
+                            "tokens_per_second": tps,
                             "stop_reason": finish_reason,
                             "json_complete": json_complete,
                             "latency_ms": elapsed_ms,
+                            "cuda_vram_allocated_mb": alloc_mb,
+                            "cuda_vram_peak_mb": peak_mb,
                             "generated_output": reply_text,
                         }
                     )
@@ -450,6 +534,8 @@ def main() -> None:
                     {
                         "id": f"sgi-ref-{len(telemetry_records)}",
                         "object": "chat.completion",
+                        "served_script": "ai/inference/reference_inference_server.py",
+                        "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                         "model": args.model_id,
                         "model_revision": model_revision,
                         "adapter_id": adapter_id,
@@ -458,6 +544,10 @@ def main() -> None:
                         "is_pretrained_only": is_pretrained_only,
                         "model_origin": model_origin,
                         "research_mode_only": True,
+                        "research_mode_experimental": True,
+                        "sensitive_autonomous_actions_supported": False,
+                        "latency_ms": elapsed_ms,
+                        "tokens_per_second": tps,
                         "choices": [
                             {
                                 "index": 0,
@@ -482,30 +572,68 @@ def main() -> None:
     httpd.socket = ssl_ctx.wrap_socket(httpd.socket, server_side=True)
 
     if args.ready_file:
+        Path(args.ready_file).parent.mkdir(parents=True, exist_ok=True)
         Path(args.ready_file).write_text(
             json.dumps(
                 {
                     "endpoint": f"https://{args.host}:{args.port}/v1/chat/completions",
                     "health": f"https://{args.host}:{args.port}/v1/health",
+                    "served_script": "ai/inference/reference_inference_server.py",
+                    "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
                     "model_id": args.model_id,
                     "model_revision": model_revision,
                     "adapter_id": adapter_id,
                     "adapter_sha256": adapter_sha256,
+                    "pinning_enforced": bool(expected_adapter_sha256),
                     "is_specialized_model": is_specialized_model,
                     "is_pretrained_only": is_pretrained_only,
                     "model_origin": model_origin,
                     "quant_mode": actual_quant_mode,
                     "research_mode_only": True,
+                    "research_mode_experimental": True,
+                    "sensitive_autonomous_actions_supported": False,
+                    "extra_sans": extra_sans,
                     "load_seconds": load_sec,
+                    "pid": os.getpid(),
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
 
+    def _request_shutdown(signum: int, _frame: Any) -> None:
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _request_shutdown)
+
+    print(
+        json.dumps(
+            {
+                "status": "LISTENING",
+                "served_script": "ai/inference/reference_inference_server.py",
+                "endpoint": f"https://{args.host}:{args.port}/v1/chat/completions",
+                "health": f"https://{args.host}:{args.port}/v1/health",
+                "model_id": args.model_id,
+                "model_revision": model_revision,
+                "adapter_id": adapter_id,
+                "adapter_sha256": adapter_sha256,
+                "is_specialized_model": is_specialized_model,
+                "quant_mode": actual_quant_mode,
+                "cert_out": str(cert_path),
+            }
+        ),
+        flush=True,
+    )
     try:
         httpd.serve_forever()
     finally:
+        try:
+            httpd.server_close()
+        except Exception:
+            pass
         try:
             key_path.unlink(missing_ok=True)
         except OSError:

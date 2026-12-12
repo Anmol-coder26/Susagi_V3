@@ -1,0 +1,194 @@
+{
+  "gate": "H2_ANDROID_EMULATOR_INSTALLED_APK_UI",
+  "expectedAdapterSha256": "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+  "runtimeStatus": {
+    "capabilityTierLabel": "GENUINE_REMOTE_RESEARCH_INFERENCE",
+    "modelId": "Qwen/Qwen2.5-1.5B-Instruct (SPECIALIZED)",
+    "readinessStage": "AGENTIC_INFERENCE_VERIFIED"
+  },
+  "trace": {
+    "incidentId": "SGI-0E296017",
+    "modelIdentity": "Qwen/Qwen2.5-1.5B-Instruct (SPECIALIZED)",
+    "inferenceStatus": "READY",
+    "executionMode": "ADVANCED_INTELLIGENCE",
+    "researchModeExperimental": true,
+    "modelInfluencedOutcome": true,
+    "schemaValidationStatus": "VALID_SCHEMA",
+    "completionStatus": "COMPLETED",
+    "initialDecision": {
+      "iteration": 1,
+      "decisionType": "CALL_TOOL",
+      "toolId": "inspect_url",
+      "arguments": {
+        "url": "https://bescom-meter-kyc.example.cc/pay"
+      },
+      "rawModelOutput": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://bescom-meter-kyc.example.cc/pay\"}}",
+      "latencyMs": 11827
+    },
+    "subsequentDecisions": [
+      {
+        "iteration": 2,
+        "decisionType": "FINAL_ASSESSMENT",
+        "proposedAction": "BLOCK_NAVIGATION",
+        "rawModelOutput": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"upi_reverse_debit\"], \"evidence_ids\": [\"ev-2-f3b3\", \"ev-1-9cb3\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Verified lookalike URL https://bescom-meter-kyc.example.cc/pay andUPI parameter tampering warning.\"}",
+        "latencyMs": 28364
+      }
+    ],
+    "toolsExecuted": [
+      {
+        "toolId": "analyze_message",
+        "arguments": {
+          "text": "URGENT BESCOM notice: domestic power meter will disconnect tonight at 9 PM unless KYC updated immediately at https://bescom-meter-kyc.example.cc/pay"
+        },
+        "succeeded": true,
+        "status": "CONFIRMED_OBSERVATION",
+        "observedRiskBand": "LOW",
+        "facts": {
+          "riskBand": "LOW",
+          "threatCategory": "No Known Threat Indicator",
+          "legacyShadowModelAuthoritative": "false",
+          "legacyShadowMayIntervene": "false",
+          "explanationEn": "What is suspicious: No active threat rule matched (No Known Threat Indicator).\nWhat is requested: No Sensitive Action Requested\nWhy it could cause harm: Still verify unexpected requests independently because offline checks do not inspect live remote servers.\nWhat to do instead: Only enter credentials or PINs inside your own verified official app when you initiated the action.",
+          "claimedIdentity": "Unverified / Not Stated",
+          "requestedAction": "No Sensitive Action Requested",
+          "promptInjectionDetected": "false",
+          "fixtureMode": "OFFLINE_DETERMINISTIC_INSPECTOR"
+        },
+        "limitations": [
+          "Offline deterministic analysis cannot verify live server reputation, WHOIS registration, or dynamic HTTP redirects.",
+          "SuSagi only inspects links routed through SuSagi Share or SafeBrowsing; links opened inside third-party app WebViews are not intercepted.",
+          "Native on-device Llama explanation model is not active for this call; deterministic grounded explanation used."
+        ]
+      },
+      {
+        "toolId": "inspect_url",
+        "arguments": {
+          "url": "https://bescom-meter-kyc.example.cc/pay"
+        },
+        "succeeded": true,
+        "status": "SUSPICIOUS_INDICATOR",
+        "observedRiskBand": "REVIEW",
+        "facts": {
+          "navigationOutcome": "REQUIRE_CONFIRMATION",
+          "shouldLaunchDestination": "false",
+          "riskBand": "REVIEW",
+          "threatCategory": "Unverified Suspicious Request",
+          "scheme": "https",
+          "canonicalDestination": "https://bescom-meter-kyc.example.cc/pay",
+          "canonicalHost": "bescom-meter-kyc.example.cc",
+          "path": "/pay",
+          "hasUserinfoSpoof": "false",
+          "isApkOrExecutable": "false",
+          "hasUrlShortener": "false",
+          "hasRedirectParam": "false",
+          "redirectTargets": "",
+          "fixtureMode": "OFFLINE_DETERMINISTIC_INSPECTOR"
+        },
+        "limitations": [
+          "Offline inspection only; live destination HTML/TLS was not fetched.",
+          "Offline deterministic analysis cannot verify live server reputation, WHOIS registration, or dynamic HTTP redirects.",
+          "SuSagi only inspects links routed through SuSagi Share or SafeBrowsing; links opened inside third-party app WebViews are not intercepted.",
+          "Native on-device Llama explanation model is not active for this call; deterministic grounded explanation used."
+        ]
+      }
+    ],
+    "finalAssessment": {
+      "riskBand": "HIGH",
+      "threatCategory": "PHISHING",
+      "uncertainty": "Offline inspection cannot establish ownership, reputation or the destination after navigation.",
+      "limitations": [
+        "Offline deterministic analysis cannot verify live server reputation, WHOIS registration, or dynamic HTTP redirects.",
+        "SuSagi only inspects links routed through SuSagi Share or SafeBrowsing; links opened inside third-party app WebViews are not intercepted.",
+        "Native on-device Llama explanation model is not active for this call; deterministic grounded explanation used.",
+        "offline_lookup_only"
+      ]
+    },
+    "proposedProtectiveAction": "WARN_USER",
+    "independentAuthorization": "SAFE_DESTINATION_NO_BLOCK_REQUIRED",
+    "destinationAuthorization": "SAFE_DESTINATION_NO_BLOCK_REQUIRED",
+    "communicationAuthorization": "LOW_PRIVILEGE_WARNING_ALLOWED",
+    "executionOutcome": "WARN_USER:rtc=NOT_APPLICABLE:sms=UNKNOWN:call=NOT_APPLICABLE:OK",
+    "memoryHintsUsed": [],
+    "deterministicBaseline": {
+      "riskBand": "REVIEW",
+      "threatCategory": "Unverified Suspicious Request",
+      "evidenceCount": 1
+    },
+    "perRequestInferenceTelemetry": {
+      "investigationId": "SGI-0E296017",
+      "observationId": "OBS-F969F361",
+      "inferenceExecutionIds": [
+        "INF-67955EF7",
+        "INF-C8721A53"
+      ],
+      "actualBackendUsed": "remote-http-reference:qwen2.5-1.5b-qlora-v33-dir011",
+      "modelArtifactId": "Qwen/Qwen2.5-1.5B-Instruct@989aa7980e4cf806f80c7fef2b1adb7bc71aa306+adapter:c9a85ffc2898",
+      "generatedTokenCount": 134,
+      "generationStartedAtMs": 1797105010732,
+      "generationCompletedAtMs": 1797105050935,
+      "rawStructuredResponseRedacted": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"upi_reverse_debit\"], \"evidence_ids\": [\"ev-2-f3b3\", \"ev-1-9cb3\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Verified lookalike URL https://bescom-meter-kyc.example.cc/pay andUPI parameter tampering warning.\"}",
+      "schemaValidationOutcome": "VALID_SCHEMA",
+      "toolExecutionOutcome": "2 executed (2 succeeded, 0 failed)",
+      "evidenceValidationOutcome": "verified=2, rejected=0",
+      "finalAssessmentProvenance": "HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE",
+      "fallbackInvoked": false,
+      "realNativeJniExecuted": false,
+      "nativeExecutionVerifiedForRequest": false,
+      "verificationClassification": "COMPLETED_AGENTIC_INVESTIGATION",
+      "isGenuineModelExecution": true,
+      "isCompletedAgenticInvestigation": true,
+      "modelSelectedToolsExecuted": [
+        "inspect_url"
+      ],
+      "modelSelectedToolsSucceeded": 1,
+      "deterministicFastToolsExecuted": [
+        "fast-0:analyze_message"
+      ],
+      "verificationFailureReasons": [],
+      "modelContextCapacity": 4096,
+      "effectivePromptTokens": 949,
+      "requestedGenerationTokens": 280,
+      "lastStopReason": "stop",
+      "reflectionFeedbackHistory": [],
+      "fabricatedInspectionClaimDetected": false,
+      "fabricatedActionCompletionDetected": false,
+      "timingBreakdown": {
+        "queueWaitMs": 0,
+        "orchestrationTotalMs": 40277,
+        "modelInferenceMs": 40203,
+        "toolExecutionMs": 42,
+        "reflectionRetries": 0,
+        "overallDeadlineMs": 180000,
+        "schedulerExpirationMs": 0
+      }
+    },
+    "destinationCoverage": [
+      {
+        "rawUrl": "https://bescom-meter-kyc.example.cc/pay",
+        "normalizedUrl": "https://bescom-meter-kyc.example.cc/pay",
+        "host": "bescom-meter-kyc.example.cc",
+        "pathAndQuery": "/pay",
+        "status": "INSPECTED_URL",
+        "inspectedByTools": [
+          "inspect_url"
+        ]
+      }
+    ],
+    "explanationGroundingAudit": {
+      "verified": true,
+      "strippedClaims": [],
+      "inspectedUrlCount": 1,
+      "observedUrlCount": 1,
+      "executedNavBlocks": 0,
+      "executedCommActions": []
+    }
+  },
+  "screenshots": [
+    "h2_01_assistant_initial.png",
+    "h2_02_tls_dialog_empty.png",
+    "h2_03_tls_dialog_v33_filled.png",
+    "h2_04_assistant_v33_connected.png",
+    "h2_05_assistant_query_submitted.png",
+    "h2_06_assistant_v33_result.png"
+  ]
+}

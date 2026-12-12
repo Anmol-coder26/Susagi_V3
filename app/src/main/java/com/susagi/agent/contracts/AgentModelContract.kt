@@ -608,6 +608,8 @@ object AgentResponseParser {
     )
     private val thinkBlockRegex = Regex("""<think>.*?</think>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val trailingCommaRegex = Regex(""",(\s*[}\]])""")
+    private val spuriousExplanationColonRegex = Regex("""("(?:user_explanation|clarification_question|abstain_reason)"\s*:\s*"[^"\\]*)"\s*:\s*"([^"\\]*"\s*[,}])""")
+    private val spuriousExplanationBareRegex = Regex("""("(?:user_explanation|clarification_question|abstain_reason)"\s*:\s*"[^"\\]*)"\s*:\s*([^"{}\[\]]+?)(\s*\})""")
     private val allowedProtectiveActions = setOf(
         "SHOW_WARNING", "WARN_USER", "HOLD_NAVIGATION", "BLOCK_NAVIGATION",
         "PAUSE_CALL", "RESUME_CALL", "END_CALL",
@@ -634,13 +636,39 @@ object AgentResponseParser {
     )
     private val dangerousShellRegex = Regex("""(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\|)""")
 
-    fun preprocessStructuralRepair(rawText: String): String {
+    fun preprocessStructuralRepair(rawText: String, allowEofBraceClosure: Boolean = false): String {
         val withoutThink = thinkBlockRegex.replace(rawText, "").trim()
-        return trailingCommaRegex.replace(withoutThink, "$1")
+        var repaired = trailingCommaRegex.replace(withoutThink, "$1")
+        repaired = spuriousExplanationColonRegex.replace(repaired, "$1: $2")
+        repaired = spuriousExplanationBareRegex.replace(repaired) { m -> "${m.groupValues[1]}: ${m.groupValues[2].trim()}\"${m.groupValues[3]}" }
+        if (allowEofBraceClosure &&
+            repaired.startsWith("{") &&
+            !repaired.endsWith("}") &&
+            "\"decision_type\"" in repaired &&
+            (repaired.endsWith("\"") || repaired.endsWith("]"))
+        ) {
+            var depth = 0
+            var inStr = false
+            var esc = false
+            for (ch in repaired) {
+                if (esc) { esc = false; continue }
+                if (ch == '\\' && inStr) { esc = true; continue }
+                if (ch == '"') { inStr = !inStr; continue }
+                if (!inStr) {
+                    if (ch == '{') depth++
+                    else if (ch == '}') depth--
+                }
+            }
+            // Only close an omitted final root brace when all strings are already terminated.
+            if (!inStr && depth == 1) {
+                repaired = "$repaired}"
+            }
+        }
+        return trailingCommaRegex.replace(repaired, "$1")
     }
 
     fun containsCompleteDecisionJson(rawText: String): Boolean {
-        val repaired = preprocessStructuralRepair(rawText)
+        val repaired = preprocessStructuralRepair(rawText, allowEofBraceClosure = false)
         return extractFirstBalancedJsonObject(repaired) != null
     }
 
@@ -700,7 +728,7 @@ object AgentResponseParser {
         allowedEvidenceIds: Set<String>? = null,
         strictActionAllowlist: Boolean = true
     ): Result<AgentDecision> {
-        val trimmed = preprocessStructuralRepair(rawText.trim())
+        val trimmed = preprocessStructuralRepair(rawText.trim(), allowEofBraceClosure = true)
         if (trimmed.isBlank()) return Result.failure(IllegalArgumentException("EMPTY_MODEL_OUTPUT"))
         if (trimmed.length > 12_000) return Result.failure(IllegalArgumentException("MODEL_OUTPUT_EXCEEDS_MAX_BYTES"))
 

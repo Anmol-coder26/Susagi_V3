@@ -472,11 +472,14 @@ def make_handler(runtime: InferenceRuntime) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SuSagi V3 Research-Mode Reference Inference Server")
+    parser = argparse.ArgumentParser(
+        description="LEGACY SuSagi V3 Reference Inference Server (use ai/inference/reference_inference_server.py for authoritative HTTPS+PINNING+SHA256 serving)"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
-    parser.add_argument("--adapter-dir", default="artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2")
+    parser.add_argument("--adapter-dir", default="artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011")
+    parser.add_argument("--expected-adapter-sha256", default="")
     parser.add_argument("--bearer-token", default=os.environ.get("SUSAGI_INFERENCE_TOKEN", ""))
     parser.add_argument("--allow-unauth-localhost", action="store_true")
     parser.add_argument("--tls-cert", default="")
@@ -494,9 +497,18 @@ def main() -> None:
         token = None if (args.allow_unauth_localhost and is_local and not args.bearer_token) else args.bearer_token
 
     adapter_path = (REPO_ROOT / args.adapter_dir) if args.adapter_dir and args.adapter_dir.lower() != "none" else None
+    print(
+        "[ref-inference][LEGACY-NOTE] ai/serving/reference_inference_server.py is kept only for /v1/agent/investigate smoke compatibility; "
+        "use ai/inference/reference_inference_server.py for authoritative Android TLS + SHA-256 serving.",
+        file=sys.stderr,
+        flush=True,
+    )
     runtime = InferenceRuntime(args.model_id, adapter_path, token, json_constrain=bool(args.json_constrain))
     print(f"[ref-inference] Loading {args.model_id} (adapter={adapter_path})...", flush=True)
     runtime.load()
+    exp_sha = str(args.expected_adapter_sha256 or "").strip().lower()
+    if exp_sha and str(runtime.adapter_sha256 or "").lower() != exp_sha:
+        raise SystemExit(f"Adapter SHA-256 mismatch: expected {exp_sha}, got {runtime.adapter_sha256}")
 
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(runtime))
     cert_file, key_file = args.tls_cert, args.tls_key
