@@ -95,7 +95,7 @@ class BhashiniSttClient(
                     CallDiagnostics.log("STT", "[$label] First transcript received: ${text.take(80)}")
                 }
                 CallDiagnostics.log("STT", "[$label] Transcript (isFinal=$isFinal): $text")
-                onTranscript(text, isFinal)
+                this@BhashiniSttClient.onTranscript.invoke(text, isFinal)
             }
 
             override fun onError(throwable: Throwable) {

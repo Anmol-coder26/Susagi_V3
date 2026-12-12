@@ -27,6 +27,7 @@ import com.susagi.policy.RtcMediaExecutionStatus
 import com.susagi.rtc.RtcProtectiveActionExecutor
 import com.susagi.rtc.RtcSdkMediaBackend
 import com.susagi.safety.Risk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -306,6 +307,116 @@ class LiveGuardianIntegrationDeviceTest : InstrumentationTestCase() {
             "D23_ART_DEMO malTools=${traceMal.toolCallsExecuted.map { it.toolId }} benignState=${traceBenign.destinationRecords.first().state} abstainStatus=${traceAbstain.completionStatus} callMemHints=${traceCall.memoryHintsInjectedCount} rtcOutcome=${traceCall.communicationExecutionOutcome?.rtcMediaStatus}"
         )
 
+        SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
+        SgiGuardianRuntime.releaseResources()
+    }
+
+    /**
+     * P1 Android ART acceptance: feeds real bundled 16kHz PCM audio (`whisper_fixtures/en_scam.wav`)
+     * into AudioFramePipeline -> DualSttController -> TranscriptMerger -> GuardianPipelineCoordinator
+     * -> SgiGuardianRuntime -> GuardianAgentOrchestrator on Android ART.
+     */
+    fun testP1ControlledAudioCallPipelineToSgiOnAndroidArt() = runBlocking {
+        val ctx = instrumentation.targetContext
+        SgiGuardianRuntime.releaseResources()
+        SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(VerifiedUserPreferences(realTimeCallProtectionEnabled = true))
+
+        val artClient = object : AgentModelClient {
+            override val capability = ModelCapability(
+                modelId = "qwen2.5-1.5b-qlora-v33-dir011-art-p1",
+                revision = "c9a85ffc",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 4096,
+                runtimeBackend = "art-controlled-p1",
+                isPretrainedOnly = false,
+                originClassification = ModelOriginClassification.REMOTE_REFERENCE,
+                isSpecializedModel = true
+            )
+            override fun currentStatus() = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val alreadyExtracted = request.previousToolResults.any { it.toolId == "extract_requested_action" }
+                val dec = if (!alreadyExtracted) {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.CALL_TOOL,
+                        toolCall = ToolCall("art-p1-1", "extract_requested_action", mapOf("text" to request.sanitizedObservation))
+                    )
+                } else {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("authority_impersonation", "coercion"),
+                        requestedActions = listOf("URGENT_TRANSFER_AND_SECRECY"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        proposedProtectiveAction = "PAUSE_CALL",
+                        userExplanation = "ART audio call investigation identified impersonation and transfer coercion."
+                    )
+                }
+                return AgentModelResponse(InferenceStatus.READY, dec, capability, """{"decision_type":"${dec.decisionType.name}"}""", generationStartedAtMs = now - 5, generationCompletedAtMs = now)
+            }
+        }
+        SgiGuardianRuntime.replaceModelClient(artClient)
+
+        val pcmReceived = mutableListOf<ByteArray>()
+        var artListener: com.susagi.stt.SttTransportListener? = null
+        val controlledTransport = object : com.susagi.stt.SttTransport {
+            override var isConnected: Boolean = false
+            override fun connect(url: String, authToken: String?, language: String, listener: com.susagi.stt.SttTransportListener) {
+                artListener = listener
+                isConnected = true
+                listener.onOpen()
+            }
+            override fun sendStart(language: String) {}
+            override fun sendAudio(data: ByteArray): Boolean {
+                pcmReceived += data
+                artListener?.onTranscript("This is Inspector Verma from Cyber Cell; transfer Rs 35000 right now and do not inform your family.", true)
+                return true
+            }
+            override fun close() {
+                isConnected = false
+                artListener = null
+            }
+        }
+
+        val coordinator = com.susagi.pipeline.GuardianPipelineCoordinator(
+            geminiApiKey = "",
+            bhashiniEndpoint = "https://art-controlled-p1.local/stt",
+            context = ctx,
+            initialEngineMode = com.susagi.stt.SttEngineMode.BHASHINI_ONLINE,
+            localSttTransport = object : com.susagi.stt.SttTransport {
+                override var isConnected: Boolean = false
+                override fun connect(url: String, authToken: String?, language: String, listener: com.susagi.stt.SttTransportListener) {
+                    isConnected = true
+                    listener.onOpen()
+                }
+                override fun sendStart(language: String) {}
+                override fun sendAudio(data: ByteArray) = true
+                override fun close() { isConnected = false }
+            },
+            remoteSttTransport = controlledTransport
+        )
+        val sess = coordinator.startVirtualAudioSession(participantConsentGranted = true)
+        assertNotNull(sess)
+
+        val wavBytes = ctx.assets.open("whisper_fixtures/en_scam.wav").use { it.readBytes() }
+        val pcmSlice = wavBytes.copyOfRange(44, minOf(wavBytes.size, 9644))
+        coordinator.feedVirtualAudioPcm(isLocal = false, pcmBytes = pcmSlice, sampleRate = 16000)
+
+        val deadline = System.currentTimeMillis() + 6_000L
+        var trace: com.susagi.agent.orchestration.AgentExecutionTrace? = null
+        while (System.currentTimeMillis() < deadline) {
+            trace = SgiGuardianRuntime.recentTraces.value.firstOrNull { it.observation.sessionId == sess }
+            if (trace != null) break
+            delay(50)
+        }
+        assertTrue("PCM audio must reach STT transport on ART", pcmReceived.isNotEmpty())
+        assertNotNull("SGI trace must complete from real audio on ART", trace)
+        assertEquals(Risk.HIGH, trace!!.canonicalAssessment.riskBand)
+        assertTrue(trace.toolCallsExecuted.any { it.toolId == "extract_requested_action" })
+        Log.i("SusagiLevelB", "P1_ART_AUDIO_CALL session=$sess tools=${trace.toolCallsExecuted.map { it.toolId }} risk=${trace.canonicalAssessment.riskBand}")
+
+        coordinator.stop()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
         SgiGuardianRuntime.releaseResources()
     }

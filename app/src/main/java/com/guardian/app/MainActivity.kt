@@ -88,6 +88,12 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(this, QrScannerActivity::class.java))
                     },
                     onPhoneProtectionToggle = { enabled ->
+                        val prefs = getSharedPreferences("guardian_prefs", MODE_PRIVATE)
+                        prefs.edit().putBoolean("call_protection_enabled", enabled).apply()
+                        val curPrefs = com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.getVerifiedPreferences()
+                        com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+                            curPrefs.copy(realTimeCallProtectionEnabled = enabled)
+                        )
                         if (enabled) {
                             protectionPermissionLauncher.launch(
                                 arrayOf(

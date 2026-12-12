@@ -94,6 +94,8 @@ class VoipCallActivity : ComponentActivity() {
                     onToggleSpeaker = { viewModel.toggleSpeakerphone() },
                     onSimulateScam = { viewModel.simulateScamCall() },
                     onStopSimulation = { viewModel.stopSimulation() },
+                    onDismissSgiWarning = { viewModel.dismissSgiWarning() },
+                    onAuthorizeSgiAction = { act -> viewModel.authorizeSgiProtectiveAction(act) },
                     onEndCall = {
                         endVoipCall()
                         finish()

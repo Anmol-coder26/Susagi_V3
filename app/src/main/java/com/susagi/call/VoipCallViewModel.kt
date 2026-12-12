@@ -53,7 +53,19 @@ data class VoipUiState(
     val callState: CallConnectionState = CallConnectionState.IDLE,
     val diagnosticReason: String? = null,
     val isSimulatedCall: Boolean = false,
-    val isTranscriptionActive: Boolean = false
+    val isTranscriptionActive: Boolean = false,
+    val sgiRiskBand: String? = null,
+    val sgiModelIdentity: String? = null,
+    val sgiToolsExecuted: List<String> = emptyList(),
+    val sgiExplanation: String? = null,
+    val sgiUncertainty: String? = null,
+    val sgiProposedAction: String? = null,
+    val sgiWarningDismissed: Boolean = false,
+    val immediateDeterministicWarning: String? = null,
+    val firstWarningLatencyMs: Long? = null,
+    val sgiAssessmentLatencyMs: Long? = null,
+    val audioToTranscriptLatencyMs: Long? = null,
+    val sgiActionReceipt: String? = null
 )
 
 data class BackendHealthStatus(
@@ -80,7 +92,9 @@ class VoipCallViewModel @JvmOverloads constructor(
     private val participantIdProvider: (() -> String)? = null,
     private val onJoinRtcChannel: ((channelName: String, token: String, uid: Int) -> Unit)? = null,
     private val onRenewRtcToken: ((String) -> Int)? = null,
-    private val customDispatcher: CoroutineDispatcher? = null
+    private val customDispatcher: CoroutineDispatcher? = null,
+    localSttTransport: com.susagi.stt.SttTransport? = null,
+    remoteSttTransport: com.susagi.stt.SttTransport? = null
 ) : AndroidViewModel(application) {
 
     private val vmScope: CoroutineScope = if (customDispatcher != null) {
@@ -95,7 +109,9 @@ class VoipCallViewModel @JvmOverloads constructor(
         geminiApiKey = geminiApiKey,
         bhashiniEndpointUrl = bhashiniEndpointUrl,
         bhashiniAuthToken = bhashiniAuthToken,
-        enableAiPipeline = enableAiPipeline
+        enableAiPipeline = enableAiPipeline,
+        localSttTransport = localSttTransport,
+        remoteSttTransport = remoteSttTransport
     )
 
     private val http = OkHttpClient.Builder()
@@ -521,6 +537,10 @@ class VoipCallViewModel @JvmOverloads constructor(
         vmScope.launch {
             manager.transcriptsFlow.collect { line ->
                 if (line.isFinal) {
+                    if (_uiState.value.audioToTranscriptLatencyMs == null && callAudioStartMs > 0L) {
+                        val elapsed = (line.timestampMs - callAudioStartMs).coerceAtLeast(0L)
+                        _uiState.update { it.copy(audioToTranscriptLatencyMs = elapsed) }
+                    }
                     rawTranscriptLines.add(line)
                     rebuildTranscriptUi()
                 }
@@ -581,6 +601,152 @@ class VoipCallViewModel @JvmOverloads constructor(
         vmScope.launch {
             manager.isSpeakerphone.collect { speaker ->
                 _uiState.update { it.copy(isSpeakerphone = speaker) }
+            }
+        }
+        vmScope.launch {
+            manager.currentPipelineCoordinator()?.immediateDeterministicWarning?.collect { warn ->
+                if (warn != null && _uiState.value.isCallActive) {
+                    val latency = if (callAudioStartMs > 0L) (warn.observedAtMs - callAudioStartMs).coerceAtLeast(0L) else 0L
+                    _uiState.update { cur ->
+                        cur.copy(
+                            immediateDeterministicWarning = "${warn.severity} (${warn.riskScore}/100): ${warn.reason}",
+                            firstWarningLatencyMs = cur.firstWarningLatencyMs ?: latency,
+                            sgiWarningDismissed = false
+                        )
+                    }
+                }
+            }
+        }
+        vmScope.launch {
+            com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collect { traces ->
+                val activeSess = manager.currentCallSessionId() ?: return@collect
+                if (!_uiState.value.isCallActive || _uiState.value.isSimulatedCall) return@collect
+                val latest = traces.firstOrNull { it.observation.sessionId == activeSess } ?: return@collect
+                val tools = latest.toolCallsExecuted.map { it.toolId }
+                val sigKey = "${latest.canonicalAssessment.riskBand.name}|${tools.joinToString(",")}|${latest.finalExplanation}"
+                if (sigKey == lastRenderedSgiDigest) return@collect
+                lastRenderedSgiDigest = sigKey
+
+                val nowMs = System.currentTimeMillis()
+                val latency = if (callAudioStartMs > 0L) (nowMs - callAudioStartMs).coerceAtLeast(0L)
+                    else (latest.inferenceTelemetry?.timingBreakdown?.orchestrationTotalMs ?: 0L)
+                val modelId = latest.inferenceTelemetry?.modelArtifactId ?: latest.aiModelUsed
+                val uncert = latest.canonicalAssessment.uncertainty.takeIf { it.isNotBlank() }
+                val prop = latest.canonicalAssessment.recommendedProtectiveAction.name
+                val riskBandName = latest.canonicalAssessment.riskBand.name
+                val sgiScoreFloor = when (latest.canonicalAssessment.riskBand) {
+                    com.susagi.safety.Risk.HIGH -> maxOf(_uiState.value.riskScore, 85)
+                    com.susagi.safety.Risk.REVIEW -> maxOf(_uiState.value.riskScore, 55)
+                    com.susagi.safety.Risk.UNKNOWN -> maxOf(_uiState.value.riskScore, 30)
+                    com.susagi.safety.Risk.LOW -> _uiState.value.riskScore
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        riskScore = sgiScoreFloor,
+                        sgiRiskBand = riskBandName,
+                        sgiModelIdentity = modelId,
+                        sgiToolsExecuted = tools,
+                        sgiExplanation = latest.finalExplanation,
+                        sgiUncertainty = uncert,
+                        sgiProposedAction = prop,
+                        sgiAssessmentLatencyMs = cur.sgiAssessmentLatencyMs ?: latency,
+                        firstWarningLatencyMs = cur.firstWarningLatencyMs ?: if (latest.canonicalAssessment.riskBand in setOf(com.susagi.safety.Risk.HIGH, com.susagi.safety.Risk.REVIEW)) latency else null,
+                        sgiWarningDismissed = false
+                    )
+                }
+            }
+        }
+    }
+
+    @Volatile private var callAudioStartMs: Long = 0L
+    @Volatile private var lastRenderedSgiDigest: String = ""
+
+    fun startControlledAudioSession(channelName: String = "virtual_audio_room", participantConsentGranted: Boolean = true): String? {
+        callAudioStartMs = System.currentTimeMillis()
+        lastRenderedSgiDigest = ""
+        val sess = manager.currentPipelineCoordinator()?.startVirtualAudioSession(participantConsentGranted) ?: return null
+        _uiState.update {
+            it.copy(
+                isCallActive = true,
+                channelName = channelName,
+                callState = CallConnectionState.AUDIO_ACTIVE,
+                isTranscriptionActive = true,
+                isSimulatedCall = false,
+                sgiWarningDismissed = false,
+                immediateDeterministicWarning = null,
+                sgiRiskBand = null,
+                sgiExplanation = null,
+                sgiActionReceipt = null
+            )
+        }
+        return sess
+    }
+
+    fun feedControlledAudioPcm(isLocal: Boolean, pcmBytes: ByteArray, sampleRate: Int = 16000) {
+        if (callAudioStartMs == 0L) callAudioStartMs = System.currentTimeMillis()
+        manager.currentPipelineCoordinator()?.feedVirtualAudioPcm(isLocal, pcmBytes, sampleRate)
+    }
+
+    fun dismissSgiWarning() {
+        _uiState.update { it.copy(sgiWarningDismissed = true) }
+    }
+
+    fun authorizeSgiProtectiveAction(actionType: com.susagi.policy.CommunicationActionType) {
+        val sess = manager.currentCallSessionId() ?: "active-call"
+        vmScope.launch(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            val expMs = nowMs + 60_000L
+            val idempKey = "$sess:${actionType.name}:${nowMs / 1000}"
+            val baseAuth = com.susagi.agent.orchestration.SgiGuardianRuntime.resolveTrustedAuthorization(
+                context = getApplication(),
+                sessionId = sess,
+                isCallObservation = true,
+                explicitSubmissionByUser = true
+            ).copy(
+                explicitOwnerConsent = true,
+                userConfirmedAction = true,
+                sessionActive = true,
+                protectionSettingEnabled = true,
+                pauseInAppCallAllowed = actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL,
+                strictTerminationOptIn = actionType == com.susagi.policy.CommunicationActionType.END_CALL
+            )
+            val centralAuth = com.susagi.agent.policy.CentralProtectiveActionPolicy().authorize(
+                com.susagi.agent.policy.CentralActionRequest(
+                    requestId = "req-$nowMs",
+                    incidentId = sess,
+                    sessionId = sess,
+                    actionType = when (actionType) {
+                        com.susagi.policy.CommunicationActionType.PAUSE_CALL -> com.susagi.agent.policy.CentralActionType.PAUSE_CALL
+                        com.susagi.policy.CommunicationActionType.END_CALL -> com.susagi.agent.policy.CentralActionType.END_CALL
+                        else -> com.susagi.agent.policy.CentralActionType.SEND_TRUSTED_ALERT
+                    },
+                    evidenceIds = listOf("user-confirmed-call-action"),
+                    destinationOrRecipientRef = sess,
+                    riskBand = com.susagi.safety.Risk.HIGH,
+                    authorizationContext = baseAuth,
+                    expiresAtMs = expMs,
+                    idempotencyKey = idempKey
+                )
+            )
+            val outcome = com.susagi.agent.orchestration.SgiGuardianRuntime.getCommunicationGateway().executeAuthorizedAction(
+                com.susagi.policy.CommunicationExecutionRequest(
+                    actionId = "act-$nowMs",
+                    incidentId = sess,
+                    sessionId = sess,
+                    actionType = actionType,
+                    authorizationBinding = centralAuth,
+                    evidenceReferences = listOf("user-confirmed-call-action"),
+                    expiryMs = expMs,
+                    idempotencyKey = idempKey,
+                    redactedSummary = _uiState.value.sgiExplanation?.take(160).orEmpty(),
+                    recipientOrRoomRef = _uiState.value.channelName.ifBlank { sess }
+                )
+            )
+            _uiState.update { cur ->
+                cur.copy(
+                    sgiActionReceipt = "${outcome.actionType.name} -> rtc=${outcome.rtcMediaStatus.name}, sms=${outcome.smsDeliveryState.name}" +
+                        (outcome.failureReason?.let { " ($it)" } ?: "")
+                )
             }
         }
     }

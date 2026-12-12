@@ -21,6 +21,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+data class ImmediateCallWarning(
+    val riskScore: Int,
+    val severity: String,
+    val threatType: String,
+    val reason: String,
+    val observedAtMs: Long = System.currentTimeMillis()
+)
+
 enum class PipelineState {
     IDLE,
     INITIALIZING,
@@ -44,7 +52,9 @@ class GuardianPipelineCoordinator(
     private val bhashiniToken: String? = null,
     private var initialLanguage: String = "hi",
     private val context: Context? = null,
-    initialEngineMode: SttEngineMode = SttEngineMode.BHASHINI_ONLINE
+    initialEngineMode: SttEngineMode = SttEngineMode.BHASHINI_ONLINE,
+    localSttTransport: com.susagi.stt.SttTransport? = null,
+    remoteSttTransport: com.susagi.stt.SttTransport? = null
 ) {
     private val _pipelineState = MutableStateFlow(PipelineState.IDLE)
     val pipelineState: StateFlow<PipelineState> = _pipelineState.asStateFlow()
@@ -61,6 +71,11 @@ class GuardianPipelineCoordinator(
     private val _isProtectionActivelyReceivingAudio = MutableStateFlow(false)
     val isProtectionActivelyReceivingAudio: StateFlow<Boolean> = _isProtectionActivelyReceivingAudio.asStateFlow()
 
+    private val _immediateDeterministicWarning = MutableStateFlow<ImmediateCallWarning?>(null)
+    val immediateDeterministicWarning: StateFlow<ImmediateCallWarning?> = _immediateDeterministicWarning.asStateFlow()
+
+    private val escalatedSegmentsInSession = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     val merger = TranscriptMerger()
     private val geminiClient = GeminiRoleClient(apiKey = geminiApiKey)
     val threatEngine = com.susagi.intelligence.UnifiedThreatEngine()
@@ -71,6 +86,8 @@ class GuardianPipelineCoordinator(
         endpointUrl = bhashiniEndpoint,
         authToken = bhashiniToken,
         merger = merger,
+        localTransport = localSttTransport,
+        remoteTransport = remoteSttTransport,
         context = context,
         initialEngineMode = initialEngineMode
     )
@@ -110,17 +127,57 @@ class GuardianPipelineCoordinator(
             merger.transcriptUpdates.collect { line ->
                 val session = activeSessionId
                 if (session != 0L && _pipelineState.value == PipelineState.RUNNING && line.isFinal) {
-                    val windowLines = merger.getRecentTranscriptWindow(windowMs = 45_000L)
-                        .lines()
-                        .filter { it.isNotBlank() }
-                    com.susagi.agent.orchestration.SgiGuardianRuntime.submitTranscriptEvent(
-                        context = context,
-                        sessionId = "call-$session",
-                        speaker = line.source.name,
-                        utterance = line.text,
-                        language = initialLanguage,
-                        recentWindow = windowLines
+                    val callSessId = "call-$session"
+                    val windowText = merger.getRecentTranscriptWindow(windowMs = 60_000L)
+                    val windowLines = windowText.lines().filter { it.isNotBlank() }
+
+                    // Fast independent deterministic warning floor (<10ms, never blocks slow LLM)
+                    val detRes = threatEngine.analyzeCallTranscript(windowText.ifBlank { line.text })
+                    val detRisk = when {
+                        detRes.riskScore >= 70 -> com.susagi.safety.Risk.HIGH
+                        detRes.riskScore >= 35 -> com.susagi.safety.Risk.REVIEW
+                        else -> com.susagi.safety.Risk.LOW
+                    }
+                    if (detRes.riskScore >= 40) {
+                        val reason = detRes.detectedTactics.firstOrNull()
+                            ?: detRes.explanation.ifBlank { detRes.threatType }
+                        val prev = _immediateDeterministicWarning.value
+                        if (prev == null || detRes.riskScore > prev.riskScore || reason != prev.reason) {
+                            _immediateDeterministicWarning.value = ImmediateCallWarning(
+                                riskScore = detRes.riskScore,
+                                severity = detRes.severity,
+                                threatType = detRes.threatType,
+                                reason = reason
+                            )
+                        }
+                    }
+
+                    // Always append turn to session memory so gradual multi-turn escalation (Scenario C) preserves history
+                    com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.appendSessionTurn(
+                        com.susagi.agent.memory.SessionTurnMemory(
+                            sessionId = callSessId,
+                            speaker = line.source.name,
+                            redactedUtterance = line.text,
+                            timestampMs = line.timestampMs,
+                            observedRiskBand = detRisk.name
+                        )
                     )
+
+                    // Risk-aware segment gating: skip trivial greetings/noise & duplicate fragments
+                    val normKey = "${line.source.name}:${line.text.trim().lowercase()}"
+                    val wordCount = line.text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
+                    val isMeaningfulSegment = wordCount >= 4 || detRes.riskScore >= 35 || line.text.length >= 24
+                    if (isMeaningfulSegment && escalatedSegmentsInSession.add(normKey)) {
+                        com.susagi.agent.orchestration.SgiGuardianRuntime.submitTranscriptEvent(
+                            context = context,
+                            sessionId = callSessId,
+                            speaker = line.source.name,
+                            utterance = line.text,
+                            language = initialLanguage,
+                            recentWindow = windowLines,
+                            observedRisk = detRisk
+                        )
+                    }
                 }
             }
         }
@@ -253,6 +310,32 @@ class GuardianPipelineCoordinator(
         return true
     }
 
+    /**
+     * Starts a controlled virtual-audio pipeline session without requiring live Agora RTC credentials.
+     * Routes PCM audio chunks through the exact same [AudioFramePipeline] -> [DualSttController] -> [SgiGuardianRuntime] flow.
+     */
+    fun startVirtualAudioSession(participantConsentGranted: Boolean = true): String? {
+        if (!attachWithCustomRegistrar { 0 }) return null
+        val sess = currentCallSessionId() ?: return null
+        com.susagi.agent.orchestration.SgiGuardianRuntime.registerCallSession(
+            sessionId = sess,
+            participantConsentGranted = participantConsentGranted
+        )
+        return sess
+    }
+
+    /**
+     * Feeds raw 16kHz PCM audio bytes into the controlled virtual call pipeline ([AudioFramePipeline]).
+     */
+    fun feedVirtualAudioPcm(isLocal: Boolean, pcmBytes: ByteArray, sampleRate: Int = 16000) {
+        if (activeSessionId == 0L || _pipelineState.value != PipelineState.RUNNING || pcmBytes.isEmpty()) return
+        if (isLocal) {
+            localPipeline.onRawPcm(pcmBytes, 0, pcmBytes.size, sampleRate, 1)
+        } else {
+            remotePipeline.onRawPcm(pcmBytes, 0, pcmBytes.size, sampleRate, 1)
+        }
+    }
+
     fun setLanguage(language: String) {
         this.initialLanguage = language
         dualStt.setLanguage(language)
@@ -293,6 +376,8 @@ class GuardianPipelineCoordinator(
         dualStt.close()
         riskEngine.stop()
         merger.clear()
+        escalatedSegmentsInSession.clear()
+        _immediateDeterministicWarning.value = null
 
         _pipelineState.value = PipelineState.IDLE
         CallDiagnostics.log("PIPELINE", "Guardian Pipeline stopped cleanly (IDLE)")

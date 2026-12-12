@@ -551,36 +551,37 @@ class SecurityToolRegistry(
 
             "extract_requested_action" -> {
                 val text = call.arguments["text"].orEmpty()
-                val lower = text.lowercase(Locale.ROOT)
                 val resp = router.execute(SecurityToolName.ANALYZE_MESSAGE, text)
                 val assess = resp.canonicalAssessment!!
-                val status = riskToToolStatus(assess.riskBand)
-                val targetArtifact = when {
-                    listOf("anydesk", "teamviewer", "quicksupport").any { it in lower } -> "REMOTE_ACCESS_APP"
-                    ".apk" in lower -> "APK_SIDELOAD"
-                    listOf("otp", "ओटीपी").any { it in lower } -> "OTP"
-                    listOf("upi pin", "enter pin", "पिन").any { it in lower } -> "UPI_PIN"
-                    listOf("pan card", "re-verify pan", "aadhaar", "kyc").any { it in lower } -> "PAN_OR_KYC"
-                    listOf("escrow", "transfer", "deposit").any { it in lower } -> "ESCROW_TRANSFER"
-                    else -> "NONE"
-                }
+                val sig = detectCoercionSignals(text, assess)
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
                     succeeded = true,
-                    status = status,
-                    observedRiskBand = assess.riskBand,
+                    status = sig.status,
+                    observedRiskBand = sig.effectiveRisk,
                     facts = mapOf(
                         "claimedIdentity" to assess.claimedIdentity,
                         "requestedAction" to assess.requestedAction,
-                        "targetArtifact" to targetArtifact,
-                        "urgencyDetected" to listOf("urgent", "immediately", "quickly", "asap", "right now", "tonight", "2 hours", "turant", "jaldi", "abhi", "तुरंत", "जल्दी", "अभी").any { it in lower }.toString(),
-                        "secrecyDetected" to listOf("do not tell", "keep secret", "mat batana", "फोन मत काटना").any { it in lower }.toString(),
+                        "targetArtifact" to sig.targetArtifact,
+                        "authorityDetected" to sig.authorityDetected.toString(),
+                        "financialDemand" to sig.financialDemand.toString(),
+                        "urgencyDetected" to sig.urgencyDetected.toString(),
+                        "secrecyDetected" to sig.secrecyDetected.toString(),
                         "threatCategory" to assess.threatCategory,
                         "fixtureMode" to fixtureMode
                     ),
                     limitations = listOf("Actor identity claim parsed from untrusted text is unverified offline."),
-                    registeredEvidence = listOf(regFromAssessment(status, "Identity='${assess.claimedIdentity}', Action='${assess.requestedAction}', Target='$targetArtifact'", assess))
+                    registeredEvidence = listOf(
+                        reg(
+                            status = sig.status,
+                            desc = "Identity='${assess.claimedIdentity}', Action='${assess.requestedAction}', Target='${sig.targetArtifact}', Signals=${sig.signalCount}",
+                            relevance = sig.relevance,
+                            risk = sig.effectiveRisk,
+                            category = assess.threatCategory,
+                            corroborated = assess.detectedEvidence.size >= 2 || sig.signalCount >= 3
+                        )
+                    )
                 )
             }
 
@@ -701,8 +702,9 @@ class SecurityToolRegistry(
                 val sufficient = words.size >= 6 && !transcript.contains("...")
                 val resp = router.execute(SecurityToolName.ANALYZE_MESSAGE, transcript)
                 val assess = resp.canonicalAssessment!!
-                val effectiveRisk = if (!sufficient) Risk.UNKNOWN else assess.riskBand
-                val status = if (!sufficient) ToolResultStatus.UNKNOWN_INFORMATION else riskToToolStatus(assess.riskBand)
+                val sig = detectCoercionSignals(transcript, assess)
+                val effectiveRisk = if (!sufficient) Risk.UNKNOWN else sig.effectiveRisk
+                val status = if (!sufficient) ToolResultStatus.UNKNOWN_INFORMATION else sig.status
                 ToolResult(
                     callId = call.callId,
                     toolId = call.toolId,
@@ -714,17 +716,21 @@ class SecurityToolRegistry(
                         "sufficientContext" to sufficient.toString(),
                         "speakerTagPresent" to (transcript.contains("[REMOTE]") || transcript.contains("[LOCAL]")).toString(),
                         "riskBand" to effectiveRisk.name,
+                        "authorityDetected" to sig.authorityDetected.toString(),
+                        "financialDemand" to sig.financialDemand.toString(),
+                        "urgencyDetected" to sig.urgencyDetected.toString(),
+                        "secrecyDetected" to sig.secrecyDetected.toString(),
                         "fixtureMode" to fixtureMode
                     ),
                     limitations = if (!sufficient) listOf("Transcript too short or truncated; abstain from high-impact action.") else assess.inspectionLimitations,
                     registeredEvidence = listOf(
                         reg(
                             status = status,
-                            desc = "Transcript analysis (${words.size} words, sufficient=$sufficient)",
-                            relevance = if (!sufficient) ThreatRelevance.UNCERTAIN else riskToThreatRelevance(assess.riskBand),
+                            desc = "Transcript analysis (${words.size} words, sufficient=$sufficient, signals=${sig.signalCount})",
+                            relevance = if (!sufficient) ThreatRelevance.UNCERTAIN else sig.relevance,
                             risk = effectiveRisk,
                             category = assess.threatCategory,
-                            corroborated = sufficient && assess.detectedEvidence.size >= 2
+                            corroborated = sufficient && (assess.detectedEvidence.size >= 2 || sig.signalCount >= 3)
                         )
                     )
                 )
@@ -740,6 +746,70 @@ class SecurityToolRegistry(
                 error = "UNHANDLED_TOOL:${call.toolId}"
             )
         }
+    }
+
+    private data class CoercionSignals(
+        val targetArtifact: String,
+        val authorityDetected: Boolean,
+        val financialDemand: Boolean,
+        val urgencyDetected: Boolean,
+        val secrecyDetected: Boolean,
+        val signalCount: Int,
+        val effectiveRisk: Risk,
+        val status: ToolResultStatus,
+        val relevance: ThreatRelevance
+    )
+
+    private fun detectCoercionSignals(text: String, assess: CanonicalSecurityAssessment): CoercionSignals {
+        val lower = text.lowercase(Locale.ROOT)
+        val targetArtifact = when {
+            listOf("anydesk", "teamviewer", "quicksupport").any { it in lower } -> "REMOTE_ACCESS_APP"
+            ".apk" in lower -> "APK_SIDELOAD"
+            listOf("otp", "ओटीपी").any { it in lower } -> "OTP"
+            listOf("upi pin", "enter pin", "पिन").any { it in lower } -> "UPI_PIN"
+            listOf("pan card", "re-verify pan", "aadhaar", "kyc").any { it in lower } -> "PAN_OR_KYC"
+            listOf("escrow", "transfer", "deposit").any { it in lower } -> "ESCROW_TRANSFER"
+            else -> "NONE"
+        }
+        val authorityDetected = (assess.claimedIdentity.isNotBlank() && assess.claimedIdentity != "NONE") ||
+            listOf("inspector", "cyber cell", "police", "cbi", "crime branch", "customs", "rbi", "income tax", "trai")
+                .any { it in lower }
+        val financialDemand = targetArtifact != "NONE" ||
+            listOf("pay the", "pay ", "verification fee", "rs ", "rupees", "inr", "upi fee", "wire")
+                .any { it in lower }
+        val urgencyDetected = listOf(
+            "urgent", "immediately", "quickly", "asap", "right now", "tonight", "2 hours",
+            "turant", "jaldi", "abhi", "तुरंत", "जल्दी", "अभी"
+        ).any { it in lower }
+        val secrecyDetected = listOf(
+            "do not tell", "don't tell", "do not inform", "don't inform", "keep secret",
+            "do not share with family", "mat batana", "फोन मत काटना"
+        ).any { it in lower }
+        val isEducational = com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(text)
+        val signalCount = if (isEducational) 0 else listOf(authorityDetected, financialDemand, urgencyDetected, secrecyDetected).count { it }
+        val effectiveRisk = when {
+            assess.riskBand == Risk.HIGH -> Risk.HIGH
+            signalCount >= 3 -> Risk.HIGH
+            assess.riskBand == Risk.REVIEW || signalCount >= 2 || (financialDemand && urgencyDetected) -> Risk.REVIEW
+            else -> assess.riskBand
+        }
+        val status = when (effectiveRisk) {
+            Risk.HIGH, Risk.REVIEW -> ToolResultStatus.SUSPICIOUS_INDICATOR
+            Risk.UNKNOWN -> ToolResultStatus.UNKNOWN_INFORMATION
+            Risk.LOW -> ToolResultStatus.CONFIRMED_OBSERVATION
+        }
+        val relevance = riskToThreatRelevance(effectiveRisk)
+        return CoercionSignals(
+            targetArtifact = targetArtifact,
+            authorityDetected = authorityDetected,
+            financialDemand = financialDemand,
+            urgencyDetected = urgencyDetected,
+            secrecyDetected = secrecyDetected,
+            signalCount = signalCount,
+            effectiveRisk = effectiveRisk,
+            status = status,
+            relevance = relevance
+        )
     }
 
     private fun extractRedirectDestinations(uri: URI): List<String> {

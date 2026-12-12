@@ -247,6 +247,13 @@ fun GuardianApp(
                             if (type == SettingType.All || type == SettingType.Messages) {
                                 prefs.edit().putBoolean("message_protection_enabled", enabled).apply()
                             }
+                            if (type == SettingType.All || type == SettingType.Phone) {
+                                prefs.edit().putBoolean("call_protection_enabled", enabled).apply()
+                                val curPrefs = com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.getVerifiedPreferences()
+                                com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+                                    curPrefs.copy(realTimeCallProtectionEnabled = enabled)
+                                )
+                            }
                             state = when (type) {
                                 SettingType.All -> state.copy(
                                     protectionEnabled = enabled,

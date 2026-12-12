@@ -90,17 +90,35 @@ class VoiceCallManager(
     private val bhashiniEndpointUrl: String = "",
     private val bhashiniAuthToken: String? = null,
     private var sttLanguage: String = "hi",
-    val enableAiPipeline: Boolean = false
+    val enableAiPipeline: Boolean = false,
+    localSttTransport: com.susagi.stt.SttTransport? = null,
+    remoteSttTransport: com.susagi.stt.SttTransport? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val pipelineCoordinator by lazy {
+        val whisperProvisioned = runCatching {
+            com.susagi.stt.whisper.WhisperModelManager(context).isReady()
+        }.getOrDefault(false)
+        val preferredSttMode = runCatching {
+            context.getSharedPreferences("guardian_prefs", Context.MODE_PRIVATE)
+                .getString("preferred_stt_mode", null)
+                ?.let { runCatching { SttEngineMode.valueOf(it) }.getOrNull() }
+        }.getOrNull()
+        val resolvedMode = preferredSttMode ?: if (whisperProvisioned) {
+            SttEngineMode.AUTO_HYBRID
+        } else {
+            SttEngineMode.BHASHINI_ONLINE
+        }
         GuardianPipelineCoordinator(
             geminiApiKey = geminiApiKey,
             bhashiniEndpoint = bhashiniEndpointUrl,
             bhashiniToken = bhashiniAuthToken,
             initialLanguage = sttLanguage,
-            context = context
+            context = context,
+            initialEngineMode = resolvedMode,
+            localSttTransport = localSttTransport,
+            remoteSttTransport = remoteSttTransport
         )
     }
 
@@ -206,6 +224,8 @@ class VoiceCallManager(
 
     fun currentLocalUid(): Int = activeRtcUid
     fun currentChannelName(): String = activeChannelName
+    fun currentPipelineCoordinator(): GuardianPipelineCoordinator? = if (enableAiPipeline) pipelineCoordinator else null
+    fun currentCallSessionId(): String? = if (enableAiPipeline) pipelineCoordinator.currentCallSessionId() else null
     fun isLocalAudioPublished(): Boolean = localAudioPublishedFlag
     fun isRemoteAudioReceiving(): Boolean = remoteAudioReceivingFlag
 

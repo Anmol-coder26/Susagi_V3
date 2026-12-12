@@ -1498,16 +1498,49 @@ class GuardianAgentOrchestrator(
         val hasVerifiedHighToolEvidence = registeredEvidence.any {
             it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR
         }
+        val exactBenignCategories = setOf("safe", "legitimate", "none", "unknown", "uncertain", "no_threat", "informational", "informational_only")
+        val modelNonBenignCategories = verifiedModelDec?.threatCategories
+            ?.map { it.trim().lowercase(Locale.ROOT) }
+            ?.filter { cat ->
+                cat.isNotBlank() &&
+                    !cat.startsWith("benign") &&
+                    !cat.startsWith("safe") &&
+                    !cat.startsWith("legitimate") &&
+                    cat !in exactBenignCategories
+            }
+            .orEmpty()
+        val highProtectiveProposals = setOf(
+            "BLOCK_NAVIGATION", "PAUSE_CALL", "END_CALL", "SEND_TRUSTED_ALERT", "PLACE_TRUSTED_CONTACT_CALL"
+        )
+        val reviewProtectiveProposals = setOf("WARN_USER", "SHOW_WARNING")
+        val modelIdentifiedThreat = verifiedModelDec != null &&
+            completionStatus == LoopCompletionStatus.COMPLETED &&
+            !injection.detectedInjectionAttempt &&
+            registeredEvidence.isNotEmpty() &&
+            (modelNonBenignCategories.isNotEmpty() ||
+                verifiedModelDec.proposedProtectiveAction in (highProtectiveProposals + reviewProtectiveProposals))
+        val modelHighSeverityFinding = modelIdentifiedThreat && (
+            verifiedModelDec!!.proposedProtectiveAction in highProtectiveProposals ||
+                modelNonBenignCategories.any { cat ->
+                    listOf("impersonat", "scam", "fraud", "phish", "extort", "coercion", "arrest", "credential", "malware")
+                        .any { stem -> stem in cat }
+                }
+            )
         var modelInfluenced = false
         val topAssessment = when {
             baseTopAssessment.riskBand != Risk.HIGH &&
-                (highDestAssessment != null || (hasVerifiedHighToolEvidence && verifiedModelDec != null && (verifiedModelDec.threatCategories.isNotEmpty() || verifiedModelDec.proposedProtectiveAction in setOf("BLOCK_NAVIGATION", "PAUSE_CALL", "WARN_USER", "SHOW_WARNING")))) -> {
+                (highDestAssessment != null ||
+                    (hasVerifiedHighToolEvidence && verifiedModelDec != null &&
+                        (verifiedModelDec.threatCategories.isNotEmpty() ||
+                            verifiedModelDec.proposedProtectiveAction in (highProtectiveProposals + reviewProtectiveProposals))) ||
+                    modelHighSeverityFinding) -> {
                 modelInfluenced = true
                 val modelCat = verifiedModelDec?.threatCategories?.firstOrNull()?.uppercase(Locale.ROOT)
                 val mergedEvidence = (
                     baseTopAssessment.detectedEvidence +
                         (highDestAssessment?.detectedEvidence ?: emptyList()) +
-                        registeredEvidence.filter { it.observedRisk == Risk.HIGH }.map { it.description }
+                        registeredEvidence.filter { it.observedRisk == Risk.HIGH }.map { it.description } +
+                        verifiedModelDec?.requestedActions.orEmpty()
                     ).distinct()
                 val resolvedCat = modelCat ?: highDestAssessment?.threatCategory ?: "VERIFIED_AGENTIC_THREAT"
                 val receiptFallbackEn = "Verified threat finding ($resolvedCat): ${
@@ -1525,6 +1558,28 @@ class GuardianAgentOrchestrator(
                     inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
                     recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
                     navigationOutcome = NavigationOutcome.BLOCKED,
+                    explanationSource = modelLabel,
+                    explanationEn = groundedExplanationEn
+                )
+            }
+            baseTopAssessment.riskBand == Risk.LOW && modelIdentifiedThreat -> {
+                modelInfluenced = true
+                val modelCat = verifiedModelDec!!.threatCategories.firstOrNull()?.uppercase(Locale.ROOT) ?: "SUSPICIOUS_INTERACTION"
+                val mergedEvidence = (baseTopAssessment.detectedEvidence + verifiedModelDec.requestedActions).distinct()
+                val receiptFallbackEn = "Agentic review warning ($modelCat): ${
+                    mergedEvidence.take(2).joinToString("; ").ifBlank { "suspicious interaction indicators" }
+                }."
+                val groundedExplanationEn = if (preCommGroundingAudit.verified) {
+                    verifiedModelDec.userExplanation.takeIf { it.isNotBlank() } ?: receiptFallbackEn
+                } else {
+                    receiptFallbackEn
+                }
+                baseTopAssessment.copy(
+                    riskBand = Risk.REVIEW,
+                    threatCategory = modelCat,
+                    detectedEvidence = mergedEvidence,
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec.uncertainties).distinct(),
+                    recommendedProtectiveAction = ProtectiveActionRecommendation.CONFIRM_INDEPENDENTLY,
                     explanationSource = modelLabel,
                     explanationEn = groundedExplanationEn
                 )

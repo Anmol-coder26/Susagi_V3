@@ -64,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,6 +126,8 @@ fun VoipCallScreen(
     onToggleSpeaker: () -> Unit = {},
     onSimulateScam: () -> Unit = {},
     onStopSimulation: () -> Unit = {},
+    onDismissSgiWarning: () -> Unit = {},
+    onAuthorizeSgiAction: (com.susagi.policy.CommunicationActionType) -> Unit = {},
     onEndCall: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -464,6 +467,100 @@ fun VoipCallScreen(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==========================================
+            // REAL-TIME AGENTIC CALL GUARDIAN CARD (P1)
+            // ==========================================
+            if (!uiState.sgiWarningDismissed &&
+                (uiState.immediateDeterministicWarning != null || !uiState.sgiExplanation.isNullOrBlank())
+            ) {
+                val isHigh = uiState.sgiRiskBand == "HIGH" || uiState.riskScore >= 75
+                val cardBorder = if (isHigh) GxDanger else GxWarning
+                val cardBg = if (isHigh) GxDangerSoft else GxWarningSoft
+                Surface(
+                    color = cardBg,
+                    shape = GxShapeSm,
+                    border = BorderStroke(1.dp, cardBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "GUARDIAN CALL INTELLIGENCE • ${uiState.sgiRiskBand ?: "SCREENING"}",
+                                color = cardBorder,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(onClick = onDismissSgiWarning, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                Text("Dismiss", fontSize = 11.sp, color = GxTextMid)
+                            }
+                        }
+                        uiState.immediateDeterministicWarning?.let { det ->
+                            Text(
+                                text = "Immediate Warning (${uiState.firstWarningLatencyMs ?: 0}ms): $det",
+                                color = GxTextHi,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        uiState.sgiModelIdentity?.let { mid ->
+                            Text(
+                                text = "Model: $mid | Tools: ${uiState.sgiToolsExecuted.ifEmpty { listOf("none") }.joinToString()} | ${uiState.sgiAssessmentLatencyMs ?: 0}ms",
+                                color = GxTextMid,
+                                fontSize = 10.sp
+                            )
+                        }
+                        uiState.sgiExplanation?.let { exp ->
+                            Text(
+                                text = exp,
+                                color = GxTextHi,
+                                fontSize = 11.sp,
+                                maxLines = 4
+                            )
+                        }
+                        uiState.sgiUncertainty?.let { unc ->
+                            Text(
+                                text = "Uncertainty: $unc",
+                                color = GxTextMid,
+                                fontSize = 10.sp
+                            )
+                        }
+                        uiState.sgiActionReceipt?.let { rec ->
+                            Text(
+                                text = "Action Receipt: $rec",
+                                color = GxSafe,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (uiState.sgiRiskBand in setOf("HIGH", "REVIEW", "UNKNOWN")) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.PAUSE_CALL) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Pause Call", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("End Call", fontSize = 11.sp, color = GxDanger)
+                                }
                             }
                         }
                     }
