@@ -30,6 +30,31 @@ class FamilyAlertDetailActivity : ComponentActivity() {
         var callerNumber by mutableStateOf(intent.getStringExtra("caller_number") ?: "Unknown")
         var transcriptSummary by mutableStateOf(intent.getStringExtra("transcript_summary") ?: "")
         var alertType by mutableStateOf(intent.getStringExtra("alert_type") ?: "scam_detected")
+        var incidentId by mutableStateOf(intent.getStringExtra("incident_id") ?: "")
+        var sessionId by mutableStateOf(intent.getStringExtra("session_id") ?: "family-safety-session")
+        var evidenceItems by mutableStateOf(intent.getStringArrayListExtra("evidence_items")?.toList().orEmpty())
+        var correlatedHints by mutableStateOf(intent.getStringArrayListExtra("correlated_hints")?.toList().orEmpty())
+        var uncertaintyNote by mutableStateOf(intent.getStringExtra("uncertainty_note") ?: "")
+        var authorizationStatus by mutableStateOf(intent.getStringExtra("authorization_status") ?: "EXPLICIT_OWNER_CONFIRMATION_REQUIRED")
+        var recipientPhone by mutableStateOf(intent.getStringExtra("recipient_phone") ?: "")
+        var recipientName by mutableStateOf(intent.getStringExtra("recipient_name") ?: "")
+        var dispatchStatus by mutableStateOf<String?>(null)
+
+        if (evidenceItems.isEmpty()) {
+            val latestTrace = com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.value.firstOrNull {
+                incidentId.isBlank() || it.incidentId == incidentId
+            }
+            if (latestTrace != null) {
+                incidentId = latestTrace.incidentId
+                evidenceItems = latestTrace.canonicalAssessment.detectedEvidence
+                    .ifEmpty { latestTrace.registeredEvidence.take(5).map { "${it.sourceToolId}: ${it.description}" } }
+                correlatedHints = latestTrace.memoryHintsUsed
+                uncertaintyNote = latestTrace.canonicalAssessment.uncertainty
+                if (transcriptSummary.isBlank()) {
+                    transcriptSummary = latestTrace.observation.rawContent.take(280)
+                }
+            }
+        }
 
         lifecycleScope.launch {
             com.susagi.alerts.AblyHelper.incomingAlerts.collect { alert ->
@@ -50,6 +75,33 @@ class FamilyAlertDetailActivity : ComponentActivity() {
                     callerNumber = callerNumber,
                     transcriptSummary = transcriptSummary,
                     alertType = alertType,
+                    evidenceItems = evidenceItems,
+                    correlatedHints = correlatedHints,
+                    uncertaintyNote = uncertaintyNote,
+                    authorizationStatus = authorizationStatus,
+                    recipientName = recipientName,
+                    recipientPhone = recipientPhone,
+                    dispatchStatus = dispatchStatus,
+                    onAuthorizeAndSendAlert = {
+                        lifecycleScope.launch {
+                            val proposal = com.susagi.policy.FamilySafetyEscalationCoordinator.buildEscalationRecommendation(
+                                context = applicationContext,
+                                sessionId = sessionId,
+                                channel = com.susagi.intelligence.CanonicalInputType.MESSAGE,
+                                riskScore = maxOf(riskScore, 80),
+                                threatCategory = scamType,
+                                evidence = evidenceItems.ifEmpty { listOf(transcriptSummary.ifBlank { scamType }) },
+                                correlatedHints = correlatedHints,
+                                incidentId = incidentId.ifBlank { "fam-${java.util.UUID.randomUUID().toString().take(8)}" }
+                            )
+                            val (state, outcome) = com.susagi.policy.FamilySafetyEscalationCoordinator.executeUserAuthorizedEscalation(
+                                proposal = proposal,
+                                explicitUserConfirmation = true
+                            )
+                            dispatchStatus = "${state.name}${outcome?.let { " (sms=${it.smsDeliveryState.name})" }.orEmpty()}"
+                            authorizationStatus = dispatchStatus ?: state.name
+                        }
+                    },
                     onDismiss = { finish() }
                 )
             }
@@ -65,6 +117,14 @@ fun FamilyAlertReportScreen(
     callerNumber: String,
     transcriptSummary: String,
     alertType: String,
+    evidenceItems: List<String> = emptyList(),
+    correlatedHints: List<String> = emptyList(),
+    uncertaintyNote: String = "",
+    authorizationStatus: String = "EXPLICIT_OWNER_CONFIRMATION_REQUIRED",
+    recipientName: String = "",
+    recipientPhone: String = "",
+    dispatchStatus: String? = null,
+    onAuthorizeAndSendAlert: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -145,7 +205,7 @@ fun FamilyAlertReportScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // AI Analysis
+            // AI / SGI Evidence Analysis (Dynamic — never hardcoded bullets)
             Text(
                 "How Guardian detected this",
                 fontSize = 18.sp,
@@ -153,11 +213,48 @@ fun FamilyAlertReportScreen(
             )
             Spacer(Modifier.height(8.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("• Authority impersonation pattern", fontSize = 13.sp)
-                    Text("• Urgency pressure tactics", fontSize = 13.sp)
-                    Text("• OTP extraction attempt", fontSize = 13.sp)
-                    Text("• Financial data request", fontSize = 13.sp)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (evidenceItems.isNotEmpty()) {
+                        evidenceItems.forEach { ev ->
+                            Text("• $ev", fontSize = 13.sp)
+                        }
+                    } else {
+                        Text(
+                            "• Automated SGI risk threshold exceeded ($scamType, score=$riskScore%)",
+                            fontSize = 13.sp
+                        )
+                    }
+                    if (correlatedHints.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Cross-Channel Incident Memory:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        correlatedHints.forEach { hint ->
+                            Text("↳ $hint", fontSize = 12.sp, color = Color.DarkGray)
+                        }
+                    }
+                    if (uncertaintyNote.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Uncertainty: $uncertaintyNote", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            ReportRow("Authorization Gate", authorizationStatus)
+            if (recipientPhone.isNotBlank()) {
+                ReportRow("Verified Trusted Contact", "$recipientName ($recipientPhone)".trim())
+            }
+            if (!dispatchStatus.isNullOrBlank()) {
+                ReportRow("Alert Dispatch Outcome", dispatchStatus)
+            }
+
+            if (onAuthorizeAndSendAlert != null && recipientPhone.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onAuthorizeAndSendAlert,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
+                ) {
+                    Text("Authorize & Send Trusted Contact Alert")
                 }
             }
 

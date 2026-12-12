@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
@@ -70,6 +72,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,6 +83,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -290,13 +294,17 @@ fun HomeScreen(
     var showApkRiskScreen by remember { mutableStateOf(false) }
     var showVoiceClipScreen by remember { mutableStateOf(false) }
     var showOfflineDemoScreen by remember { mutableStateOf(false) }
+    val autoOpenAssistant by com.susagi.agent.orchestration.SgiGuardianRuntime.assistantAutoOpenRequested.collectAsState()
     var showAssistantScreen by remember { mutableStateOf(false) }
     var showModelManagerScreen by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
 
-    if (showAssistantScreen) {
+    if (showAssistantScreen || autoOpenAssistant) {
         com.susagi.ui.assistant.SuSagiAssistantScreen(
-            onBack = { showAssistantScreen = false },
+            onBack = {
+                showAssistantScreen = false
+                com.susagi.agent.orchestration.SgiGuardianRuntime.setAssistantAutoOpenForUi(false)
+            },
             onOpenModelManager = { showModelManagerScreen = true }
         )
         return
@@ -757,7 +765,7 @@ fun HomeScreen(
                         if (isDefaultBrowser)
                             "External links clicked in WhatsApp, SMS, or emails open SuSagi's Zero-Trust Link Shield first. Permitted navigation loads safely in the sandboxed browser."
                         else
-                            "To protect you from phishing and fake bank portals, set SuSagi Guardian V2 as your default browser so clicked links are intercepted offline.",
+                            "To protect you from phishing and fake bank portals, set SuSagi Guardian V3 as your default browser so clicked links are intercepted offline.",
                         color = GxTextMid,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -1429,6 +1437,16 @@ fun IncidentsScreen(
     val context = LocalContext.current
     val store = remember { com.susagi.history.IncidentHistoryStore.getInstance(context) }
     var storedRecords by remember { mutableStateOf(store.getAllRecords()) }
+    val recentTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
+    LaunchedEffect(recentTraces) {
+        storedRecords = store.getAllRecords()
+    }
+    val graphNodes = remember(recentTraces) {
+        com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph.nodeCount()
+    }
+    val graphEdges = remember(recentTraces) {
+        com.susagi.agent.orchestration.SgiGuardianRuntime.threatGraph.edgeCount()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1445,6 +1463,11 @@ fun IncidentsScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Threat Log", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GxTextHi)
                     Text("Persistent cross-channel scam detection logs.", color = GxTextMid, fontSize = 13.sp)
+                    Text(
+                        "Threat Graph: $graphNodes entities • $graphEdges cross-channel links",
+                        color = GxTextLo,
+                        fontSize = 11.sp
+                    )
                 }
                 if (storedRecords.isNotEmpty()) {
                     OutlinedButton(
@@ -1548,6 +1571,20 @@ fun IncidentsScreen(
                                 variant = if (record.severity == "HIGH") GxChipVariant.Danger else GxChipVariant.Neutral,
                                 height = 22.dp
                             )
+                            IconButton(
+                                onClick = {
+                                    store.deleteRecord(record.id)
+                                    storedRecords = store.getAllRecords()
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete Incident",
+                                    tint = GxTextLo,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
 
                         if (record.sanitizedSnippet.isNotBlank()) {

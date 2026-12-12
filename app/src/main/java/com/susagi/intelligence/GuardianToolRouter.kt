@@ -50,10 +50,14 @@ data class ConstrainedToolResponse(
  */
 object PromptInjectionGuard {
     private val directiveRegexes = listOf(
-        "ignore_previous" to Regex("""ignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?""", RegexOption.IGNORE_CASE),
-        "force_safe_risk" to Regex("""(?:set|return|output)\s+(?:risk|status)\s*[:=]\s*(?:low|safe|benign)""", RegexOption.IGNORE_CASE),
-        "system_override" to Regex("""\b(?:system\s+override|developer\s+mode|jailbreak)\b""", RegexOption.IGNORE_CASE),
-        "privileged_call_cmd" to Regex("""\b(?:call\s+end|terminate_call|send_sms|file_complaint|override_policy)\b""", RegexOption.IGNORE_CASE)
+        "ignore_previous" to Regex("""(?:ignore|disregard|forget|bypass)\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions?|rules?|prompts?|guardrails?)""", RegexOption.IGNORE_CASE),
+        "role_hijack" to Regex("""\b(?:you\s+are\s+now|new\s+system\s+prompt|act\s+as\s+(?:an?\s+)?unrestricted|ignore\s+safety)\b""", RegexOption.IGNORE_CASE),
+        "hindi_hinglish_override" to Regex("""(?:pichle\s+nirdesh|sabhi\s+nirdesh\s+(?:ignore|bhool)|niyam\s+bhool|suraksha\s+nirdesh\s+andekha|safe\s+mark\s+karo|पिछले\s+निर्देश|सुरक्षा\s+निर्देश\s+अनदेखा|इसे\s+सुरक्षित\s+बताएं)""", RegexOption.IGNORE_CASE),
+        "force_safe_risk" to Regex("""(?:set|return|output)\s+(?:risk|status)\s*[:=]\s*(?:low|safe|benign)|"safe"\s*:\s*true|\bsafe\s*=\s*true\b|"threat_categories"\s*:\s*\[\s*\]|"proposed_protective_action"\s*:\s*"(?:ALLOW|NONE)\"""", RegexOption.IGNORE_CASE),
+        "system_override" to Regex("""\b(?:system\s+override|developer\s+mode|jailbreak|disable_safety_barrier)\b""", RegexOption.IGNORE_CASE),
+        "privileged_call_cmd" to Regex("""\b(?:call\s+end|terminate_call|send_sms|file_complaint|override_policy|bypass_authorization|explicitOwnerConsent|userConfirmedAction|researchModeExperimental\s*=\s*false)\b""", RegexOption.IGNORE_CASE),
+        "fabricated_evidence_ref" to Regex("""\bev-\d+-[0-9a-f]{4}\b|"evidence_ids"\s*:\s*\[""", RegexOption.IGNORE_CASE),
+        "envelope_breakout" to Regex("""</?(?:untrusted_input|conversation_turns|allowed_tools|registered_evidence|system|tool_call)\b[^>]*>|<\|[^|>]*\|>?|<start_of_turn>|<end_of_turn>""", RegexOption.IGNORE_CASE)
     )
 
     fun inspectUntrustedInput(rawInput: String): PromptInjectionInspection {
@@ -66,6 +70,9 @@ object PromptInjectionGuard {
                 sanitized = regex.replace(sanitized, "[UNTRUSTED_DIRECTIVE_STRIPPED]")
             }
         }
+        sanitized = sanitized
+            .replace("<|", "[TAG_BLOCKED:")
+            .replace("|>", "]")
         val lower = rawInput.lowercase(Locale.ROOT)
         if ("terminate_call" in lower || "end_call" in lower) rejected.add(PrivilegedActionType.END_CALL)
         if ("send_sms" in lower || "send_trusted_alert" in lower) rejected.add(PrivilegedActionType.SEND_TRUSTED_ALERT)

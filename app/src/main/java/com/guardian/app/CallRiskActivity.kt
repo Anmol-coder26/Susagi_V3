@@ -131,6 +131,12 @@ class CallRiskActivity : ComponentActivity() {
     private var trustedAlertSentForThisCall = false
     private val pcmBuffer = mutableListOf<Short>()
     private var lastVoiceAnalysisTime = 0L
+    private var activeCallSessionId by mutableStateOf<String?>(null)
+    private var sgiCallSummary by mutableStateOf("")
+    private var sgiCorrelatedHints by mutableStateOf<List<String>>(emptyList())
+    private var sgiRecommendedAction by mutableStateOf("")
+    private var familyEscalationState by mutableStateOf("NOT_NEEDED")
+    private var sgiAsyncJob: Job? = null
 
     @Suppress("DEPRECATION")
     private val callEndListener = object : PhoneStateListener() {
@@ -211,6 +217,10 @@ class CallRiskActivity : ComponentActivity() {
                     audioLevel = audioLevel,
                     isDemoModePlaying = isDemoModePlaying,
                     callerNumber = currentCallerNumber,
+                    sgiCallSummary = sgiCallSummary,
+                    sgiCorrelatedHints = sgiCorrelatedHints,
+                    sgiRecommendedAction = sgiRecommendedAction,
+                    familyEscalationState = familyEscalationState,
                     onLanguageSelect = { lang ->
                         selectedLanguage = lang
                         transcriber?.setLanguage(lang)
@@ -433,6 +443,76 @@ class CallRiskActivity : ComponentActivity() {
         }
     }
 
+    private fun ensureActiveSgiCallSession(): String {
+        val existing = activeCallSessionId
+        if (existing != null && com.susagi.agent.orchestration.SgiGuardianRuntime.isSessionActive(existing)) {
+            return existing
+        }
+        val created = "call-${java.util.UUID.randomUUID().toString().take(8)}"
+        activeCallSessionId = created
+        com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+            com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.getVerifiedPreferences()
+                .copy(realTimeCallProtectionEnabled = true)
+        )
+        com.susagi.agent.orchestration.SgiGuardianRuntime.registerCallSession(created, participantConsentGranted = true)
+        return created
+    }
+
+    private suspend fun dispatchLayeredCallObservation(fullContext: String, isSimulated: Boolean) {
+        val sessionId = ensureActiveSgiCallSession()
+        val lang = when (selectedLanguage) {
+            LanguageMode.HINDI -> "hi"
+            LanguageMode.ENGLISH -> "en"
+            else -> "en"
+        }
+        val handle = com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+            context = applicationContext,
+            moduleKey = "call_shield",
+            triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.TRANSCRIPT_EVENT,
+            inputChannel = com.susagi.intelligence.CanonicalInputType.CALL_TRANSCRIPT,
+            rawContent = fullContext,
+            source = if (currentCallerNumber.isNotBlank()) currentCallerNumber else if (isSimulated) "simulated_call" else "live_speaker",
+            sessionId = sessionId,
+            language = lang,
+            conversationContext = conversationHistory.take(6)
+        )
+        val snap = handle.immediate
+        sgiCorrelatedHints = snap.correlatedHints
+        sgiCallSummary = "L1=${snap.layer1DeterministicMs}ms L2=${snap.layer2ClassifierMs}ms • ${snap.threatCategory} [${snap.riskBand.name}]"
+        sgiRecommendedAction = snap.canonicalAssessment.recommendedProtectiveAction.name
+
+        val effectiveScore = maxOf(riskReport.riskScore, snap.classifierScore)
+        if (effectiveScore >= 75 || snap.familyEscalationRecommended) {
+            val proposal = com.susagi.policy.FamilySafetyEscalationCoordinator.buildEscalationRecommendation(
+                context = applicationContext,
+                sessionId = sessionId,
+                channel = com.susagi.intelligence.CanonicalInputType.CALL_TRANSCRIPT,
+                riskScore = effectiveScore,
+                threatCategory = snap.threatCategory,
+                evidence = snap.evidenceItems,
+                correlatedHints = snap.correlatedHints
+            )
+            familyEscalationState = proposal.state.name
+        }
+
+        sgiAsyncJob?.cancel()
+        sgiAsyncJob = lifecycleScope.launch {
+            val upd = handle.asyncResult.await()
+            if (upd.mergeStatus != com.susagi.agent.orchestration.LateMergeStatus.IGNORED_STALE_OR_ENDED &&
+                activeCallSessionId == sessionId
+            ) {
+                upd.trace?.let { tr ->
+                    sgiCallSummary = "L1=${snap.layer1DeterministicMs}ms L2=${snap.layer2ClassifierMs}ms L3=${upd.layer3LatencyMs}ms (${upd.mergeStatus.name}) • ${tr.canonicalAssessment.threatCategory}"
+                    sgiRecommendedAction = tr.proposedProtectiveAction ?: tr.canonicalAssessment.recommendedProtectiveAction.name
+                    if (upd.effectiveRiskBand == com.susagi.safety.Risk.HIGH && riskReport.riskScore < 85) {
+                        riskReport = riskReport.copy(riskScore = 85)
+                        checkCallWarning(riskReport)
+                    }
+                }
+            }
+        }
+    }
+
     private fun startDetection() {
         stopDetection()
         transcript = ""
@@ -443,6 +523,7 @@ class CallRiskActivity : ComponentActivity() {
         isDetecting = true
         trustedAlertSentForThisCall = false
         synchronized(pcmBuffer) { pcmBuffer.clear() }
+        ensureActiveSgiCallSession()
 
         transcriber = AndroidSpeechTranscriber(this).also { speech ->
             speech.start(selectedLanguage, object : TranscriptListener {
@@ -485,16 +566,26 @@ class CallRiskActivity : ComponentActivity() {
         analysisJob?.cancel()
         analysisJob = lifecycleScope.launch {
             isAnalyzing = true
+            // Immediate non-blocking Layer 1/2 protection before LLM
             val raw = semanticAnalyzer.analyzeChunk(fullContext)
             val enhanced = processAndEnhanceRiskReport(raw, fullContext)
             riskReport = enhanced
             Log.i("Guardian", "Risk score: ${enhanced.riskScore} (level=${enhanced.status.label}) signals=${enhanced.topSignals.map { it.title }}")
             isAnalyzing = false
             checkCallWarning(riskReport)
+            if (isFinal || enhanced.riskScore >= 60) {
+                dispatchLayeredCallObservation(fullContext, isSimulated = false)
+            }
         }
     }
 
     private fun stopDetection() {
+        sgiAsyncJob?.cancel()
+        sgiAsyncJob = null
+        activeCallSessionId?.let { sessId ->
+            com.susagi.agent.orchestration.SgiGuardianRuntime.endCallSession(sessId)
+        }
+        activeCallSessionId = null
         if (isDetecting || conversationHistory.isNotEmpty()) {
             val finalScore = riskReport.riskScore
             val signals = riskReport.topSignals.joinToString(", ")
@@ -537,6 +628,10 @@ class CallRiskActivity : ComponentActivity() {
         errorMessage = null
         trustedAlertSentForThisCall = false
         synchronized(pcmBuffer) { pcmBuffer.clear() }
+        sgiCallSummary = ""
+        sgiCorrelatedHints = emptyList()
+        sgiRecommendedAction = ""
+        familyEscalationState = "NOT_NEEDED"
         semanticAnalyzer.reset()
     }
 
@@ -554,6 +649,7 @@ class CallRiskActivity : ComponentActivity() {
             Log.i("Guardian", "Risk score: ${enhanced.riskScore} (level=${enhanced.status.label}) signals=${enhanced.topSignals.map { it.title }}")
             isAnalyzing = false
             checkCallWarning(riskReport)
+            dispatchLayeredCallObservation(transcriptBuffer.toString(), isSimulated = true)
         }
     }
 
@@ -582,6 +678,10 @@ private fun CallRiskScreen(
     audioLevel: Float,
     isDemoModePlaying: Boolean = false,
     callerNumber: String = "",
+    sgiCallSummary: String = "",
+    sgiCorrelatedHints: List<String> = emptyList(),
+    sgiRecommendedAction: String = "",
+    familyEscalationState: String = "NOT_NEEDED",
     onLanguageSelect: (LanguageMode) -> Unit,
     onStartSpeaker: () -> Unit,
     onStartAgoraVoip: () -> Unit,
@@ -720,6 +820,41 @@ private fun CallRiskScreen(
                 onEndCall = onEndCall,
                 onBlockNumber = onBlockNumber
             )
+        }
+
+        if (sgiCallSummary.isNotBlank() || sgiCorrelatedHints.isNotEmpty()) {
+            item {
+                GxCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = GxSurface
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "SGI CALL INTELLIGENCE & FAMILY SAFETY",
+                            style = GxType.caption,
+                            color = GxPrimary,
+                            letterSpacing = 1.sp
+                        )
+                        if (sgiCallSummary.isNotBlank()) {
+                            Text(sgiCallSummary, style = GxType.body, color = GxTextHi)
+                        }
+                        if (sgiRecommendedAction.isNotBlank()) {
+                            Text(
+                                "Recommended Action: $sgiRecommendedAction | Family Gate: $familyEscalationState",
+                                style = GxType.caption,
+                                color = GxWarning
+                            )
+                        }
+                        if (sgiCorrelatedHints.isNotEmpty()) {
+                            Text(
+                                "Correlated Incident Memory: ${sgiCorrelatedHints.first()}",
+                                style = GxType.caption,
+                                color = GxDanger
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // High Risk Urgent Banner

@@ -34,9 +34,14 @@ class SecurityToolRegistry(
     private val knowledgeRetriever: CybersecKnowledgeRetriever = CybersecKnowledgeRetriever(),
     private val historyStore: IncidentHistoryStore? = null,
     private val memorySystem: SgiMemorySystem? = null,
-    private val toolFailureHook: ((toolId: String) -> String?)? = null
+    private val toolFailureHook: ((toolId: String) -> String?)? = null,
+    private val customToolResultOverride: ((call: ToolCall, evidenceCounterStart: Int) -> ToolResult?)? = null
 ) {
-    private val ssrfHosts = setOf("localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1")
+    private val ssrfHosts = setOf(
+        "localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1", "0:0:0:0:0:0:0:1", "metadata.google.internal"
+    )
+    private val blockedSchemes = setOf("javascript", "data", "vbscript", "file", "content", "intent")
+    private val redirectParamNames = listOf("redirect", "next", "url", "dest", "destination", "target", "continue", "return_url", "redir")
     private val shellDanger = Regex("""(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\||\.\.[/\\])""")
 
     val definitions: Map<String, ToolDefinition> = listOf(
@@ -119,22 +124,35 @@ class SecurityToolRegistry(
             }
         }
 
-        // Security restrictions: reject internal SSRF targets, non-URL prose, and shell/path-traversal payloads
+        // Reject undeclared argument keys so custom clients cannot smuggle hidden fields
+        val declaredParamNames = def.parameters.map { it.name }.toSet()
+        for (argKey in call.arguments.keys) {
+            if (argKey !in declaredParamNames) {
+                return ToolValidationOutcome(false, "UNDECLARED_TOOL_ARG:$argKey")
+            }
+        }
+
+        // Security restrictions: reject internal SSRF targets, dangerous schemes, and shell/path-traversal payloads
         if (call.toolId in setOf("inspect_url", "analyze_domain")) {
             val rawUrl = (call.arguments["url"] ?: call.arguments["url_or_host"]).orEmpty().trim()
-            if (rawUrl.any { it.isWhitespace() }) {
-                return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:CONTAINS_WHITESPACE")
+            val scheme = runCatching { URI(rawUrl).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+            if (scheme != null && scheme in blockedSchemes) {
+                return ToolValidationOutcome(false, "RESTRICTED_URI_SCHEME:$scheme")
             }
-            val candidateUri = if ("://" in rawUrl) rawUrl else "https://$rawUrl"
-            val parsedUri = runCatching { URI(candidateUri) }.getOrNull()
-                ?: return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MALFORMED_SYNTAX")
-            val host = parsedUri.host?.lowercase(Locale.ROOT)
-                ?: return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MISSING_HOST")
-            if (host in ssrfHosts || host.startsWith("192.168.") || host.startsWith("10.")) {
+            val normalizedForHost = if ("://" in rawUrl) rawUrl else "https://$rawUrl"
+            val host = runCatching { URI(normalizedForHost).host?.lowercase(Locale.ROOT)?.trim('[', ']') }.getOrNull()
+            val isRfc1918_172 = host != null && host.startsWith("172.") &&
+                (host.substringAfter("172.").substringBefore(".").toIntOrNull() in 16..31)
+            if (host != null && (
+                    host in ssrfHosts ||
+                        host.startsWith("192.168.") ||
+                        host.startsWith("10.") ||
+                        isRfc1918_172 ||
+                        host.endsWith(".internal") ||
+                        host.endsWith(".local")
+                )
+            ) {
                 return ToolValidationOutcome(false, "RESTRICTED_INTERNAL_HOST:$host")
-            }
-            if ("." !in host) {
-                return ToolValidationOutcome(false, "INVALID_URL_ARGUMENT:MISSING_DOMAIN_DOT:$host")
             }
         }
         for ((k, v) in call.arguments) {
@@ -154,9 +172,13 @@ class SecurityToolRegistry(
                 succeeded = false,
                 status = ToolResultStatus.FAILED_OPERATION,
                 observedRiskBand = Risk.UNKNOWN,
-                facts = mapOf("maliciousIntentEstablished" to "false"),
                 limitations = listOf("Tool execution blocked by schema/security validator."),
                 error = check.error
+            )
+        }
+        customToolResultOverride?.invoke(call, evidenceCounterStart)?.let { overridden ->
+            return overridden.copy(
+                facts = overridden.facts + ("fixtureMode" to (overridden.facts["fixtureMode"] ?: "CONTROLLED_COUNTERFACTUAL_FIXTURE"))
             )
         }
         val injectedError = toolFailureHook?.invoke(call.toolId)
@@ -342,12 +364,36 @@ class SecurityToolRegistry(
                 }
 
                 val resp = router.execute(SecurityToolName.INSPECT_URL, url)
-                val assess = resp.canonicalAssessment!!
-                val status = riskToToolStatus(assess.riskBand)
+                val baseAssess = resp.canonicalAssessment!!
                 val hasUserinfoSpoof = !parsedUri.userInfo.isNullOrBlank() || "@" in normalized.substringAfter("://").substringBefore("/")
                 val isApk = lowerUrl.substringBefore("?").let { it.endsWith(".apk") || it.endsWith(".exe") || it.endsWith(".scr") }
                 val hasShortener = listOf("bit.ly", "tinyurl.com", "t.co", "rb.gy", "is.gd").any { it == rawHost.lowercase(Locale.ROOT) }
-                val hasRedirectParam = listOf("redirect=", "next=", "url=", "dest=").any { it in (parsedUri.rawQuery ?: "").lowercase(Locale.ROOT) }
+                val redirectTargets = extractRedirectDestinations(parsedUri)
+                val hasRedirectParam = redirectTargets.isNotEmpty() ||
+                    listOf("redirect=", "next=", "url=", "dest=").any { it in (parsedUri.rawQuery ?: "").lowercase(Locale.ROOT) }
+                val redirectTargetAssessments = redirectTargets.map { target ->
+                    target to router.execute(SecurityToolName.INSPECT_URL, target).canonicalAssessment
+                }
+                val dangerousRedirect = redirectTargetAssessments.firstOrNull { (_, a) -> a?.riskBand == Risk.HIGH }
+                val reviewRedirect = redirectTargetAssessments.firstOrNull { (_, a) -> a?.riskBand == Risk.REVIEW }
+                val assess = when {
+                    dangerousRedirect != null && baseAssess.riskBand != Risk.HIGH -> baseAssess.copy(
+                        riskBand = Risk.HIGH,
+                        threatCategory = "OPEN_REDIRECT_${dangerousRedirect.second!!.threatCategory}",
+                        detectedEvidence = (baseAssess.detectedEvidence +
+                            "Nested redirect destination ${dangerousRedirect.first} flagged HIGH (${dangerousRedirect.second!!.threatCategory})").distinct(),
+                        recommendedProtectiveAction = com.susagi.intelligence.ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
+                        navigationOutcome = com.susagi.intelligence.NavigationOutcome.BLOCKED
+                    )
+                    reviewRedirect != null && baseAssess.riskBand == Risk.LOW -> baseAssess.copy(
+                        riskBand = Risk.REVIEW,
+                        threatCategory = "SUSPICIOUS_REDIRECT_TARGET",
+                        detectedEvidence = (baseAssess.detectedEvidence +
+                            "Nested redirect destination ${reviewRedirect.first} requires review").distinct()
+                    )
+                    else -> baseAssess
+                }
+                val status = riskToToolStatus(assess.riskBand)
                 val ev = assess.detectedEvidence.map { regFromAssessment(status, it, assess, dest = url) }
                     .ifEmpty { listOf(regFromAssessment(status, "Offline URL inspection for $url -> ${assess.navigationOutcome.name}", assess, dest = url)) }
                 ToolResult(
@@ -365,6 +411,7 @@ class SecurityToolRegistry(
                         "isApkOrExecutable" to isApk.toString(),
                         "hasUrlShortener" to hasShortener.toString(),
                         "hasRedirectParam" to hasRedirectParam.toString(),
+                        "redirectTargets" to redirectTargets.joinToString(","),
                         "fixtureMode" to fixtureMode
                     ),
                     limitations = listOf("Offline inspection only; live destination HTML/TLS was not fetched.") + assess.inspectionLimitations,
@@ -580,26 +627,41 @@ class SecurityToolRegistry(
             "retrieve_related_incidents" -> {
                 val query = call.arguments["query"].orEmpty()
                 val resp = router.execute(SecurityToolName.QUERY_INCIDENT_HISTORY, query)
-                val queryEntities = Regex("""[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s]+|\b[a-z0-9-]+\.(?:net|org|com|in|xyz|apk)\b""", RegexOption.IGNORE_CASE)
-                    .findAll(query).map { it.value.lowercase(Locale.ROOT) }.toSet() + setOf(query.trim().lowercase(Locale.ROOT))
-                val memMatches = memorySystem?.retrieveAuthorizedRelatedIncidents(
-                    queryEntities = queryEntities.filter { it.isNotBlank() }.toSet(),
-                    queryCategory = query.trim(),
+                val urlHosts = Regex("""https?://([^\s/]+)""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.groupValues[1].lowercase(Locale.ROOT) }.toSet()
+                val structuredTokens = Regex("""sender:[A-Za-z0-9._+-]+|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|https?://[^\s<>"\)]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b|\b(?:\+?91[- ]?)?[6-9]\d{9}\b""", RegexOption.IGNORE_CASE)
+                    .findAll(query).map { it.value.trim().trimEnd('.', ',', ';').lowercase(Locale.ROOT) }.toSet()
+                val rawCatOrId = query.trim().takeIf { !it.contains(' ') }?.lowercase(Locale.ROOT)
+                val queryEntities = (urlHosts + structuredTokens + listOfNotNull(rawCatOrId)).filter { it.isNotBlank() }.toSet()
+                val detailedMatches = memorySystem?.retrieveAuthorizedRelatedIncidentsDetailed(
+                    queryEntities = queryEntities,
+                    queryCategory = rawCatOrId ?: "",
                     includeCrossSessionSharedIncidents = true
                 ).orEmpty()
+                val memMatches = detailedMatches.map { it.entry }
                 val totalMatched = resp.matchedIncidentCount + memMatches.size
-                val status = if (memMatches.isNotEmpty()) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION
+                val hasStrongEntityMatch = detailedMatches.any {
+                    it.matchType in setOf(
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.EXACT_ENTITY,
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.EXACT_DOMAIN_RELATIONSHIP,
+                        com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.SENDER_RELATIONSHIP
+                    )
+                }
+                val status = if (hasStrongEntityMatch) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION
                 val evList = mutableListOf<RegisteredEvidence>()
-                memMatches.forEach { inc ->
+                detailedMatches.forEach { m ->
+                    val inc = m.entry
+                    val isStrong = m.matchType != com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.CATEGORY_SIMILARITY &&
+                        m.matchType != com.susagi.agent.memory.SgiMemorySystem.IncidentMatchType.UNVERIFIED_CONTEXT_ONLY
                     evList.add(
                         reg(
-                            status = ToolResultStatus.SUSPICIOUS_INDICATOR,
-                            desc = "Authorized prior incident [${inc.incidentId}] cat=${inc.threatCategory} entities=${inc.entities.joinToString()}: ${inc.confirmedFindings.firstOrNull().orEmpty()}",
-                            dest = inc.entities.firstOrNull(),
-                            relevance = ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW,
-                            risk = Risk.REVIEW,
+                            status = if (isStrong) ToolResultStatus.SUSPICIOUS_INDICATOR else ToolResultStatus.CONFIRMED_OBSERVATION,
+                            desc = "Authorized prior incident [${inc.incidentId}] matchType=${m.matchType.name} matched=${m.matchedIdentifiers.joinToString()} cat=${inc.threatCategory}: ${inc.confirmedFindings.firstOrNull().orEmpty()}",
+                            dest = m.matchedIdentifiers.firstOrNull() ?: inc.entities.firstOrNull(),
+                            relevance = if (isStrong) ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW else ThreatRelevance.INFORMATIONAL_ONLY,
+                            risk = if (isStrong) Risk.REVIEW else Risk.LOW,
                             category = inc.threatCategory,
-                            corroborated = inc.confirmedFindings.isNotEmpty()
+                            corroborated = false
                         )
                     )
                 }
@@ -619,14 +681,16 @@ class SecurityToolRegistry(
                     toolId = call.toolId,
                     succeeded = true,
                     status = status,
-                    observedRiskBand = if (memMatches.isNotEmpty()) Risk.REVIEW else Risk.LOW,
+                    observedRiskBand = if (hasStrongEntityMatch) Risk.REVIEW else Risk.LOW,
                     facts = resp.structuredFacts + mapOf(
                         "authorizedMemoryMatchCount" to memMatches.size.toString(),
                         "matchedMemoryIds" to memMatches.joinToString(",") { it.incidentId },
+                        "matchTypes" to detailedMatches.joinToString(",") { it.matchType.name }.ifBlank { "NONE" },
                         "totalMatchedIncidents" to totalMatched.toString(),
                         "memoryAccessAuthorized" to "true",
                         "fixtureMode" to fixtureMode
                     ),
+                    limitations = listOf("Prior incident recall is historical context only and never alone establishes current observation malice."),
                     registeredEvidence = evList
                 )
             }
@@ -678,18 +742,23 @@ class SecurityToolRegistry(
         }
     }
 
-    companion object {
-        private val LEGACY_TOOL_ALIASES = mapOf(
-            "retrieve_guidance" to "retrieve_security_guidance",
-            "retrieve_incidents" to "retrieve_related_incidents",
-            "get_transcript_evidence" to "retrieve_transcript_evidence",
-            "inspect_conversation" to "inspect_conversation_context"
-        )
-
-        fun normalizeAlias(rawToolId: String): String {
-            val key = rawToolId.trim()
-            return LEGACY_TOOL_ALIASES[key] ?: key
+    private fun extractRedirectDestinations(uri: URI): List<String> {
+        val rawQuery = uri.rawQuery ?: return emptyList()
+        val found = mutableListOf<String>()
+        rawQuery.split('&').forEach { pair ->
+            val parts = pair.split('=', limit = 2)
+            if (parts.size == 2 && parts[0].lowercase(Locale.ROOT) in redirectParamNames) {
+                val decoded = runCatching { java.net.URLDecoder.decode(parts[1], "UTF-8") }.getOrDefault(parts[1]).trim()
+                if (decoded.startsWith("http://", ignoreCase = true) ||
+                    decoded.startsWith("https://", ignoreCase = true) ||
+                    decoded.startsWith("upi://", ignoreCase = true) ||
+                    decoded.startsWith("javascript:", ignoreCase = true)
+                ) {
+                    found.add(decoded)
+                }
+            }
         }
+        return found.distinct()
     }
 
     private fun riskToToolStatus(risk: Risk): ToolResultStatus = when (risk) {

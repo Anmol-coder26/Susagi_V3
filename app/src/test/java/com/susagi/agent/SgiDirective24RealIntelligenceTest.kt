@@ -283,4 +283,21 @@ class SgiDirective24RealIntelligenceTest {
             SgiGuardianRuntime.releaseResources()
         }
     }
+
+    @Test
+    fun `Harsh Directive 006 v1_1 handover manifest blocks rejected and research-only candidates cleanly`() {
+        val manifestFile = java.io.File("../ai/reports/sgi_model_handover_manifest_v1.json")
+            .takeIf { it.exists() }
+            ?: java.io.File("ai/reports/sgi_model_handover_manifest_v1.json")
+        assertTrue("Handover manifest must exist", manifestFile.exists())
+        val raw = manifestFile.readText(Charsets.UTF_8)
+        val parsed = com.susagi.edgeai.ModelHandoverVerifier.parseManifestJson(raw)
+        assertTrue(parsed.isSuccess)
+        val report = com.susagi.edgeai.ModelHandoverVerifier.verifyCandidate(parsed.getOrThrow(), null)
+        assertEquals(com.susagi.edgeai.ManifestActivationStatus.BLOCKED_FAILED_EVALUATION, report.status)
+
+        val researchManifest = parsed.getOrThrow().copy(deploymentStatus = "RESEARCH_REFERENCE")
+        val researchReport = com.susagi.edgeai.ModelHandoverVerifier.verifyCandidate(researchManifest, null)
+        assertEquals(com.susagi.edgeai.ManifestActivationStatus.RESEARCH_REFERENCE_NOT_FOR_ACTIVATION, researchReport.status)
+    }
 }

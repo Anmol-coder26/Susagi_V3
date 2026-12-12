@@ -297,47 +297,87 @@ class LinkCheckActivity : ComponentActivity() {
 
         analysisJob = lifecycleScope.launch(Dispatchers.Default) {
             val assessment = assessPayloadAsync(payload)
+            val rawText = when (payload) {
+                is SharedPayload.ViewUrl -> payload.url
+                is SharedPayload.SharedContent -> payload.rawText
+                else -> ""
+            }
+            val channel = when (payload) {
+                is SharedPayload.ViewUrl -> if (payload.url.startsWith("upi://", ignoreCase = true)) "UPI_QR" else "LINK"
+                is SharedPayload.SharedContent -> if (payload.urls.isNotEmpty()) "LINK" else "MESSAGE"
+                else -> "MESSAGE"
+            }
+            val layeredHandle = if (rawText.isNotBlank()) {
+                com.susagi.agent.orchestration.SgiGuardianRuntime.realTimeCoordinator.evaluateLayeredNonBlocking(
+                    context = applicationContext,
+                    moduleKey = "link_shield",
+                    triggerType = when (payload) {
+                        is SharedPayload.ViewUrl -> com.susagi.agent.orchestration.ProactiveTriggerType.LINK_HANDLED
+                        else -> com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE
+                    },
+                    inputChannel = when (channel) {
+                        "UPI_QR" -> com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT
+                        "LINK" -> com.susagi.intelligence.CanonicalInputType.URL
+                        else -> com.susagi.intelligence.CanonicalInputType.MESSAGE
+                    },
+                    rawContent = rawText,
+                    source = if (payload is SharedPayload.ViewUrl) "action_view" else "action_send",
+                    sessionId = "link-shield-$currentId",
+                    explicitUrls = when (payload) {
+                        is SharedPayload.ViewUrl -> listOf(payload.url)
+                        is SharedPayload.SharedContent -> payload.urls
+                        else -> emptyList()
+                    }
+                )
+            } else null
+
+            val memoryHints = layeredHandle?.immediate?.correlatedHints.orEmpty()
+            val immediateAssessment = if (memoryHints.isNotEmpty()) {
+                assessment.copy(
+                    detectedSignals = (assessment.detectedSignals + "Cross-Channel Memory: ${memoryHints.first()}").distinct()
+                )
+            } else assessment
+
             if (isActive && activeAnalysisId == currentId) {
                 withContext(Dispatchers.Main) {
-                    assessmentState.value = assessment
+                    assessmentState.value = immediateAssessment
                     isAnalyzing.value = false
                     updateInitialLlamaState()
                 }
                 try {
-                    val raw = assessment.rawAssessment
+                    val raw = immediateAssessment.rawAssessment
                     if (raw != null) {
-                        val channel = when (payload) {
-                            is SharedPayload.ViewUrl -> if (payload.url.startsWith("upi://", ignoreCase = true)) "UPI_QR" else "LINK"
-                            is SharedPayload.SharedContent -> if (payload.urls.isNotEmpty()) "LINK" else "MESSAGE"
-                            else -> "MESSAGE"
-                        }
-                        val rawText = when (payload) {
-                            is SharedPayload.ViewUrl -> payload.url
-                            is SharedPayload.SharedContent -> payload.rawText
-                            else -> ""
-                        }
                         com.susagi.history.IncidentHistoryStore.getInstance(applicationContext).recordAssessment(
                             channel = channel,
-                            title = assessment.categoryTitle,
+                            title = immediateAssessment.categoryTitle,
                             assessment = raw,
                             rawSnippet = rawText
                         )
-                        com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
-                            context = applicationContext,
-                            triggerType = when (payload) {
-                                is SharedPayload.ViewUrl -> com.susagi.agent.orchestration.ProactiveTriggerType.LINK_HANDLED
-                                else -> com.susagi.agent.orchestration.ProactiveTriggerType.SHARE_MESSAGE
-                            },
-                            inputChannel = when (channel) {
-                                "UPI_QR" -> com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT
-                                "LINK" -> com.susagi.intelligence.CanonicalInputType.URL
-                                else -> com.susagi.intelligence.CanonicalInputType.MESSAGE
-                            },
-                            rawContent = rawText,
-                            source = if (payload is SharedPayload.ViewUrl) "action_view" else "action_send"
-                        )
                     }
                 } catch (_: Exception) {}
+
+                // Asynchronous Layer 3 merge (never blocks immediate deterministic warning, never downgrades HIGH)
+                val upd = layeredHandle?.asyncResult?.await()
+                if (upd != null &&
+                    upd.mergeStatus != com.susagi.agent.orchestration.LateMergeStatus.IGNORED_STALE_OR_ENDED &&
+                    isActive &&
+                    activeAnalysisId == currentId
+                ) {
+                    upd.trace?.let { tr ->
+                        if (upd.effectiveRiskBand == Risk.HIGH && immediateAssessment.status != RiskStatus.High) {
+                            withContext(Dispatchers.Main) {
+                                assessmentState.value = immediateAssessment.copy(
+                                    actualRiskScore = maxOf(immediateAssessment.actualRiskScore, 85),
+                                    status = RiskStatus.High,
+                                    riskLevel = Risk.HIGH,
+                                    detectedSignals = (immediateAssessment.detectedSignals +
+                                        "SGI Async Investigation (${tr.aiModelUsed}): ${tr.canonicalAssessment.threatCategory}").distinct(),
+                                    engineLabel = "${immediateAssessment.engineLabel} + SGI (${tr.aiModelUsed})"
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -438,6 +478,31 @@ class LinkCheckActivity : ComponentActivity() {
     }
 
     private fun shareFamilyAlert(assessment: UnifiedSecurityAssessment) {
+        val proposal = com.susagi.policy.FamilySafetyEscalationCoordinator.buildEscalationRecommendation(
+            context = applicationContext,
+            sessionId = "link-shield-alert",
+            channel = com.susagi.intelligence.CanonicalInputType.URL,
+            riskScore = assessment.actualRiskScore,
+            threatCategory = assessment.categoryTitle,
+            evidence = assessment.detectedSignals,
+            correlatedHints = emptyList(),
+            uncertaintyNote = assessment.uncertaintyNote
+        )
+        if (proposal.state != com.susagi.policy.FamilyEscalationState.NOT_NEEDED &&
+            proposal.state != com.susagi.policy.FamilyEscalationState.RECOMMENDED_UNCONFIGURED_CONTACT
+        ) {
+            runCatching {
+                startActivity(
+                    com.susagi.policy.FamilySafetyEscalationCoordinator.buildFamilyAlertIntent(
+                        context = this,
+                        proposal = proposal,
+                        callerOrSource = assessment.evaluatedUrls.firstOrNull()?.destinationHost ?: "Link Shield",
+                        snippet = assessment.rawTextSnippet
+                    )
+                )
+                return
+            }
+        }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "⚠️ SuSagi Security Alert: ${assessment.categoryTitle}")
@@ -458,7 +523,7 @@ class LinkCheckActivity : ComponentActivity() {
     }
 
     private fun openInExternalBrowser(url: String) {
-        val dispatcher = com.susagi.agent.policy.ProtectedNavigationDispatcher(this)
+        val dispatcher = com.susagi.agent.orchestration.SgiGuardianRuntime.getNavigationDispatcher(applicationContext)
         val record = dispatcher.launchDestinationIfPermitted(
             url = url,
             preferSafeBrowserFallback = true
@@ -704,6 +769,36 @@ class LinkCheckActivity : ComponentActivity() {
                         recommendedAction = "Verify the recipient's phone number or invoice number directly before entering your UPI PIN.",
                         explicitLimitations = "Offline static check. Does not connect to NPCI or banking servers."
                     )
+                }
+            }
+
+            // 0. Threat Analysis: Nested Open-Redirect Query Targets (e.g. ?redirect=https://evil/app.apk)
+            val queryStr = runCatching { Uri.parse(trimmed)?.encodedQuery }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: trimmed.substringAfter('?', "")
+            if (queryStr.isNotBlank() && trimmed.count { it == '?' } <= 2) {
+                val redirectParamKeys = setOf("redirect", "next", "url", "dest", "destination", "target", "continue", "return_url", "redir")
+                for (pair in queryStr.split('&')) {
+                    val parts = pair.split('=', limit = 2)
+                    if (parts.size == 2 && parts[0].lowercase(Locale.ROOT) in redirectParamKeys) {
+                        val decodedTarget = try { java.net.URLDecoder.decode(parts[1], "UTF-8").trim() } catch (_: Exception) { parts[1].trim() }
+                        val tl = decodedTarget.lowercase(Locale.ROOT)
+                        if (tl.startsWith("http://") || tl.startsWith("https://") || tl.startsWith("upi://") || tl.startsWith("javascript:")) {
+                            val nested = evaluateLinkSafety(decodedTarget.replace("?", ""))
+                            if (nested.status != RiskStatus.Low) {
+                                return LinkVerdict(
+                                    url = url,
+                                    status = nested.status,
+                                    title = "🚨 OPEN REDIRECT TO DANGEROUS DESTINATION",
+                                    detail = "This link embeds an unverified redirect to '$decodedTarget' (${nested.title}).",
+                                    riskScore = maxOf(86, nested.riskScore),
+                                    supportingEvidence = listOf("Redirect parameter '${parts[0]}' -> $decodedTarget") + nested.supportingEvidence,
+                                    recommendedAction = "Do not open redirect links concealing risky targets.",
+                                    explicitLimitations = "Offline nested redirect parameter inspection."
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

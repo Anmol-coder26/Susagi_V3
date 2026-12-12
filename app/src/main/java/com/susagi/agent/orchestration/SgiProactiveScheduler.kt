@@ -13,7 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
@@ -93,7 +96,8 @@ data class ScheduledObservationTask(
     val createdMonotonicNs: Long = System.nanoTime(),
     val expiresAtMs: Long = enqueuedAtMs + 60_000L,
     val status: ScheduledTaskStatus = ScheduledTaskStatus.QUEUED,
-    val error: String? = null
+    val error: String? = null,
+    val queueWaitMs: Long = 0L
 )
 
 data class SchedulerTelemetry(
@@ -279,22 +283,26 @@ class SgiProactiveScheduler(
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         onCompleted: ((ScheduledObservationTask, AgentExecutionTrace) -> Unit)? = null
     ) {
+        val localSignal = Channel<Unit>(Channel.CONFLATED)
         synchronized(lock) {
             workerJob?.cancel()
+            wakeSignal = localSignal
             workerScope = scope
             onTraceCompleted = onCompleted
             workerJob = scope.launch {
-                while (true) {
-                    val nextTask = pollNextExecutableOrWait()
+                while (isActive) {
+                    val nextTask = pollNextExecutableOrWait(localSignal)
                     if (nextTask == null) continue
                     executeTask(orchestrator, nextTask)
                 }
             }
         }
-        wakeSignal.trySend(Unit)
+        localSignal.trySend(Unit)
     }
 
-    private suspend fun pollNextExecutableOrWait(): ScheduledObservationTask? {
+    private suspend fun pollNextExecutableOrWait(
+        signal: Channel<Unit> = wakeSignal
+    ): ScheduledObservationTask? {
         while (true) {
             synchronized(lock) {
                 val task = queue.removeFirstOrNull()
@@ -314,14 +322,15 @@ class SgiProactiveScheduler(
                             return@synchronized null
                         }
                         else -> {
-                            val running = task.copy(status = ScheduledTaskStatus.RUNNING)
+                            val waitMs = (now - task.enqueuedAtMs).coerceAtLeast(0L)
+                            val running = task.copy(status = ScheduledTaskStatus.RUNNING, queueWaitMs = waitMs)
                             taskRegistry[running.observationId] = running
                             return running
                         }
                     }
                 }
             }
-            wakeSignal.receive()
+            signal.receive()
         }
     }
 
@@ -338,13 +347,23 @@ class SgiProactiveScheduler(
         try {
             val remainingMs = (task.expiresAtMs - clockMs()).coerceAtLeast(100L)
             val trace = withTimeoutOrNull(remainingMs) {
-                orchestrator.investigate(obs)
+                orchestrator.investigate(
+                    observation = obs,
+                    queueWaitMs = task.queueWaitMs,
+                    schedulerExpirationMs = (task.expiresAtMs - task.enqueuedAtMs).coerceAtLeast(0L)
+                )
             }
             val elapsedMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            val wasCancelled = synchronized(lock) {
+                task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+            }
+            if (!wasCancelled && trace != null) {
+                onTraceCompleted?.invoke(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
+            }
             synchronized(lock) {
                 lastLatencyMs = elapsedMs
-                val wasCancelled = task.observationId in cancelledObservations || task.sessionId in cancelledSessions
-                if (wasCancelled) {
+                val cancelledNow = wasCancelled || task.observationId in cancelledObservations || task.sessionId in cancelledSessions
+                if (cancelledNow) {
                     cancelledCount++
                     markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
                 } else if (trace == null) {
@@ -363,15 +382,14 @@ class SgiProactiveScheduler(
                     markTerminalLocked(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
                 }
             }
-            if (trace != null) {
-                onTraceCompleted?.invoke(task.copy(status = ScheduledTaskStatus.COMPLETED), trace)
-            }
         } catch (c: CancellationException) {
             synchronized(lock) {
                 cancelledCount++
                 markTerminalLocked(task.copy(status = ScheduledTaskStatus.CANCELLED), null)
             }
-            throw c
+            if (!currentCoroutineContext().isActive) {
+                throw c
+            }
         } catch (t: Throwable) {
             synchronized(lock) {
                 failedCount++
@@ -423,7 +441,32 @@ class SgiProactiveScheduler(
         synchronized(lock) {
             workerJob?.cancel()
             workerJob = null
+            while (queue.isNotEmpty()) {
+                val leftover = queue.removeFirst()
+                markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            }
+            cancelledObservations.clear()
+            cancelledSessions.clear()
+            recentDigestsMs.clear()
+            wakeSignal.tryReceive()
         }
+    }
+
+    suspend fun stopWorkerAndAwait() {
+        val jobToJoin = synchronized(lock) {
+            val prev = workerJob
+            workerJob = null
+            while (queue.isNotEmpty()) {
+                val leftover = queue.removeFirst()
+                markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
+            }
+            cancelledObservations.clear()
+            cancelledSessions.clear()
+            recentDigestsMs.clear()
+            wakeSignal.tryReceive()
+            prev
+        }
+        jobToJoin?.cancelAndJoin()
     }
 
     fun pollNext(): ScheduledObservationTask? = synchronized(lock) {

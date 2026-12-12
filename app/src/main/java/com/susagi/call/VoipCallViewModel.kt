@@ -15,6 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -300,10 +301,16 @@ class VoipCallViewModel @JvmOverloads constructor(
 
         vmScope.launch {
             manager.callConnectionState.collect { state ->
-                _uiState.value = _uiState.value.copy(
-                    callState = state,
-                    isTranscriptionActive = (state == CallConnectionState.AUDIO_ACTIVE)
-                )
+                _uiState.update { cur ->
+                    if (state == CallConnectionState.IDLE && cur.callState == CallConnectionState.FAILED && !cur.isCallActive) {
+                        cur
+                    } else {
+                        cur.copy(
+                            callState = state,
+                            isTranscriptionActive = (state == CallConnectionState.AUDIO_ACTIVE)
+                        )
+                    }
+                }
             }
         }
 
@@ -317,14 +324,16 @@ class VoipCallViewModel @JvmOverloads constructor(
         }
         vmScope.launch {
             manager.riskState.collect { risk ->
-                _uiState.value = _uiState.value.copy(
-                    riskScore = risk.riskScore,
-                    victimRole = risk.victimRole?.let { roleLabelFor(it) } ?: "Unknown",
-                    scammerRole = risk.scammerRole?.let { roleLabelFor(it) } ?: "Unknown",
-                    roleConfidence = risk.roleConfidence.toFloat(),
-                    topSignals = risk.topSignals,
-                    psychologicalPressure = risk.psychologicalPressure
-                )
+                _uiState.update {
+                    it.copy(
+                        riskScore = risk.riskScore,
+                        victimRole = risk.victimRole?.let { r -> roleLabelFor(r) } ?: "Unknown",
+                        scammerRole = risk.scammerRole?.let { r -> roleLabelFor(r) } ?: "Unknown",
+                        roleConfidence = risk.roleConfidence.toFloat(),
+                        topSignals = risk.topSignals,
+                        psychologicalPressure = risk.psychologicalPressure
+                    )
+                }
                 rebuildTranscriptUi()
 
                 if (risk.riskScore >= 75 && !familyAlertSent) {
@@ -342,32 +351,32 @@ class VoipCallViewModel @JvmOverloads constructor(
         }
         vmScope.launch {
             manager.isConnected.collect { connected ->
-                _uiState.value = _uiState.value.copy(isConnected = connected)
+                _uiState.update { it.copy(isConnected = connected) }
             }
         }
         vmScope.launch {
             manager.pillsState.collect { pills ->
-                _uiState.value = _uiState.value.copy(pills = pills)
+                _uiState.update { it.copy(pills = pills) }
             }
         }
         vmScope.launch {
             CallDiagnostics.logs.collect { logs ->
-                _uiState.value = _uiState.value.copy(logs = logs)
+                _uiState.update { it.copy(logs = logs) }
             }
         }
         vmScope.launch {
             manager.sttEngineLabel.collect { label ->
-                _uiState.value = _uiState.value.copy(activeSttEngine = label)
+                _uiState.update { it.copy(activeSttEngine = label) }
             }
         }
         vmScope.launch {
             manager.isMuted.collect { muted ->
-                _uiState.value = _uiState.value.copy(isMuted = muted)
+                _uiState.update { it.copy(isMuted = muted) }
             }
         }
         vmScope.launch {
             manager.isSpeakerphone.collect { speaker ->
-                _uiState.value = _uiState.value.copy(isSpeakerphone = speaker)
+                _uiState.update { it.copy(isSpeakerphone = speaker) }
             }
         }
     }
@@ -404,12 +413,14 @@ class VoipCallViewModel @JvmOverloads constructor(
         if (token.isBlank()) {
             val err = "Refusing pre-issued call start: empty RTC token."
             CallDiagnostics.log("RTC", err, LogLevel.ERROR)
-            _uiState.value = _uiState.value.copy(
-                isCallActive = false,
-                callState = CallConnectionState.FAILED,
-                diagnosticReason = err,
-                connectionBanner = err
-            )
+            _uiState.update {
+                it.copy(
+                    isCallActive = false,
+                    callState = CallConnectionState.FAILED,
+                    diagnosticReason = err,
+                    connectionBanner = err
+                )
+            }
             return
         }
         val effectiveUid = if (uid > 0) uid else deriveDeterministicUid(resolveLocalParticipantId())

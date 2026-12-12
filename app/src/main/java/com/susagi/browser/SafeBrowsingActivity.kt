@@ -292,6 +292,16 @@ class SafeBrowsingActivity : ComponentActivity() {
                         withContext(Dispatchers.Main) {
                             interceptedThreatState.value = decision
                         }
+                        runCatching {
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.submitInputObservation(
+                                context = applicationContext,
+                                triggerType = com.susagi.agent.orchestration.ProactiveTriggerType.LINK_HANDLED,
+                                inputChannel = com.susagi.intelligence.CanonicalInputType.URL,
+                                rawContent = nextUrl,
+                                source = "safe_browser_intercept",
+                                extractedUrls = listOf(nextUrl)
+                            )
+                        }
                     } else {
                         withContext(Dispatchers.Main) {
                             currentUrlState.value = nextUrl

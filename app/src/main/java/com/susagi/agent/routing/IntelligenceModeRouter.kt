@@ -30,7 +30,9 @@ data class RoutingSignals(
     val networkAvailable: Boolean,
     val explicitRemoteConsent: Boolean,
     val remoteEndpointConfigured: Boolean = false,
-    val remoteClientAvailable: Boolean = remoteEndpointConfigured
+    val remoteClientAvailable: Boolean = remoteEndpointConfigured,
+    val isRemoteModelClient: Boolean = false,
+    val isSpecializedResearchModel: Boolean = false
 )
 
 data class ModelRoutingDecision(
@@ -100,7 +102,8 @@ object IntelligenceModeRouter {
                 )
             }
 
-            signals.localModelStatus == InferenceStatus.READY &&
+            !signals.isRemoteModelClient &&
+                signals.localModelStatus == InferenceStatus.READY &&
                 signals.availableMemoryMb >= signals.minimumLocalModelRamMb -> {
                 currentLifecycleState = SgiRuntimeLifecycleState.READY
                 ModelRoutingDecision(
@@ -108,7 +111,7 @@ object IntelligenceModeRouter {
                     reason = "On-device model READY with ${signals.availableMemoryMb} MB RAM headroom.",
                     isOfflineCapable = true,
                     disclosureLabel = if (signals.localCapability.isPretrainedOnly) {
-                        "Local AI Pretrained (${signals.localCapability.modelId})"
+                        "Local AI Baseline (${signals.localCapability.modelId})"
                     } else {
                         "Local SGI Specialized (${signals.localCapability.modelId})"
                     },
@@ -123,9 +126,17 @@ object IntelligenceModeRouter {
                 currentLifecycleState = SgiRuntimeLifecycleState.AVAILABLE
                 ModelRoutingDecision(
                     mode = SgiExecutionMode.ADVANCED_INTELLIGENCE,
-                    reason = "Local model unavailable/constrained; user explicitly authorized remote advanced inference.",
+                    reason = if (signals.isRemoteModelClient) {
+                        "Authorized hosted inference endpoint active (${signals.localCapability.modelId})."
+                    } else {
+                        "Local model unavailable/constrained; user explicitly authorized remote advanced inference."
+                    },
                     isOfflineCapable = false,
-                    disclosureLabel = "Remote Advanced AI (User-Authorized Online)",
+                    disclosureLabel = if (signals.isSpecializedResearchModel) {
+                        "Hosted Specialized Research AI (Authorized Online)"
+                    } else {
+                        "Hosted Reference AI (Authorized Online)"
+                    },
                     lifecycleState = SgiRuntimeLifecycleState.AVAILABLE
                 )
             }

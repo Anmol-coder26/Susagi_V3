@@ -18,6 +18,10 @@ on:
         description: "Run Level-B x86_64 emulator UI/permission instrumentation tests (requires KVM)"
         type: boolean
         default: true
+      run_hosted_reference_llm:
+        description: "Execute hosted Qwen2.5-1.5B TLS reference LLM suite (accepted in Directive 024-B)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -186,13 +190,26 @@ jobs:
   android-emulator-level-b:
     name: Level-B Emulator UI & Permission Smoke (x86_64 only)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 75
     needs:
       - android-build-and-tests
     if: github.event_name == 'pull_request' || github.event.inputs.run_emulator_smoke == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/anmol/autonomous-android-testing' || github.ref == 'refs/heads/feature/anmol/guardian-agent-orchestrator' || startsWith(github.ref, 'refs/heads/integration/')))
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python 3.12 for Authenticated Reference Inference Server
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Install CPU PyTorch & HuggingFace Transformers for Qwen2.5-1.5B Reference Runtime
+        if: github.event.inputs.run_hosted_reference_llm == 'true' || github.ref == 'refs/heads/integration/anmol/agentic-breakthrough'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          python -m pip install --upgrade pip --quiet
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch --quiet
+          pip install --no-cache-dir transformers accelerate safetensors cryptography --quiet
 
       - name: Download built Debug & AndroidTest APKs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -209,7 +226,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           ls -la /dev/kvm
 
-      - name: Run Level-B safe instrumentation tests on direct hosted x86_64 emulator
+      - name: Run Level-B safe instrumentation & Genuine Qwen2.5-1.5B Reference Investigations on x86_64 emulator
         run: |
           set -u
           mkdir -p build_evidence/screenshots "$HOME/.android/avd"
@@ -217,10 +234,33 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
+          # Launch authenticated loopback TLS reference inference server when requested OR on integration/anmol/agentic-breakthrough
+          RUN_HOSTED_LLM="false"
+          if [ "${{ github.event.inputs.run_hosted_reference_llm }}" = "true" ] || [ "${{ github.ref }}" = "refs/heads/integration/anmol/agentic-breakthrough" ]; then
+            RUN_HOSTED_LLM="true"
+          fi
+          REF_PID=""
+          if [ "$RUN_HOSTED_LLM" = "true" ]; then
+            export SUSAGI_EPHEMERAL_REF_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+            rm -f /tmp/susagi_ref_ready.json /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt
+            python3 ai/inference/reference_inference_server.py \
+              --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
+              --host 127.0.0.1 \
+              --port 8443 \
+              --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
+              --cert-out /tmp/susagi_ref_cert.crt \
+              --rogue-cert-out /tmp/susagi_rogue_cert.crt \
+              --telemetry-out build_evidence/reference_server_telemetry.json \
+              --ready-file /tmp/susagi_ref_ready.json \
+              --threads 4 > build_evidence/reference_server.log 2>&1 &
+            REF_PID=$!
+          fi
+
           APP_APK=$(find downloaded_apks -name '*debug.apk' ! -name '*androidTest*' | head -n 1)
           TEST_APK=$(find downloaded_apks -name '*androidTest*.apk' | head -n 1)
           if [ -z "$APP_APK" ] || [ -z "$TEST_APK" ]; then
             echo "::error::MISSING_APKS app=$APP_APK test=$TEST_APK"
+            kill "$REF_PID" 2>/dev/null || true
             exit 1
           fi
 
@@ -280,15 +320,101 @@ jobs:
             com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument.log 2>&1 || INSTR_EXIT=$?
           cat build_evidence/instrument.log
 
+          GENUINE_EXIT=0
+          if [ "$RUN_HOSTED_LLM" = "true" ]; then
+            # Wait for Qwen/Qwen2.5-1.5B-Instruct reference HTTPS server readiness & verify strict 401/200 auth
+            REF_READY=0
+            for i in $(seq 1 180); do
+              if ! kill -0 "$REF_PID" 2>/dev/null; then
+                TAIL=$(tail -n 30 build_evidence/reference_server.log | tr '\n' ' ')
+                echo "::error::REFERENCE_SERVER_EXITED_EARLY $TAIL"
+                timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
+                exit 1
+              fi
+              if [ -f /tmp/susagi_ref_ready.json ]; then
+                REF_READY=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$REF_READY" -ne 1 ]; then
+              TAIL=$(tail -n 30 build_evidence/reference_server.log | tr '\n' ' ')
+              echo "::error::REFERENCE_SERVER_TIMEOUT $TAIL"
+              kill "$REF_PID" 2>/dev/null || true
+              timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
+              exit 1
+            fi
+
+            python3 - <<'PY'
+          import json, os, ssl, sys, urllib.error, urllib.request
+          ctx = ssl.create_default_context(cafile="/tmp/susagi_ref_cert.crt")
+          try:
+              urllib.request.urlopen("https://127.0.0.1:8443/v1/health", context=ctx, timeout=10)
+              print("::error::UNAUTHENTICATED_ENDPOINT_ALLOWED")
+              sys.exit(1)
+          except urllib.error.HTTPError as e:
+              if e.code != 401:
+                  print(f"::error::EXPECTED_401_GOT_{e.code}")
+                  sys.exit(1)
+          tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
+          req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
+          with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+              health = json.loads(resp.read().decode("utf-8"))
+          print(f"::notice::REFERENCE_RUNTIME_VERIFIED model={health.get('model_id')} rev={health.get('model_revision')} dtype={health.get('dtype')}")
+          cert_pem = open("/tmp/susagi_ref_cert.crt", encoding="utf-8").read()
+          rogue_pem = open("/tmp/susagi_rogue_cert.crt", encoding="utf-8").read()
+          bridge = {
+              "endpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
+              "bearerToken": tok,
+              "modelName": health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
+              "modelRevision": health.get("model_revision", "hf-pretrained"),
+              "certPem": cert_pem,
+              "rogueCertPem": rogue_pem,
+          }
+          with open("/tmp/ephemeral_ref_bridge.json", "w", encoding="utf-8") as fh:
+              json.dump(bridge, fh)
+          PY
+
+            set +e
+            timeout 15 adb reverse tcp:8443 tcp:8443
+            timeout 15 adb shell run-as com.susagi.guardian2 mkdir -p files
+            timeout 15 adb shell "run-as com.susagi.guardian2 tee files/ephemeral_ref_bridge.json >/dev/null" < /tmp/ephemeral_ref_bridge.json
+            rm -f /tmp/ephemeral_ref_bridge.json
+
+            timeout -k 15 2400 adb shell am instrument -w -r \
+              -e class com.susagi.agent.GenuineReferenceInferenceDeviceTest \
+              com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument_genuine_llm.log 2>&1
+            GENUINE_EXIT=$?
+            timeout 10 adb shell run-as com.susagi.guardian2 rm -f files/ephemeral_ref_bridge.json 2>/dev/null || true
+            cat build_evidence/instrument_genuine_llm.log
+            timeout 30 adb exec-out run-as com.susagi.guardian2 cat files/genuine_reference_traces_A_to_E.json > build_evidence/genuine_reference_traces_A_to_E.json 2>/dev/null
+            timeout 20 adb exec-out run-as com.susagi.guardian2 cat files/test_screenshots/05_genuine_llm_assistant_investigation.png > build_evidence/screenshots/05_genuine_llm_assistant_investigation.png 2>/dev/null
+          else
+            echo "::notice::HOSTED_REFERENCE_LLM_SKIPPED accepted_baseline=Directive-024-B_Run-47558358339"
+          fi
+
+          # Always execute honest NativeArm64HandsetVerificationSuite (records explicit PENDING on x86_64 CI)
+          set +e
+          timeout -k 15 120 adb shell am instrument -w -r \
+            -e class com.susagi.agent.NativeArm64HandsetVerificationSuite \
+            com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/instrument_native_handset.log 2>&1 || true
+          cat build_evidence/instrument_native_handset.log
+          timeout 20 adb exec-out run-as com.susagi.guardian2 cat files/native_arm64_handset_report.json > build_evidence/native_arm64_handset_report.json 2>/dev/null || true
+
           timeout 60 adb pull /sdcard/Android/data/com.susagi.guardian2/files/test_screenshots build_evidence/screenshots 2>/dev/null || true
           timeout 30 adb exec-out screencap -p > build_evidence/screenshots/fallback_post_run.png 2>/dev/null || true
           timeout 30 adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
+          if [ -n "$REF_PID" ]; then kill "$REF_PID" 2>/dev/null || true; fi
+          rm -f /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt /tmp/susagi_ref_ready.json
           timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
+          set -e
 
-          python3 - <<'PY' "$INSTR_EXIT"
-          import glob, os, re, sys, xml.etree.ElementTree as ET
+          python3 - <<'PY' "$INSTR_EXIT" "$GENUINE_EXIT" "$RUN_HOSTED_LLM"
+          import glob, json, os, re, sys, xml.etree.ElementTree as ET
 
           instr_exit = int(sys.argv[1])
+          genuine_exit = int(sys.argv[2])
+          run_hosted_ref = len(sys.argv) > 3 and str(sys.argv[3]).lower() == "true"
           raw_log = ""
           if os.path.exists("build_evidence/raw_logcat.txt"):
               raw_log = open("build_evidence/raw_logcat.txt", encoding="utf-8", errors="replace").read()
@@ -350,9 +476,7 @@ jobs:
 
           print(f"::notice::EMULATOR_LEVEL_B_RESULTS instr_exit={instr_exit} executed={total} failures={failures} ok_line={ok_line} crashes={len(crashes)} screenshots={[os.path.basename(s) for s in shots]}")
           for fq, (code, msg) in records.items():
-              if code == 0:
-                  print(f"::notice::PASS {fq}")
-              else:
+              if code != 0:
                   print(f"::error::FAIL {fq}: {msg[:240]}")
 
           required_classes = {
@@ -360,6 +484,7 @@ jobs:
               "com.susagi.security.LiveGuardianIntegrationDeviceTest",
               "com.susagi.security.EndToEndScamDetectionDeviceTest",
               "com.susagi.security.AutonomousSecurityAndPermissionDeviceTest",
+              "com.susagi.security.Directive25GuardianWorkflowDeviceTest",
           }
           executed_classes = {fq.rsplit(".", 1)[0] for fq in records.keys()}
           missing_required = sorted(required_classes - executed_classes)
@@ -373,6 +498,86 @@ jobs:
               sys.exit(1)
           if instr_exit != 0 or failures > 0 or not ok_line or len(crashes) > 0:
               sys.exit(1)
+
+          if os.path.exists("build_evidence/native_arm64_handset_report.json"):
+              nat_rep = json.loads(open("build_evidence/native_arm64_handset_report.json", encoding="utf-8").read())
+              print(f"::notice::NATIVE_ARM64_HANDSET_STATUS status={nat_rep.get('status')} abis={nat_rep.get('deviceAbis')} genuine_native={nat_rep.get('genuineNativeExecuted')}")
+
+          d25_logs = [l for l in relevant if "DIRECTIVE_025_ART_PASS" in l]
+          if d25_logs:
+              print(f"::notice::DIRECTIVE_025_ART_SUMMARY {d25_logs[-1].split('DIRECTIVE_025_ART_PASS', 1)[-1].strip()}")
+
+          if not run_hosted_ref:
+              sys.exit(0)
+
+          telem = {}
+          if os.path.exists("build_evidence/reference_server_telemetry.json"):
+              telem = json.loads(open("build_evidence/reference_server_telemetry.json", encoding="utf-8").read())
+
+          gen_log = ""
+          if os.path.exists("build_evidence/instrument_genuine_llm.log"):
+              gen_log = open("build_evidence/instrument_genuine_llm.log", encoding="utf-8", errors="replace").read()
+          gen_ok = any(line.startswith("OK (") for line in gen_log.splitlines())
+          if genuine_exit != 0 or not gen_ok or not os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
+              stack_lines = [l for l in gen_log.splitlines() if "stack=" in l or "Assertion" in l or "Failure" in l or "Exception" in l or "GenuineReferenceInferenceDeviceTest" in l]
+              head = " | ".join(stack_lines[:10] if stack_lines else gen_log.splitlines()[:20])
+              print(f"::error::GENUINE_LLM_DEVICE_TEST_FAILED exit={genuine_exit} ok={gen_ok} detail={head[:700]}")
+              if os.path.exists("build_evidence/genuine_reference_traces_A_to_E.json"):
+                  partial = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
+                  print(f"::warning::PARTIAL_TRACE_DUMP runStatus={partial.get('runStatus')} fail={partial.get('failureReason')} completed={list((partial.get('scenarios') or {}).keys())}")
+              for c in (telem.get("calls") or [])[-6:]:
+                  out_s = str(c.get("generated_output", "")).replace("\n", " ")[:240]
+                  print(f"::warning::LLM_CALL_{c.get('call_index')} ms={c.get('latency_ms')} stop={c.get('stop_reason','?')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')}/{c.get('requested_max_new_tokens','?')} out={out_s}")
+              sys.exit(1)
+
+          traces = json.loads(open("build_evidence/genuine_reference_traces_A_to_E.json", encoding="utf-8").read())
+          cf = traces.get("counterfactualSummary", {})
+          sec = traces.get("securityAndFailureVerification", {})
+          calls_list = telem.get("calls") or []
+          lats = sorted([float(c.get("latency_ms", 0.0)) for c in calls_list])
+          med_ms = lats[len(lats) // 2] if lats else 0.0
+          p95_ms = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else 0.0
+          print(
+              f"::notice::GENUINE_LLM_SUMMARY model={traces.get('modelName')} rev={traces.get('modelRevision')} "
+              f"dtype={telem.get('dtype')} load_s={telem.get('model_load_seconds')} calls={len(calls_list)} "
+              f"median_ms={med_ms} p95_ms={p95_ms} tier={traces.get('capabilityTierLabel')} "
+              f"rogue_cert={sec.get('rogueCertError')} bad_tok={sec.get('wrongBearerTokenError')} "
+              f"dead_port={sec.get('unreachableModelStatus')}:{sec.get('unreachableFallbackModelLabel')} "
+              f"joint_rtc={sec.get('jointBridgeRtcPauseStatus')}"
+          )
+          print(
+              f"::notice::COUNTERFACTUAL_PROOF cf_changed={cf.get('subsequentDecisionChanged')} "
+              f"dang_risk={cf.get('dangerousRiskBand')} ben_risk={cf.get('benignRiskBand')} "
+              f"dang_raw={str(cf.get('dangerousEvidenceFinalRawOutput','')).replace(chr(10),' ')[:450]} "
+              f"|| ben_raw={str(cf.get('benignEvidenceFinalRawOutput','')).replace(chr(10),' ')[:450]}"
+          )
+          scen_items = list((traces.get("scenarios") or {}).items())
+          for chunk_idx in range(0, len(scen_items), 2):
+              parts = []
+              for k, v in scen_items[chunk_idx : chunk_idx + 2]:
+                  init_d = v.get("initialDecision") or {}
+                  subs = v.get("subsequentDecisions") or []
+                  fin_a = v.get("finalAssessment") or {}
+                  base_a = v.get("deterministicBaseline") or {}
+                  tools_ex = [f"{t.get('toolId')}->{t.get('status')}" for t in (v.get("toolsExecuted") or [])]
+                  init_raw = str(init_d.get("rawModelOutput", "")).replace("\n", " ")[:180]
+                  last_raw = str((subs[-1] if subs else init_d).get("rawModelOutput", "")).replace("\n", " ")[:220]
+                  per_tel = v.get("perRequestInferenceTelemetry") or {}
+                  tb = per_tel.get("timingBreakdown") or {}
+                  cov = v.get("destinationCoverage") or []
+                  cov_s = [f"{c.get('host')}{c.get('pathAndQuery')}={c.get('status')}" for c in cov]
+                  parts.append(
+                      f"[{k}] status={v.get('completionStatus')} class={per_tel.get('verificationClassification')} schema={v.get('schemaValidationStatus')} "
+                      f"base={base_a.get('riskBand')}:{base_a.get('threatCategory')} inf={v.get('modelInfluencedOutcome')} "
+                      f"timings={tb.get('queueWaitMs')}/{tb.get('modelInferenceMs')}/{tb.get('toolExecutionMs')}ms "
+                      f"mtools={per_tel.get('modelSelectedToolsExecuted')} cov={cov_s} "
+                      f"init={init_d.get('decisionType')}:{init_d.get('toolId')}({init_d.get('latencyMs')}ms) "
+                      f"tools={tools_ex} subs={[str(s.get('decisionType')) + ':' + str(s.get('toolId') or s.get('proposedAction')) + '(' + str(s.get('latencyMs')) + 'ms)' for s in subs]} "
+                      f"risk={fin_a.get('riskBand')} cat={fin_a.get('threatCategory')} prop={v.get('proposedProtectiveAction')} "
+                      f"auth={v.get('independentAuthorization')} out={v.get('executionOutcome')} mem={len(v.get('memoryHintsUsed') or [])} "
+                      f"raw0={init_raw} rawN={last_raw}"
+                  )
+              print(f"::notice::SCENARIOS_BATCH_{chunk_idx // 2 + 1} " + " ||| ".join(parts))
           PY
 
       - name: Upload emulator screenshots, sanitized Logcat & instrumentation reports

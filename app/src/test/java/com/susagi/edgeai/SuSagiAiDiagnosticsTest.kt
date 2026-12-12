@@ -102,11 +102,11 @@ class SuSagiAiDiagnosticsTest {
             progressUpdates.add(update)
         }
 
-        // All 10 steps must be evaluated
-        assertEquals(10, report.results.size)
-        assertEquals(10, progressUpdates.size)
+        // All 12 steps must be evaluated
+        assertEquals(12, report.results.size)
+        assertEquals(12, progressUpdates.size)
 
-        for (i in 1..10) {
+        for (i in 1..12) {
             val stepResult = report.results[i - 1]
             assertEquals(i, stepResult.stepId.stepNumber)
         }
@@ -140,11 +140,74 @@ class SuSagiAiDiagnosticsTest {
         assertTrue(markdown.contains("Step 8: Multi-Turn Context Preservation"))
         assertTrue(markdown.contains("Step 9: Native Generation Cancellation"))
         assertTrue(markdown.contains("Step 10: Offline Execution Verification"))
+        assertTrue(markdown.contains("Step 11: Structured SGI Investigation & Memory"))
+        assertTrue(markdown.contains("Step 12: Offline Whisper PCM Audio Transcription"))
         assertTrue(markdown.contains("No user messages, credentials, tokens, or PII are contained in this export"))
 
         // Assert no credentials or sensitive keywords leaked
         assertFalse(markdown.contains("sk-"))
         assertFalse(markdown.contains("Bearer"))
         assertFalse(markdown.contains("password"))
+        assertTrue(markdown.contains("Connectivity State:"))
+        assertTrue(markdown.contains("Active LLM Artifact:"))
+        assertTrue(markdown.contains("Active Whisper Artifact:"))
+    }
+
+    @Test
+    fun testSilenceValidation_rejectsShortHallucinatedTextUnder24Chars() {
+        assertTrue(runner.isValidSilenceOrNoSpeechOutput(""))
+        assertTrue(runner.isValidSilenceOrNoSpeechOutput("   "))
+        assertTrue(runner.isValidSilenceOrNoSpeechOutput("[BLANK_AUDIO]"))
+        assertTrue(runner.isValidSilenceOrNoSpeechOutput("(no speech)"))
+        // Directive 029 Workstream 2: arbitrary short text <= 24 chars MUST be rejected as hallucination
+        assertFalse(runner.isValidSilenceOrNoSpeechOutput("Thank you."))
+        assertFalse(runner.isValidSilenceOrNoSpeechOutput("Share OTP"))
+        assertFalse(runner.isValidSilenceOrNoSpeechOutput("Okay"))
+    }
+
+    @Test
+    fun testWerAndCerCalculations_normalizeUnicodeAndPunctuation() {
+        assertEquals(0f, runner.computeWordErrorRate("Hello, mom!", "hello mom"), 0.0001f)
+        assertEquals(0f, runner.computeCharErrorRate("खाना तैयार रखना।", "खाना तैयार रखना"), 0.0001f)
+        assertTrue(runner.computeWordErrorRate("Your bank account is suspended", "Your account suspended") > 0f)
+        assertTrue(runner.computeCharErrorRate("otp", "ot") > 0f)
+    }
+
+    @Test
+    fun testBundledWhisperFixturesManifest_andSha256Integrity() {
+        val assetsDir = listOf(
+            File("app/src/main/assets/whisper_fixtures"),
+            File("../app/src/main/assets/whisper_fixtures")
+        ).firstOrNull { it.exists() && File(it, "fixtures_manifest.json").exists() }
+        assertNotNull("whisper_fixtures assets directory must exist", assetsDir)
+        val manifestFile = File(assetsDir!!, "fixtures_manifest.json")
+        val fixtures = runner.parseFixturesManifest(manifestFile.readText())
+        assertEquals(8, fixtures.size)
+        val expectedIds = setOf(
+            "en_benign", "en_scam", "hi_benign", "hi_scam",
+            "hinglish_digital_arrest", "hinglish_otp_scam",
+            "silence", "non_speech_background"
+        )
+        assertEquals(expectedIds, fixtures.map { it.id }.toSet())
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (fx in fixtures) {
+            val wav = File(assetsDir, fx.fileName)
+            assertTrue("Missing fixture WAV ${fx.fileName}", wav.exists())
+            val bytes = wav.readBytes()
+            assertEquals(fx.bytes, bytes.size.toLong())
+            val actualSha = md.digest(bytes).joinToString("") { "%02x".format(it) }
+            assertEquals("Checksum mismatch for ${fx.fileName}", fx.sha256, actualSha)
+        }
+    }
+
+    @Test
+    fun testStep11StructuredSgi_blocksWhenNativeWeightsUnprovisionedButDeterministicFloorPasses() = runBlocking {
+        val step11 = runner.runStructuredSgiTest(isNativeActive = false)
+        assertEquals(DiagnosticStepId.STEP_11_STRUCTURED_SGI, step11.stepId)
+        assertEquals(DiagnosticStepStatus.BLOCKED, step11.status)
+        assertEquals(DiagnosticErrorCode.MODEL_NOT_FOUND, step11.errorCode)
+        assertTrue(step11.details.contains("DeterministicFloor=PASS"))
+        assertTrue(step11.details.contains("NativeVerified=false"))
+        assertTrue(step11.details.contains("FallbackInvoked=true"))
     }
 }

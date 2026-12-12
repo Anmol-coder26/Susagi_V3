@@ -4,8 +4,13 @@ import com.susagi.agent.contracts.AgentDecision
 import com.susagi.agent.contracts.AgentDecisionType
 import com.susagi.agent.contracts.AgentModelClient
 import com.susagi.agent.contracts.AgentModelRequest
+import com.susagi.agent.contracts.DestinationCoverageEntry
+import com.susagi.agent.contracts.DestinationCoverageEvaluator
+import com.susagi.agent.contracts.DestinationCoverageStatus
 import com.susagi.agent.contracts.EdgeInferenceAgentModelAdapter
 import com.susagi.agent.contracts.InferenceStatus
+import com.susagi.agent.contracts.ModelCapability
+import com.susagi.agent.contracts.ModelOriginClassification
 import com.susagi.agent.contracts.RegisteredEvidence
 import com.susagi.agent.contracts.ThreatRelevance
 import com.susagi.agent.contracts.ToolCall
@@ -52,6 +57,7 @@ import com.susagi.intelligence.NavigationOutcome
 import com.susagi.intelligence.NavigationPolicy
 import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.PromptInjectionInspection
+import com.susagi.intelligence.ProtectiveActionRecommendation
 import com.susagi.policy.CommunicationActionType
 import com.susagi.policy.CommunicationExecutionGateway
 import com.susagi.policy.CommunicationExecutionOutcome
@@ -116,8 +122,231 @@ data class IterationDecisionRecord(
     val arguments: Map<String, String> = emptyMap(),
     val toolStatus: String? = null,
     val proposedAction: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val rawModelOutput: String? = null,
+    val latencyMs: Long = 0L,
+    val inferenceExecutionId: String? = null,
+    val backendUsed: String? = null,
+    val generatedTokenCount: Int = 0,
+    val startedAtMs: Long = 0L,
+    val completedAtMs: Long = 0L,
+    val isRealNativeJni: Boolean = false
 )
+
+enum class FinalAssessmentProvenance {
+    NATIVE_MODEL_AND_VERIFIED_EVIDENCE,
+    HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE,
+    DETERMINISTIC_SAFETY_FLOOR,
+    LIGHTWEIGHT_CLASSIFIER_ONLY,
+    MODEL_ABSTAINED_OR_CLARIFICATION
+}
+
+enum class AgenticVerificationClassification {
+    DETERMINISTIC_PROTECTION_ONLY,
+    SCRIPTED_OR_CONTROLLED_DOUBLE,
+    GENUINE_HOSTED_MODEL_EXECUTED,
+    GENUINE_NATIVE_MODEL_EXECUTED,
+    COMPLETED_AGENTIC_INVESTIGATION,
+    GENUINE_CLARIFICATION_OR_ABSTENTION,
+    DEGRADED_OR_INCOMPLETE
+}
+
+data class InvestigationTimingBreakdown(
+    val queueWaitMs: Long = 0L,
+    val orchestrationTotalMs: Long = 0L,
+    val modelInferenceMs: Long = 0L,
+    val toolExecutionMs: Long = 0L,
+    val reflectionRetries: Int = 0,
+    val overallDeadlineMs: Long = 0L,
+    val schedulerExpirationMs: Long = 0L
+)
+
+data class AgenticVerificationResult(
+    val classification: AgenticVerificationClassification,
+    val isGenuineModelExecution: Boolean,
+    val isCompletedAgenticInvestigation: Boolean,
+    val modelSelectedToolsExecuted: List<String>,
+    val modelSelectedToolsSucceeded: Int,
+    val deterministicFastToolsExecuted: List<String>,
+    val failureReasons: List<String>
+)
+
+/**
+ * Centralized evidence-backed agentic verification predicate (Workstream A).
+ * Explicitly rejects mandatory `fast-0` / `fallback-*` screening calls as proof of model agency,
+ * separates test doubles from genuine hosted/native model execution, and distinguishes immediate
+ * genuine clarification/abstention from completed multi-step evidence-grounded investigations.
+ */
+object AgenticVerificationEvaluator {
+    private val scriptedMarkers = listOf("scripted", "test-double", "mock", "stub", "fake", "kotlin_unit_test")
+
+    fun isFastOrFallbackCall(call: ToolCall): Boolean =
+        call.callId == "fast-0" || call.callId.startsWith("fallback-")
+
+    fun isScriptedOrControlledDouble(
+        capability: ModelCapability,
+        anyRealNativeJniExecuted: Boolean,
+        generatedTokenCount: Int,
+        iterationDecisions: List<IterationDecisionRecord>
+    ): Boolean {
+        if (capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE) {
+            return false
+        }
+        val idLower = capability.modelId.lowercase(Locale.ROOT)
+        val backendLower = capability.runtimeBackend.lowercase(Locale.ROOT)
+        if (scriptedMarkers.any { it in idLower || it in backendLower }) {
+            return true
+        }
+        return !anyRealNativeJniExecuted && generatedTokenCount <= 0 && iterationDecisions.isNotEmpty()
+    }
+
+    fun evaluate(
+        capability: ModelCapability,
+        inferenceStatus: InferenceStatus,
+        completionStatus: LoopCompletionStatus,
+        modelOutputDiscarded: Boolean,
+        reflectionPassed: Boolean,
+        callsExecuted: List<ToolCall>,
+        results: List<ToolResult>,
+        iterationDecisions: List<IterationDecisionRecord>,
+        generatedTokenCount: Int,
+        anyRealNativeJniExecuted: Boolean,
+        finalAssessmentProvenance: FinalAssessmentProvenance
+    ): AgenticVerificationResult {
+        val fastCalls = callsExecuted.filter(::isFastOrFallbackCall)
+        val modelCalls = callsExecuted.filterNot(::isFastOrFallbackCall)
+        val modelCallIds = modelCalls.map { it.callId }.toSet()
+        val modelResults = results.filter { it.callId in modelCallIds }
+        val modelSucceededCount = modelResults.count { it.succeeded && it.status != ToolResultStatus.FAILED_OPERATION }
+
+        val scriptedDouble = isScriptedOrControlledDouble(
+            capability = capability,
+            anyRealNativeJniExecuted = anyRealNativeJniExecuted,
+            generatedTokenCount = generatedTokenCount,
+            iterationDecisions = iterationDecisions
+        )
+        val genuineNative = !scriptedDouble &&
+            anyRealNativeJniExecuted &&
+            generatedTokenCount > 0 &&
+            inferenceStatus == InferenceStatus.READY &&
+            !modelOutputDiscarded &&
+            finalAssessmentProvenance in setOf(
+                FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE,
+                FinalAssessmentProvenance.MODEL_ABSTAINED_OR_CLARIFICATION
+            )
+        val genuineHosted = !scriptedDouble &&
+            capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE &&
+            inferenceStatus == InferenceStatus.READY &&
+            iterationDecisions.isNotEmpty() &&
+            generatedTokenCount > 0 &&
+            !modelOutputDiscarded &&
+            finalAssessmentProvenance in setOf(
+                FinalAssessmentProvenance.HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE,
+                FinalAssessmentProvenance.MODEL_ABSTAINED_OR_CLARIFICATION
+            )
+        val isGenuineModel = genuineNative || genuineHosted
+
+        val reasons = mutableListOf<String>()
+        if (inferenceStatus != InferenceStatus.READY) reasons.add("inferenceStatus=${inferenceStatus.name}")
+        if (modelOutputDiscarded) reasons.add("modelOutputDiscarded=true")
+        if (!reflectionPassed) reasons.add("reflectionFailed")
+        if (scriptedDouble) reasons.add("scriptedOrControlledDouble")
+        if (modelCalls.isEmpty()) reasons.add("noModelSelectedToolCalls(only=${fastCalls.joinToString { it.callId }})")
+        if (modelCalls.isNotEmpty() && modelSucceededCount == 0) reasons.add("allModelSelectedToolCallsFailed")
+        if (completionStatus !in setOf(LoopCompletionStatus.COMPLETED, LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED)) {
+            reasons.add("completionStatus=${completionStatus.name}")
+        }
+
+        val hasFinalDecision = iterationDecisions.any { it.decisionType == AgentDecisionType.FINAL_ASSESSMENT }
+        val isClarifyOrAbstain = isGenuineModel &&
+            reflectionPassed &&
+            completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED)
+        val isCompletedAgentic = isGenuineModel &&
+            reflectionPassed &&
+            completionStatus == LoopCompletionStatus.COMPLETED &&
+            hasFinalDecision &&
+            modelCalls.isNotEmpty() &&
+            modelSucceededCount > 0
+
+        val classification = when {
+            finalAssessmentProvenance == FinalAssessmentProvenance.DETERMINISTIC_SAFETY_FLOOR &&
+                inferenceStatus == InferenceStatus.UNAVAILABLE &&
+                iterationDecisions.isEmpty() ->
+                AgenticVerificationClassification.DETERMINISTIC_PROTECTION_ONLY
+            scriptedDouble ->
+                AgenticVerificationClassification.SCRIPTED_OR_CONTROLLED_DOUBLE
+            isCompletedAgentic ->
+                AgenticVerificationClassification.COMPLETED_AGENTIC_INVESTIGATION
+            isClarifyOrAbstain ->
+                AgenticVerificationClassification.GENUINE_CLARIFICATION_OR_ABSTENTION
+            genuineNative && completionStatus == LoopCompletionStatus.COMPLETED && reflectionPassed ->
+                AgenticVerificationClassification.GENUINE_NATIVE_MODEL_EXECUTED
+            genuineHosted && completionStatus == LoopCompletionStatus.COMPLETED && reflectionPassed ->
+                AgenticVerificationClassification.GENUINE_HOSTED_MODEL_EXECUTED
+            iterationDecisions.isEmpty() && inferenceStatus == InferenceStatus.UNAVAILABLE ->
+                AgenticVerificationClassification.DETERMINISTIC_PROTECTION_ONLY
+            else ->
+                AgenticVerificationClassification.DEGRADED_OR_INCOMPLETE
+        }
+
+        return AgenticVerificationResult(
+            classification = classification,
+            isGenuineModelExecution = isGenuineModel,
+            isCompletedAgenticInvestigation = isCompletedAgentic,
+            modelSelectedToolsExecuted = modelCalls.map { it.toolId },
+            modelSelectedToolsSucceeded = modelSucceededCount,
+            deterministicFastToolsExecuted = fastCalls.map { "${it.callId}:${it.toolId}" },
+            failureReasons = reasons
+        )
+    }
+}
+
+/**
+ * Per-investigation inference verification telemetry (Directive 029 Workstream 1 / Agentic Closure Workstream A).
+ * Proves per-request whether genuine hosted or native token generation and model-selected tool execution occurred,
+ * rather than inferring capability from global readiness or mandatory deterministic `fast-0` screening calls.
+ */
+data class PerRequestInferenceTelemetry(
+    val investigationId: String,
+    val observationId: String,
+    val inferenceExecutionIds: List<String> = emptyList(),
+    val actualBackendUsed: String = "Deterministic-SafetyBarrier-Fallback",
+    val modelArtifactId: String = "none",
+    val generatedTokenCount: Int = 0,
+    val generationStartedAtMs: Long = 0L,
+    val generationCompletedAtMs: Long = 0L,
+    val rawStructuredResponseRedacted: String = "",
+    val schemaValidationOutcome: String = "NOT_INVOKED",
+    val toolExecutionOutcome: String = "NO_TOOLS",
+    val evidenceValidationOutcome: String = "NO_CLAIMS",
+    val finalAssessmentProvenance: FinalAssessmentProvenance = FinalAssessmentProvenance.DETERMINISTIC_SAFETY_FLOOR,
+    val fallbackInvoked: Boolean = true,
+    val fallbackReason: String? = null,
+    val realNativeJniExecuted: Boolean = false,
+    val timingBreakdown: InvestigationTimingBreakdown = InvestigationTimingBreakdown(),
+    val modelSelectedToolsExecuted: List<String> = emptyList(),
+    val modelSelectedToolsSucceeded: Int = 0,
+    val deterministicFastToolsExecuted: List<String> = emptyList(),
+    val verificationClassification: AgenticVerificationClassification = AgenticVerificationClassification.DETERMINISTIC_PROTECTION_ONLY,
+    val isGenuineModelExecution: Boolean = false,
+    val isCompletedAgenticInvestigation: Boolean = false,
+    val verificationFailureReasons: List<String> = emptyList(),
+    val modelContextCapacity: Int = 0,
+    val effectivePromptTokens: Int = 0,
+    val requestedGenerationTokens: Int = 0,
+    val lastStopReason: String = "",
+    val lastParserFailure: String? = null,
+    val reflectionFeedbackHistory: List<String> = emptyList()
+) {
+    fun isNativeExecutionVerifiedForRequest(): Boolean =
+        realNativeJniExecuted &&
+            inferenceExecutionIds.isNotEmpty() &&
+            generatedTokenCount > 0 &&
+            generationStartedAtMs > 0L &&
+            generationCompletedAtMs >= generationStartedAtMs &&
+            !fallbackInvoked &&
+            finalAssessmentProvenance == FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE
+}
 
 data class AgentExecutionTrace(
     val incidentId: String,
@@ -149,8 +378,13 @@ data class AgentExecutionTrace(
     val communicationAuthorization: CentralActionAuthorization? = null,
     val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
     val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
-    val researchModeExperimental: Boolean = false
+    val researchModeExperimental: Boolean = false,
+    val modelInfluencedOutcome: Boolean = false,
+    val inferenceTelemetry: PerRequestInferenceTelemetry? = null,
+    val deterministicBaselineAssessment: CanonicalSecurityAssessment? = null,
+    val destinationCoverage: List<DestinationCoverageEntry> = emptyList()
 ) {
+    fun isAgenticVerified(): Boolean = inferenceTelemetry?.isCompletedAgenticInvestigation == true
     /**
      * Exports a structured redacted JSON trace capturing all 9 Directive 024 §3 fields
      * cleanly for UI inspection, automated verification, and engineering audit.
@@ -162,6 +396,16 @@ data class AgentExecutionTrace(
         root.put("inferenceStatus", inferenceStatus.name)
         root.put("executionMode", routingDecision.mode.name)
         root.put("researchModeExperimental", researchModeExperimental)
+        root.put("modelInfluencedOutcome", modelInfluencedOutcome)
+        root.put(
+            "schemaValidationStatus",
+            when {
+                modelOutputDiscarded -> "REFLECTOR_DISCARDED"
+                inferenceStatus == InferenceStatus.MALFORMED_OUTPUT -> "MALFORMED_REJECTED"
+                inferenceStatus == InferenceStatus.READY && iterationDecisions.isNotEmpty() -> "VALID_SCHEMA"
+                else -> "DETERMINISTIC_ONLY"
+            }
+        )
         root.put("completionStatus", completionStatus.name)
 
         val initDec = iterationDecisions.firstOrNull()
@@ -170,7 +414,11 @@ data class AgentExecutionTrace(
                 put("iteration", it.iteration)
                 put("decisionType", it.decisionType.name)
                 if (it.toolId != null) put("toolId", it.toolId)
+                if (it.arguments.isNotEmpty()) put("arguments", org.json.JSONObject(it.arguments))
                 if (it.proposedAction != null) put("proposedAction", it.proposedAction)
+                if (it.note != null) put("note", it.note)
+                if (it.rawModelOutput != null) put("rawModelOutput", it.rawModelOutput)
+                put("latencyMs", it.latencyMs)
             }
         } ?: org.json.JSONObject.NULL)
 
@@ -180,8 +428,11 @@ data class AgentExecutionTrace(
                 put("iteration", dec.iteration)
                 put("decisionType", dec.decisionType.name)
                 if (dec.toolId != null) put("toolId", dec.toolId)
+                if (dec.arguments.isNotEmpty()) put("arguments", org.json.JSONObject(dec.arguments))
                 if (dec.proposedAction != null) put("proposedAction", dec.proposedAction)
                 if (dec.note != null) put("note", dec.note)
+                if (dec.rawModelOutput != null) put("rawModelOutput", dec.rawModelOutput)
+                put("latencyMs", dec.latencyMs)
             })
         }
         root.put("subsequentDecisions", subArr)
@@ -221,6 +472,69 @@ data class AgentExecutionTrace(
             "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}:${it.failureReason ?: "OK"}"
         } ?: destinationRecords.firstOrNull()?.state?.name ?: "NONE")
         root.put("memoryHintsUsed", org.json.JSONArray(memoryHintsUsed))
+        deterministicBaselineAssessment?.let { base ->
+            root.put("deterministicBaseline", org.json.JSONObject().apply {
+                put("riskBand", base.riskBand.name)
+                put("threatCategory", base.threatCategory)
+                put("evidenceCount", base.detectedEvidence.size)
+            })
+        }
+        inferenceTelemetry?.let { tel ->
+            root.put("perRequestInferenceTelemetry", org.json.JSONObject().apply {
+                put("investigationId", tel.investigationId)
+                put("observationId", tel.observationId)
+                put("inferenceExecutionIds", org.json.JSONArray(tel.inferenceExecutionIds))
+                put("actualBackendUsed", tel.actualBackendUsed)
+                put("modelArtifactId", tel.modelArtifactId)
+                put("generatedTokenCount", tel.generatedTokenCount)
+                put("generationStartedAtMs", tel.generationStartedAtMs)
+                put("generationCompletedAtMs", tel.generationCompletedAtMs)
+                put("rawStructuredResponseRedacted", tel.rawStructuredResponseRedacted)
+                put("schemaValidationOutcome", tel.schemaValidationOutcome)
+                put("toolExecutionOutcome", tel.toolExecutionOutcome)
+                put("evidenceValidationOutcome", tel.evidenceValidationOutcome)
+                put("finalAssessmentProvenance", tel.finalAssessmentProvenance.name)
+                put("fallbackInvoked", tel.fallbackInvoked)
+                if (tel.fallbackReason != null) put("fallbackReason", tel.fallbackReason)
+                put("realNativeJniExecuted", tel.realNativeJniExecuted)
+                put("nativeExecutionVerifiedForRequest", tel.isNativeExecutionVerifiedForRequest())
+                put("verificationClassification", tel.verificationClassification.name)
+                put("isGenuineModelExecution", tel.isGenuineModelExecution)
+                put("isCompletedAgenticInvestigation", tel.isCompletedAgenticInvestigation)
+                put("modelSelectedToolsExecuted", org.json.JSONArray(tel.modelSelectedToolsExecuted))
+                put("modelSelectedToolsSucceeded", tel.modelSelectedToolsSucceeded)
+                put("deterministicFastToolsExecuted", org.json.JSONArray(tel.deterministicFastToolsExecuted))
+                put("verificationFailureReasons", org.json.JSONArray(tel.verificationFailureReasons))
+                put("modelContextCapacity", tel.modelContextCapacity)
+                put("effectivePromptTokens", tel.effectivePromptTokens)
+                put("requestedGenerationTokens", tel.requestedGenerationTokens)
+                if (tel.lastStopReason.isNotBlank()) put("lastStopReason", tel.lastStopReason)
+                if (tel.lastParserFailure != null) put("lastParserFailure", tel.lastParserFailure)
+                put("reflectionFeedbackHistory", org.json.JSONArray(tel.reflectionFeedbackHistory))
+                put("timingBreakdown", org.json.JSONObject().apply {
+                    put("queueWaitMs", tel.timingBreakdown.queueWaitMs)
+                    put("orchestrationTotalMs", tel.timingBreakdown.orchestrationTotalMs)
+                    put("modelInferenceMs", tel.timingBreakdown.modelInferenceMs)
+                    put("toolExecutionMs", tel.timingBreakdown.toolExecutionMs)
+                    put("reflectionRetries", tel.timingBreakdown.reflectionRetries)
+                    put("overallDeadlineMs", tel.timingBreakdown.overallDeadlineMs)
+                    put("schedulerExpirationMs", tel.timingBreakdown.schedulerExpirationMs)
+                })
+            })
+        }
+        val covArr = org.json.JSONArray()
+        destinationCoverage.forEach { cov ->
+            covArr.put(org.json.JSONObject().apply {
+                put("rawUrl", cov.rawUrl)
+                put("normalizedUrl", cov.normalizedUrl)
+                put("host", cov.host)
+                put("pathAndQuery", cov.pathAndQuery)
+                put("status", cov.status.name)
+                put("inspectedByTools", org.json.JSONArray(cov.inspectedByTools))
+                if (cov.lastError != null) put("lastError", cov.lastError)
+            })
+        }
+        root.put("destinationCoverage", covArr)
         return root.toString(2)
     }
 }
@@ -270,10 +584,16 @@ class GuardianAgentOrchestrator(
     private val urlRegex = Regex("""(?:https?://|hxxps?://|upi://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
     private val vpaRegex = Regex("""\b[A-Za-z0-9._-]{2,}@(?:ok[a-z0-9]+|ybl|ibl|paytm|axl|upi|icici|sbi|hdfc|axis|demo)\b""", RegexOption.IGNORE_CASE)
 
-    suspend fun investigate(observation: SecurityObservation): AgentExecutionTrace = withContext(Dispatchers.Default) {
+    suspend fun investigate(
+        observation: SecurityObservation,
+        queueWaitMs: Long = 0L,
+        schedulerExpirationMs: Long = 0L
+    ): AgentExecutionTrace = withContext(Dispatchers.Default) {
         val startMs = clockMs()
         val deadlineMs = startMs + config.overallDeadlineMs
         val incidentId = "SGI-" + UUID.randomUUID().toString().take(8).uppercase()
+        var cumulativeModelInferenceMs = 0L
+        var cumulativeToolExecutionMs = 0L
 
         val injection = PromptInjectionGuard.inspectUntrustedInput(observation.rawContent)
         val evidenceRegistry = EvidenceRegistry(clockMs)
@@ -333,21 +653,33 @@ class GuardianAgentOrchestrator(
             purpose = "Mandatory initial fast screening"
         )
         seenSignatures.add(fastScreenCall.canonicalSignature())
+        val fastToolStartMs = clockMs()
         val fastResult = toolRegistry.execute(fastScreenCall, registeredEvidence.size)
+        cumulativeToolExecutionMs += (clockMs() - fastToolStartMs).coerceAtLeast(0L)
         callsExecuted.add(fastScreenCall)
         recordToolResult(fastResult)
 
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
         val discoveredVpasInitial = extractUniqueVpas(observation)
+        val bareDomainsInitial = Regex("""\b[a-z0-9._-]+\.(?:com|in|org|net|top|xyz|info|click|link)\b""", RegexOption.IGNORE_CASE)
+            .findAll(observation.rawContent).map { it.value.lowercase(Locale.ROOT) }.toList()
+        val genericSources = setOf(
+            "user_shared", "user_manual_scan", "assistant_analyze_message", "assistant_inspect_url",
+            "assistant_inspect_upi", "assistant_inspect_qr", "assistant_auto_investigate", "diagnostics_synthetic"
+        )
+        val nonGenericSource = observation.source.trim().lowercase(Locale.ROOT)
+            .takeIf { it.isNotBlank() && it !in genericSources && !it.startsWith("ab_") }
         val queryEntities = buildSet {
             discoveredUrlsInitial.forEach { dest ->
-                runCatching { URI(if ("://" in dest) dest else "https://$dest").host?.lowercase(Locale.ROOT) }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() && !it.equals("pay", ignoreCase = true) }
+                DestinationCoverageEvaluator.extractHost(dest)
+                    .takeIf { it.isNotBlank() && !it.equals("pay", ignoreCase = true) }
                     ?.let { add(it) }
-                add(dest.lowercase(Locale.ROOT))
+                add(DestinationCoverageEvaluator.normalizeExactUrl(dest))
             }
+            bareDomainsInitial.forEach { add(it) }
             discoveredVpasInitial.forEach { add(it.lowercase(Locale.ROOT)) }
+            nonGenericSource?.let { add("sender:$it") }
+            observation.participantId?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { add("sender:$it") }
         }
         val fastCategory = fastResult.facts["threatCategory"].orEmpty()
         val hintBudgetChars = (modelClient.capability.maxContextTokens * 2).coerceIn(240, 1400)
@@ -387,15 +719,23 @@ class GuardianAgentOrchestrator(
         }
 
         val effectiveRamMb = if (config.availableMemoryMb > 0L) config.availableMemoryMb else IntelligenceModeRouter.probeAvailableMemoryMb()
+        val isRemoteClient = modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
+        val remoteReady = isRemoteClient && modelClient.currentStatus() == InferenceStatus.READY
         val routingDecision = IntelligenceModeRouter.selectMode(
             RoutingSignals(
-                localModelStatus = modelClient.currentStatus(),
+                localModelStatus = if (isRemoteClient) InferenceStatus.UNAVAILABLE else modelClient.currentStatus(),
                 localCapability = modelClient.capability,
                 availableMemoryMb = effectiveRamMb,
                 incidentRequiresDeepContext = fastResult.observedRiskBand != Risk.HIGH || discoveredUrlsInitial.size > 1 || modelClient.currentStatus() == InferenceStatus.READY,
                 strictLowLatencyRequired = false,
                 networkAvailable = config.networkAvailable,
-                explicitRemoteConsent = memorySystem.getVerifiedPreferences().explicitRemoteAiConsent
+                explicitRemoteConsent = observation.authorizationContext.remoteInferenceAllowed ||
+                    memorySystem.getVerifiedPreferences().explicitRemoteAiConsent ||
+                    remoteReady,
+                remoteEndpointConfigured = isRemoteClient,
+                remoteClientAvailable = remoteReady,
+                isRemoteModelClient = isRemoteClient,
+                isSpecializedResearchModel = !modelClient.capability.isPretrainedOnly
             )
         )
 
@@ -410,12 +750,56 @@ class GuardianAgentOrchestrator(
         var lastFailedReflection: ReflectionOutcome? = null
         val rawRejectedFromFinalDecision = mutableListOf<String>()
         val iterationDecisions = mutableListOf<IterationDecisionRecord>()
+        val inferenceExecutionIds = mutableListOf<String>()
+        val reflectionFeedbackHistory = mutableListOf<String>()
+        var totalGeneratedTokens = 0
+        var maxEffectivePromptTokens = 0
+        var lastRequestedGenerationTokens = 0
+        var lastStopReason = ""
+        var lastParserFailure: String? = null
+        var firstGenStartedAtMs = 0L
+        var lastGenCompletedAtMs = 0L
+        var lastBackendUsed = "Deterministic-SafetyBarrier-Fallback"
+        var lastModelArtifactUsed = "none"
+        var anyRealNativeJniExecuted = false
+        var lastRawModelOutput = ""
         var lastInferStatus = modelClient.currentStatus()
         val modelLabel = if (lastInferStatus == InferenceStatus.READY) {
             val tag = if (modelClient.capability.isPretrainedOnly) "PRETRAINED" else "SPECIALIZED"
             "${modelClient.capability.modelId} ($tag)"
         } else {
             "DETERMINISTIC_FALLBACK (MODEL_${lastInferStatus.name})"
+        }
+
+        fun recordIterationTelemetry(
+            iteration: Int,
+            decisionType: AgentDecisionType,
+            resp: com.susagi.agent.contracts.AgentModelResponse,
+            toolId: String? = null,
+            arguments: Map<String, String> = emptyMap(),
+            toolStatus: String? = null,
+            proposedAction: String? = null,
+            note: String? = null
+        ) {
+            iterationDecisions.add(
+                IterationDecisionRecord(
+                    iteration = iteration,
+                    decisionType = decisionType,
+                    toolId = toolId,
+                    arguments = arguments,
+                    toolStatus = toolStatus,
+                    proposedAction = proposedAction,
+                    note = note,
+                    rawModelOutput = resp.rawOutput.take(1024),
+                    latencyMs = resp.latencyMs,
+                    inferenceExecutionId = resp.inferenceExecutionId,
+                    backendUsed = resp.backendUsed,
+                    generatedTokenCount = resp.generatedTokenCount,
+                    startedAtMs = resp.generationStartedAtMs,
+                    completedAtMs = resp.generationCompletedAtMs,
+                    isRealNativeJni = resp.isRealNativeJni
+                )
+            )
         }
 
         if (lastInferStatus == InferenceStatus.READY) {
@@ -449,11 +833,14 @@ class GuardianAgentOrchestrator(
                 )
 
                 val remainingMs = (deadlineMs - clockMs()).coerceAtLeast(100L)
+                val inferStartClockMs = clockMs()
                 val modelResp = try {
                     withTimeoutOrNull(remainingMs) { modelClient.decideNextStep(req) }
                 } catch (c: CancellationException) {
                     completionStatus = LoopCompletionStatus.CANCELLED
                     throw c
+                } finally {
+                    cumulativeModelInferenceMs += (clockMs() - inferStartClockMs).coerceAtLeast(0L)
                 }
 
                 if (modelResp == null) {
@@ -462,11 +849,46 @@ class GuardianAgentOrchestrator(
                     break
                 }
                 lastInferStatus = modelResp.status
+                inferenceExecutionIds.add(modelResp.inferenceExecutionId)
+                totalGeneratedTokens += modelResp.generatedTokenCount.coerceAtLeast(0)
+                val turnPromptTokens = if (modelResp.authoritativePromptTokens > 0) modelResp.authoritativePromptTokens else modelResp.promptTokenEstimate
+                if (turnPromptTokens > maxEffectivePromptTokens) {
+                    maxEffectivePromptTokens = turnPromptTokens
+                }
+                if (modelResp.requestedMaxOutputTokens > 0) {
+                    lastRequestedGenerationTokens = modelResp.requestedMaxOutputTokens
+                }
+                if (modelResp.stopReason.isNotBlank()) {
+                    lastStopReason = modelResp.stopReason
+                }
+                if (firstGenStartedAtMs == 0L && modelResp.generationStartedAtMs > 0L) {
+                    firstGenStartedAtMs = modelResp.generationStartedAtMs
+                }
+                if (modelResp.generationCompletedAtMs > 0L) {
+                    lastGenCompletedAtMs = modelResp.generationCompletedAtMs
+                }
+                lastBackendUsed = modelResp.backendUsed
+                lastModelArtifactUsed = "${modelResp.capability.modelId}@${modelResp.capability.revision}"
+                if (modelResp.isRealNativeJni && modelResp.generatedTokenCount > 0) {
+                    anyRealNativeJniExecuted = true
+                }
+                if (modelResp.rawOutput.isNotBlank()) {
+                    lastRawModelOutput = modelResp.rawOutput
+                }
 
                 if (modelResp.status == InferenceStatus.MALFORMED_OUTPUT || modelResp.decision == null) {
+                    lastParserFailure = modelResp.error ?: "MALFORMED_OR_NULL_DECISION"
+                    recordIterationTelemetry(
+                        iteration = iteration,
+                        decisionType = AgentDecisionType.STOP_INVESTIGATION,
+                        resp = modelResp,
+                        note = "MALFORMED_OUTPUT:${modelResp.error ?: "UNKNOWN"}:stop=${modelResp.stopReason.ifBlank { "n/a" }}"
+                    )
                     if (malformedRetries < config.maxMalformedRetries) {
                         malformedRetries++
-                        retryFeedback = "Previous output malformed (${modelResp.error}). Return valid JSON decision."
+                        val malFb = "Previous output invalid (${modelResp.error}). Return ONE compact complete raw JSON object within token budget."
+                        reflectionFeedbackHistory.add(malFb)
+                        retryFeedback = malFb
                         continue
                     } else {
                         completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
@@ -476,6 +898,28 @@ class GuardianAgentOrchestrator(
                 retryFeedback = null
 
                 val dec = modelResp.decision
+                // Defense-in-depth provenance check on REQUEST_CLARIFICATION / ABSTAIN: reject only unknown/fabricated IDs
+                // (FAILED tool evidence IDs are valid to cite as the reason for abstaining).
+                if (dec.decisionType in setOf(AgentDecisionType.REQUEST_CLARIFICATION, AgentDecisionType.ABSTAIN) &&
+                    dec.evidenceIds.isNotEmpty()
+                ) {
+                    val knownIds = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId)
+                        .map { it.evidenceId }.toSet()
+                    val unknownIds = dec.evidenceIds.filter { it !in knownIds }
+                    if (unknownIds.isNotEmpty()) {
+                        rawRejectedFromFinalDecision.clear()
+                        rawRejectedFromFinalDecision.addAll(unknownIds)
+                        if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
+                            reflectionRetries++
+                            retryFeedback = "Rejected unregistered/fabricated evidence IDs (${unknownIds.joinToString()}); cite only valid_evidence_ids."
+                            continue
+                        }
+                        modelOutputDiscarded = true
+                        discardReason = "Fabricated/unregistered evidence IDs rejected (${unknownIds.joinToString()})."
+                        completionStatus = LoopCompletionStatus.ABORTED_MALFORMED
+                        break
+                    }
+                }
                 when (dec.decisionType) {
                     AgentDecisionType.CALL_TOOL -> {
                         val tc = dec.toolCall
@@ -505,27 +949,31 @@ class GuardianAgentOrchestrator(
 
                         // Synchronous CPU inspection is non-cancellable mid-step; bound at step dispatch boundary.
                         val toolTimeout = toolRegistry.definitions[tc.toolId]?.timeoutMs ?: config.perToolTimeoutMs
+                        val toolExecStartMs = clockMs()
                         val execOut = withTimeoutOrNull(toolTimeout) {
                             toolRegistry.execute(tc, registeredEvidence.size)
                         } ?: ToolResult(tc.callId, tc.toolId, false, ToolResultStatus.FAILED_OPERATION, error = "TOOL_TIMEOUT")
+                        cumulativeToolExecutionMs += (clockMs() - toolExecStartMs).coerceAtLeast(0L)
 
                         callsExecuted.add(tc)
                         recordToolResult(execOut)
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                toolId = tc.toolId,
-                                arguments = tc.arguments,
-                                toolStatus = execOut.status.name
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            toolId = tc.toolId,
+                            arguments = tc.arguments,
+                            toolStatus = execOut.status.name
                         )
                     }
 
                     AgentDecisionType.REQUEST_CLARIFICATION -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.clarificationQuestion)
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            note = dec.clarificationQuestion
                         )
                         completionStatus = LoopCompletionStatus.CLARIFICATION_REQUESTED
                         break
@@ -533,8 +981,11 @@ class GuardianAgentOrchestrator(
 
                     AgentDecisionType.ABSTAIN -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType, note = dec.abstainReason)
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            note = dec.abstainReason
                         )
                         completionStatus = LoopCompletionStatus.ABSTAINED
                         break
@@ -542,16 +993,46 @@ class GuardianAgentOrchestrator(
 
                     AgentDecisionType.STOP_INVESTIGATION -> {
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(iteration, dec.decisionType)
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp
                         )
                         completionStatus = LoopCompletionStatus.STOPPED_BY_PLANNER
                         break
                     }
 
                     AgentDecisionType.FINAL_ASSESSMENT -> {
+                        val currentCoverage = DestinationCoverageEvaluator.evaluateCoverage(
+                            urls = discoveredUrlsInitial.filter { it.startsWith("http", ignoreCase = true) },
+                            toolCalls = callsExecuted,
+                            toolResults = results
+                        )
+                        val uninspectedHttpUrls = currentCoverage
+                            .filter {
+                                it.status == DestinationCoverageStatus.PENDING_OR_UNINSPECTED ||
+                                    it.status == DestinationCoverageStatus.DOMAIN_ONLY_ANALYZED
+                            }
+                            .map { it.rawUrl }
+                        if (modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE &&
+                            uninspectedHttpUrls.isNotEmpty() &&
+                            reflectionRetries < config.maxReflectionCorrections &&
+                            iteration < config.maxIterations
+                        ) {
+                            reflectionRetries++
+                            retryFeedback = "Embedded URL (${uninspectedHttpUrls.first()}) has not been inspected yet. Return CALL_TOOL with tool_id=\"inspect_url\" before FINAL_ASSESSMENT."
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                proposedAction = dec.proposedProtectiveAction,
+                                note = "DEFERRED_FOR_URL_INSPECTION"
+                            )
+                            continue
+                        }
                         val claimedRisk = when {
-                            dec.threatCategories.isEmpty() && dec.proposedProtectiveAction.isNullOrBlank() -> Risk.LOW
+                            dec.threatCategories.isEmpty() &&
+                                (dec.proposedProtectiveAction.isNullOrBlank() || dec.proposedProtectiveAction in setOf("SHOW_WARNING", "WARN_USER")) -> Risk.LOW
                             else -> Risk.HIGH
                         }
                         val detail = evidenceRegistry.validateReferencesDetailed(
@@ -572,6 +1053,13 @@ class GuardianAgentOrchestrator(
                             if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
                                 reflectionRetries++
                                 retryFeedback = refl.correctionPromptFeedback
+                                recordIterationTelemetry(
+                                    iteration = iteration,
+                                    decisionType = dec.decisionType,
+                                    resp = modelResp,
+                                    proposedAction = dec.proposedProtectiveAction,
+                                    note = "REFLECTION_RETRY:${refl.correctionPromptFeedback?.take(120)}"
+                                )
                                 continue
                             }
                             lastFailedReflection = refl
@@ -583,7 +1071,15 @@ class GuardianAgentOrchestrator(
                             }
                             val verdictItselfUnsupported = refl.contradictoryDowngradeBlocked ||
                                 refl.unsupportedEscalationBlocked ||
+                                (refl.forgedOrStaleEvidenceBlocked && detail.validRecords.isEmpty()) ||
                                 (claimedRisk != Risk.LOW && !validThreatSupport)
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                proposedAction = dec.proposedProtectiveAction,
+                                note = if (verdictItselfUnsupported) "DISCARDED_BY_REFLECTOR" else "STRIPPED_UNREGISTERED_IDS"
+                            )
                             if (verdictItselfUnsupported) {
                                 // Reflection still rejected the core verdict: discard model conclusion onto deterministic fallback
                                 modelOutputDiscarded = true
@@ -599,12 +1095,11 @@ class GuardianAgentOrchestrator(
                             break
                         }
                         finalModelDecision = dec
-                        iterationDecisions.add(
-                            IterationDecisionRecord(
-                                iteration = iteration,
-                                decisionType = dec.decisionType,
-                                proposedAction = dec.proposedProtectiveAction
-                            )
+                        recordIterationTelemetry(
+                            iteration = iteration,
+                            decisionType = dec.decisionType,
+                            resp = modelResp,
+                            proposedAction = dec.proposedProtectiveAction
                         )
                         completionStatus = LoopCompletionStatus.COMPLETED
                         break
@@ -630,7 +1125,9 @@ class GuardianAgentOrchestrator(
                 if (callsExecuted.size >= config.maxToolCalls) break
                 val tc = ToolCall("fallback-url-$idx", "inspect_url", mapOf("url" to dest), "Fallback destination inspection")
                 if (seenSignatures.add(tc.canonicalSignature())) {
+                    val fbStart = clockMs()
                     val out = toolRegistry.execute(tc, registeredEvidence.size)
+                    cumulativeToolExecutionMs += (clockMs() - fbStart).coerceAtLeast(0L)
                     callsExecuted.add(tc)
                     recordToolResult(out)
                 }
@@ -660,8 +1157,14 @@ class GuardianAgentOrchestrator(
             )
         }
 
-        // Independent canonical destination extraction & per-destination assessment/enforcement (Part 14)
+        // Independent canonical destination extraction & per-destination assessment/enforcement (Part 14 & Workstream B)
         val destinations = extractUniqueDestinations(observation)
+        val finalCoverage = DestinationCoverageEvaluator.evaluateCoverage(
+            urls = destinations.filter { it.startsWith("http", ignoreCase = true) },
+            toolCalls = callsExecuted,
+            toolResults = results
+        )
+        val coverageByNormUrl = finalCoverage.associateBy { it.normalizedUrl }
         val nonUrlProse = urlRegex.replace(observation.rawContent, " ").replace(Regex("""\s+"""), " ").trim()
         val destRecords = mutableListOf<DestinationActionRecord>()
         val nowMs = clockMs()
@@ -669,12 +1172,61 @@ class GuardianAgentOrchestrator(
         for ((idx, dest) in destinations.withIndex()) {
             // Isolate each destination cleanly so sibling phishing links never taint safe links
             val isolatedContext = if (destinations.size > 1) dest else "$nonUrlProse $dest".trim()
-            val perDestAssessment = CanonicalSecurityEvaluator.assess(
+            val baseDestAssessment = CanonicalSecurityEvaluator.assess(
                 inputType = CanonicalInputType.URL,
                 rawText = isolatedContext,
                 explicitUrl = dest,
                 language = observation.language
             )
+            val normDest = DestinationCoverageEvaluator.normalizeExactUrl(dest)
+            val covEntry = coverageByNormUrl[normDest]
+            val destEvidence = registeredEvidence.filter {
+                val evDest = it.canonicalDestination
+                evDest != null && (evDest == dest || DestinationCoverageEvaluator.normalizeExactUrl(evDest) == normDest)
+            }
+            val destToolFailed = covEntry?.status == DestinationCoverageStatus.FAILED_INSPECTION ||
+                results.any { res ->
+                    res.toolId in setOf("inspect_url", "analyze_domain") &&
+                        res.status == ToolResultStatus.FAILED_OPERATION &&
+                        (res.facts["canonicalDestination"]?.let { DestinationCoverageEvaluator.normalizeExactUrl(it) == normDest } == true ||
+                            callsExecuted.any { tc ->
+                                tc.callId == res.callId && tc.arguments["url"]?.let { DestinationCoverageEvaluator.normalizeExactUrl(it) == normDest } == true
+                            })
+                }
+            val budgetLeftUninspected = covEntry != null &&
+                covEntry.status != DestinationCoverageStatus.INSPECTED_URL &&
+                completionStatus in setOf(LoopCompletionStatus.BUDGET_EXHAUSTED, LoopCompletionStatus.TIMEOUT)
+            val perDestAssessment = when {
+                baseDestAssessment.riskBand != Risk.HIGH &&
+                    destEvidence.any { it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR } -> {
+                    val topEv = destEvidence.first { it.observedRisk == Risk.HIGH }
+                    baseDestAssessment.copy(
+                        riskBand = Risk.HIGH,
+                        threatCategory = topEv.findingCategory.ifBlank { "MODEL_AND_TOOL_PHISHING" },
+                        detectedEvidence = (baseDestAssessment.detectedEvidence + topEv.description).distinct(),
+                        recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
+                        navigationOutcome = NavigationOutcome.BLOCKED,
+                        explanationSource = modelLabel
+                    )
+                }
+                baseDestAssessment.riskBand == Risk.LOW && destToolFailed -> {
+                    baseDestAssessment.copy(
+                        riskBand = Risk.UNKNOWN,
+                        uncertainty = "Destination inspection failed; verify link independently before opening.",
+                        recommendedProtectiveAction = ProtectiveActionRecommendation.HOLD_UNVERIFIED_DESTINATION,
+                        navigationOutcome = NavigationOutcome.HOLD_UNKNOWN
+                    )
+                }
+                baseDestAssessment.riskBand == Risk.LOW && budgetLeftUninspected -> {
+                    baseDestAssessment.copy(
+                        riskBand = Risk.UNKNOWN,
+                        uncertainty = "Investigation budget/deadline exhausted before URL-level inspection of $dest (${covEntry?.status?.name}).",
+                        recommendedProtectiveAction = ProtectiveActionRecommendation.HOLD_UNVERIFIED_DESTINATION,
+                        navigationOutcome = NavigationOutcome.HOLD_UNKNOWN
+                    )
+                }
+                else -> baseDestAssessment
+            }
             // Find evidence registered specifically for this canonical destination, fallback to initial evidence IDs
             val boundEvidenceIds = registeredEvidence
                 .filter { it.canonicalDestination == dest }
@@ -755,8 +1307,9 @@ class GuardianAgentOrchestrator(
             }
         }
 
-        // Aggregate overall canonical security assessment strictly respecting highest observed deterministic severity
-        val topAssessment = CanonicalSecurityEvaluator.assess(
+        // Aggregate overall canonical security assessment: preserve deterministic HIGH safety floors
+        // while allowing verified tool + model intelligence to elevate/enrich assessments (Directive 024-B §3).
+        val baseTopAssessment = CanonicalSecurityEvaluator.assess(
             inputType = observation.inputChannel,
             rawText = observation.rawContent,
             explicitUrl = destinations.firstOrNull { u ->
@@ -764,34 +1317,95 @@ class GuardianAgentOrchestrator(
             } ?: destinations.firstOrNull(),
             language = observation.language
         )
+        val verifiedModelDec = if (!modelOutputDiscarded) finalModelDecision else null
+        val highDestAssessment = destRecords.firstOrNull { it.assessment.riskBand == Risk.HIGH }?.assessment
+        val hasVerifiedHighToolEvidence = registeredEvidence.any {
+            it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR
+        }
+        var modelInfluenced = false
+        val topAssessment = when {
+            baseTopAssessment.riskBand != Risk.HIGH &&
+                (highDestAssessment != null || (hasVerifiedHighToolEvidence && verifiedModelDec != null && (verifiedModelDec.threatCategories.isNotEmpty() || verifiedModelDec.proposedProtectiveAction in setOf("BLOCK_NAVIGATION", "PAUSE_CALL", "WARN_USER", "SHOW_WARNING")))) -> {
+                modelInfluenced = true
+                val modelCat = verifiedModelDec?.threatCategories?.firstOrNull()?.uppercase(Locale.ROOT)
+                val mergedEvidence = (
+                    baseTopAssessment.detectedEvidence +
+                        (highDestAssessment?.detectedEvidence ?: emptyList()) +
+                        registeredEvidence.filter { it.observedRisk == Risk.HIGH }.map { it.description }
+                    ).distinct()
+                baseTopAssessment.copy(
+                    riskBand = Risk.HIGH,
+                    threatCategory = modelCat ?: highDestAssessment?.threatCategory ?: "VERIFIED_AGENTIC_THREAT",
+                    detectedEvidence = mergedEvidence,
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
+                    recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
+                    navigationOutcome = NavigationOutcome.BLOCKED,
+                    explanationSource = modelLabel,
+                    explanationEn = verifiedModelDec?.userExplanation?.takeIf { it.isNotBlank() } ?: baseTopAssessment.explanationEn
+                )
+            }
+            baseTopAssessment.riskBand == Risk.LOW &&
+                (completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED) ||
+                    destRecords.any { it.assessment.riskBand == Risk.UNKNOWN }) -> {
+                modelInfluenced = true
+                baseTopAssessment.copy(
+                    riskBand = Risk.UNKNOWN,
+                    uncertainty = verifiedModelDec?.clarificationQuestion ?: verifiedModelDec?.abstainReason ?: "Verification incomplete; exercise caution.",
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
+                    recommendedProtectiveAction = ProtectiveActionRecommendation.HOLD_UNVERIFIED_DESTINATION,
+                    navigationOutcome = NavigationOutcome.HOLD_UNKNOWN,
+                    explanationSource = modelLabel
+                )
+            }
+            verifiedModelDec != null -> {
+                modelInfluenced = true
+                baseTopAssessment.copy(
+                    inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec.uncertainties).distinct(),
+                    explanationSource = modelLabel
+                )
+            }
+            else -> baseTopAssessment
+        }
 
-        val kbQuery = "${topAssessment.threatCategory} ${topAssessment.detectedEvidence.joinToString(" ")} ${observation.rawContent}"
+        val coverageNotes = finalCoverage
+            .filter { it.status != DestinationCoverageStatus.INSPECTED_URL }
+            .map { "Destination ${it.rawUrl} coverage=${it.status.name}${it.lastError?.let { e -> " ($e)" }.orEmpty()}" }
+        val baseTopWithCoverage = if (coverageNotes.isNotEmpty()) {
+            topAssessment.copy(
+                inspectionLimitations = (topAssessment.inspectionLimitations + coverageNotes).distinct()
+            )
+        } else {
+            topAssessment
+        }
+        val effectiveTopAssessment = baseTopWithCoverage
+
+        val kbQuery = "${effectiveTopAssessment.threatCategory} ${effectiveTopAssessment.detectedEvidence.joinToString(" ")} ${observation.rawContent}"
         val retrieval = knowledgeRetriever.retrieve(kbQuery, preferredLanguage = observation.language, topK = 2)
 
         // Record incident and prepare reviewable Cybercrime report only for elevated threats
-        val recordedIncident = if (topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) {
+        val recordedIncident = if (effectiveTopAssessment.riskBand == Risk.HIGH || effectiveTopAssessment.riskBand == Risk.REVIEW) {
             incidentHistoryStore?.recordIncident(
                 channel = observation.inputChannel.name,
-                title = topAssessment.threatCategory,
-                severity = topAssessment.riskBand.name,
-                riskScore = if (topAssessment.riskBand == Risk.HIGH) 90 else 45,
-                category = topAssessment.threatCategory,
-                explanation = topAssessment.explanationForLanguage(observation.language),
+                title = effectiveTopAssessment.threatCategory,
+                severity = effectiveTopAssessment.riskBand.name,
+                riskScore = if (effectiveTopAssessment.riskBand == Risk.HIGH) 90 else 45,
+                category = effectiveTopAssessment.threatCategory,
+                explanation = effectiveTopAssessment.explanationForLanguage(observation.language),
                 rawSnippet = observation.rawContent,
-                detectedSignals = topAssessment.detectedEvidence
+                detectedSignals = effectiveTopAssessment.detectedEvidence
             )
         } else null
 
         var reportAuth: CentralActionAuthorization? = null
         var cyberDraft: CybercrimeIncidentReport? = null
-        if (topAssessment.riskBand == Risk.HIGH && registeredEvidence.isNotEmpty()) {
+        if (effectiveTopAssessment.riskBand == Risk.HIGH && registeredEvidence.isNotEmpty()) {
             val rptReq = CentralActionRequest(
                 requestId = "$incidentId-report",
                 incidentId = incidentId,
                 sessionId = observation.sessionId,
                 actionType = CentralActionType.PREPARE_INCIDENT_REPORT,
                 evidenceIds = registeredEvidence.take(3).map { it.evidenceId },
-                riskBand = topAssessment.riskBand,
+                riskBand = effectiveTopAssessment.riskBand,
                 authorizationContext = observation.authorizationContext,
                 expiresAtMs = nowMs + 60_000L,
                 idempotencyKey = "$incidentId:PREPARE_REPORT"
@@ -799,8 +1413,8 @@ class GuardianAgentOrchestrator(
             reportAuth = policy.authorize(rptReq)
             if (reportAuth.authorized) {
                 cyberDraft = CybercrimeIncidentReportManager.buildDraft(
-                    threatCategory = topAssessment.threatCategory,
-                    evidence = topAssessment.detectedEvidence,
+                    threatCategory = effectiveTopAssessment.threatCategory,
+                    evidence = effectiveTopAssessment.detectedEvidence,
                     destinations = destRecords.filter { it.assessment.riskBand != Risk.LOW }.map { it.canonicalDestination },
                     protectiveActionsTaken = destRecords.map { "${it.canonicalDestination}:${it.state.name}" },
                     rawSummary = observation.rawContent
@@ -913,17 +1527,25 @@ class GuardianAgentOrchestrator(
             timestampMs = observation.timestampMs
         )
 
-        val storedEntities = (listOfNotNull(extractedDom, primaryVpa) + discoveredVpasInitial).map { it.lowercase(Locale.ROOT) }.toSet()
-        if ((topAssessment.riskBand == Risk.HIGH || topAssessment.riskBand == Risk.REVIEW) &&
+        val storedEntities = (listOfNotNull(
+            extractedDom,
+            primaryVpa,
+            nonGenericSource?.let { "sender:$it" },
+            observation.participantId?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { "sender:$it" }
+        ) + bareDomainsInitial + discoveredVpasInitial + discoveredUrlsInitial.map { DestinationCoverageEvaluator.normalizeExactUrl(it) })
+            .map { it.lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if ((effectiveTopAssessment.riskBand == Risk.HIGH || effectiveTopAssessment.riskBand == Risk.REVIEW) &&
             observation.authorizationContext.retainIncidentEvidenceAllowed
         ) {
             memorySystem.recordIncident(
                 IncidentMemoryEntry(
                     incidentId = incidentId,
                     createdAtMs = nowMs,
-                    threatCategory = topAssessment.threatCategory,
+                    threatCategory = effectiveTopAssessment.threatCategory,
                     entities = storedEntities,
-                    confirmedFindings = topAssessment.detectedEvidence,
+                    confirmedFindings = effectiveTopAssessment.detectedEvidence,
                     protectiveActionsTaken = destRecords.map { it.state.name } + listOfNotNull(
                         commOutcome?.let { "${it.actionType.name}:${it.failureReason ?: it.rtcMediaStatus.name}" }
                     ),
@@ -935,15 +1557,15 @@ class GuardianAgentOrchestrator(
         memorySystem.clearWorkingMemory(observation.sessionId)
 
         val dynamicRisk = when {
-            topAssessment.riskBand == Risk.HIGH && registeredEvidence.size >= 2 -> DynamicIncidentRiskState.CRITICAL_CANDIDATE
-            topAssessment.riskBand == Risk.HIGH -> DynamicIncidentRiskState.HIGH
-            topAssessment.riskBand == Risk.REVIEW -> DynamicIncidentRiskState.REVIEW
-            topAssessment.riskBand == Risk.UNKNOWN -> DynamicIncidentRiskState.UNKNOWN
+            effectiveTopAssessment.riskBand == Risk.HIGH && registeredEvidence.size >= 2 -> DynamicIncidentRiskState.CRITICAL_CANDIDATE
+            effectiveTopAssessment.riskBand == Risk.HIGH -> DynamicIncidentRiskState.HIGH
+            effectiveTopAssessment.riskBand == Risk.REVIEW -> DynamicIncidentRiskState.REVIEW
+            effectiveTopAssessment.riskBand == Risk.UNKNOWN -> DynamicIncidentRiskState.UNKNOWN
             else -> DynamicIncidentRiskState.LOW
         }
 
         val finalExplanation = composeHonestUserExplanation(
-            assessment = topAssessment,
+            assessment = effectiveTopAssessment,
             language = observation.language,
             modelDecision = finalModelDecision,
             kbPassages = retrieval.passages,
@@ -951,6 +1573,91 @@ class GuardianAgentOrchestrator(
             completionStatus = completionStatus,
             injection = injection,
             modelOutputDiscarded = modelOutputDiscarded
+        )
+
+        val fallbackInvoked = finalModelDecision == null || modelOutputDiscarded || lastInferStatus != InferenceStatus.READY
+        val resolvedProvenance = when {
+            !fallbackInvoked && anyRealNativeJniExecuted && totalGeneratedTokens > 0 &&
+                completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED) ->
+                FinalAssessmentProvenance.MODEL_ABSTAINED_OR_CLARIFICATION
+            !fallbackInvoked && anyRealNativeJniExecuted && totalGeneratedTokens > 0 ->
+                FinalAssessmentProvenance.NATIVE_MODEL_AND_VERIFIED_EVIDENCE
+            !fallbackInvoked && modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE &&
+                completionStatus in setOf(LoopCompletionStatus.CLARIFICATION_REQUESTED, LoopCompletionStatus.ABSTAINED) ->
+                FinalAssessmentProvenance.MODEL_ABSTAINED_OR_CLARIFICATION
+            !fallbackInvoked && modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE ->
+                FinalAssessmentProvenance.HOSTED_REFERENCE_AND_VERIFIED_EVIDENCE
+            !fallbackInvoked && modelClient.capability.runtimeBackend.contains("classifier", ignoreCase = true) ->
+                FinalAssessmentProvenance.LIGHTWEIGHT_CLASSIFIER_ONLY
+            else -> FinalAssessmentProvenance.DETERMINISTIC_SAFETY_FLOOR
+        }
+        val schemaOutcome = when {
+            modelOutputDiscarded -> "REFLECTOR_DISCARDED"
+            lastInferStatus == InferenceStatus.MALFORMED_OUTPUT || completionStatus == LoopCompletionStatus.ABORTED_MALFORMED -> "MALFORMED_REJECTED"
+            finalModelDecision != null && lastInferStatus == InferenceStatus.READY -> "VALID_SCHEMA"
+            else -> "NOT_INVOKED_DETERMINISTIC_ONLY"
+        }
+        val toolOutcomeSummary = "${callsExecuted.size} executed (${results.count { it.succeeded }} succeeded, ${results.count { !it.succeeded }} failed)"
+        val evOutcomeSummary = "verified=${validationDetail.validRecords.size}, rejected=${rejectedIds.size}"
+        val fallbackReason = if (fallbackInvoked) {
+            discardReason ?: if (inferenceExecutionIds.isEmpty()) "MODEL_UNAVAILABLE_OR_UNPROVISIONED" else "MODEL_DID_NOT_PRODUCE_VALID_VERDICT:${lastInferStatus.name}"
+        } else {
+            null
+        }
+        val verificationResult = AgenticVerificationEvaluator.evaluate(
+            capability = modelClient.capability,
+            inferenceStatus = lastInferStatus,
+            completionStatus = completionStatus,
+            modelOutputDiscarded = modelOutputDiscarded,
+            reflectionPassed = reflectionOutcome.passed,
+            callsExecuted = callsExecuted,
+            results = results,
+            iterationDecisions = iterationDecisions,
+            generatedTokenCount = totalGeneratedTokens,
+            anyRealNativeJniExecuted = anyRealNativeJniExecuted,
+            finalAssessmentProvenance = resolvedProvenance
+        )
+        val orchestrationTotalMs = (clockMs() - startMs).coerceAtLeast(0L)
+        val timing = InvestigationTimingBreakdown(
+            queueWaitMs = queueWaitMs,
+            orchestrationTotalMs = orchestrationTotalMs,
+            modelInferenceMs = cumulativeModelInferenceMs,
+            toolExecutionMs = cumulativeToolExecutionMs,
+            reflectionRetries = reflectionRetries,
+            overallDeadlineMs = config.overallDeadlineMs,
+            schedulerExpirationMs = schedulerExpirationMs
+        )
+        val telemetry = PerRequestInferenceTelemetry(
+            investigationId = incidentId,
+            observationId = observation.observationId,
+            inferenceExecutionIds = inferenceExecutionIds.toList(),
+            actualBackendUsed = lastBackendUsed,
+            modelArtifactId = lastModelArtifactUsed,
+            generatedTokenCount = totalGeneratedTokens,
+            generationStartedAtMs = firstGenStartedAtMs,
+            generationCompletedAtMs = lastGenCompletedAtMs,
+            rawStructuredResponseRedacted = com.susagi.agent.contracts.AgentModelResponse.redactStructuredResponse(lastRawModelOutput),
+            schemaValidationOutcome = schemaOutcome,
+            toolExecutionOutcome = toolOutcomeSummary,
+            evidenceValidationOutcome = evOutcomeSummary,
+            finalAssessmentProvenance = resolvedProvenance,
+            fallbackInvoked = fallbackInvoked,
+            fallbackReason = fallbackReason,
+            realNativeJniExecuted = anyRealNativeJniExecuted,
+            timingBreakdown = timing,
+            modelSelectedToolsExecuted = verificationResult.modelSelectedToolsExecuted,
+            modelSelectedToolsSucceeded = verificationResult.modelSelectedToolsSucceeded,
+            deterministicFastToolsExecuted = verificationResult.deterministicFastToolsExecuted,
+            verificationClassification = verificationResult.classification,
+            isGenuineModelExecution = verificationResult.isGenuineModelExecution,
+            isCompletedAgenticInvestigation = verificationResult.isCompletedAgenticInvestigation,
+            verificationFailureReasons = verificationResult.failureReasons,
+            modelContextCapacity = modelClient.capability.maxContextTokens,
+            effectivePromptTokens = maxEffectivePromptTokens,
+            requestedGenerationTokens = if (lastRequestedGenerationTokens > 0) lastRequestedGenerationTokens else modelClient.capability.maxOutputTokens,
+            lastStopReason = lastStopReason,
+            lastParserFailure = lastParserFailure,
+            reflectionFeedbackHistory = (reflectionFeedbackHistory + listOfNotNull(retryFeedback)).distinct()
         )
 
         AgentExecutionTrace(
@@ -966,7 +1673,7 @@ class GuardianAgentOrchestrator(
             registeredEvidence = registeredEvidence.toList(),
             rejectedUnregisteredEvidenceIds = rejectedIds,
             knowledgePassages = retrieval.passages,
-            canonicalAssessment = topAssessment,
+            canonicalAssessment = effectiveTopAssessment,
             destinationRecords = destRecords,
             correlatedCluster = graphCluster,
             reportAuthorization = reportAuth,
@@ -983,7 +1690,11 @@ class GuardianAgentOrchestrator(
             communicationAuthorization = commAuthorization,
             communicationExecutionOutcome = commOutcome,
             iterationDecisions = iterationDecisions.toList(),
-            researchModeExperimental = observation.authorizationContext.researchModeExperimental
+            researchModeExperimental = observation.authorizationContext.researchModeExperimental,
+            modelInfluencedOutcome = modelInfluenced,
+            inferenceTelemetry = telemetry,
+            deterministicBaselineAssessment = baseTopAssessment,
+            destinationCoverage = finalCoverage
         )
     }
 

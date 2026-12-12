@@ -49,8 +49,11 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -124,6 +127,20 @@ enum class ToolMode {
     REVIEW_HISTORY
 }
 
+fun shouldRouteAssistantQueryToSecurityInvestigation(rawText: String): Boolean {
+    val trimmed = rawText.trim()
+    if (trimmed.isBlank()) return false
+    val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
+    val hasUrlOrDomain = Regex("""(?:https?://|hxxps?://|upi://|\bwww\.|\b[a-z0-9-]+\.(?:com|in|org|net|top|xyz|info|apk|click|link)\b)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+    val hasUpiVpa = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]+\b""").containsMatchIn(trimmed)
+    val securityCue = listOf(
+        "otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended",
+        "urgent", "apk", "check this message", "is this safe", "is this message safe",
+        "scam", "verify", "pay through this link", "payment request", "should i trust"
+    ).any { it in lowerTrimmed }
+    return hasUrlOrDomain || hasUpiVpa || securityCue
+}
+
 data class AgentObservabilitySnapshot(
     val observationPreview: String,
     val investigationStatus: String,
@@ -135,8 +152,119 @@ data class AgentObservabilitySnapshot(
     val proposedAction: String,
     val authorizationStatus: String,
     val executionOutcome: String,
-    val modelIdentityAndAvailability: String
+    val modelIdentityAndAvailability: String,
+    val timelineSteps: List<String> = emptyList(),
+    val recalledIncidents: List<String> = emptyList(),
+    val deterministicBaselineSummary: String = "",
+    val rulesVsAgentComparison: String = "",
+    val firstRiskyUrl: String? = null
 )
+
+private fun buildAgentSnapshotFromTrace(
+    trace: com.susagi.agent.orchestration.AgentExecutionTrace,
+    runtimeSnapshot: com.susagi.agent.orchestration.SgiRuntimeUiStatus
+): AgentObservabilitySnapshot {
+    val destRec = trace.destinationRecords.firstOrNull()
+    val authStatus = destRec?.authorization?.takeIf { !it.authorized }?.reason
+        ?: trace.communicationAuthorization?.reason
+        ?: destRec?.authorization?.reason
+        ?: "NO_ACTION_PROPOSED"
+    val execOutcome = trace.communicationExecutionOutcome?.let {
+        "${it.actionType.name}: rtc=${it.rtcMediaStatus.name} sms=${it.smsDeliveryState.name} attached=${it.executorAttached} ${it.failureReason.orEmpty()}".trim()
+    } ?: destRec?.let { "${it.state.name} (${it.details})" }
+        ?: "NO_EXTERNAL_ACTION_EXECUTED"
+    val proposedAct = trace.proposedProtectiveAction
+        ?: destRec?.authorization?.boundActionType?.name
+        ?: trace.canonicalAssessment.recommendedProtectiveAction.name
+    val decisionChain = if (trace.iterationDecisions.isNotEmpty()) {
+        trace.iterationDecisions.joinToString(" -> ") { d ->
+            "${d.iteration}:${d.toolId ?: d.decisionType.name}"
+        }
+    } else {
+        "DETERMINISTIC_FAST_SCREEN"
+    }
+    val timelineSteps = buildList {
+        trace.toolCallsExecuted.firstOrNull()?.let { firstTool ->
+            val firstRes = trace.toolResults.firstOrNull()
+            add("[FAST] L1 Fast Screen (${firstTool.callId}): ${firstTool.toolId} -> ${firstRes?.observedRiskBand?.name ?: "N/A"}")
+        }
+        trace.iterationDecisions.forEach { d ->
+            val argsStr = if (d.arguments.isNotEmpty()) {
+                "(" + d.arguments.entries.joinToString { "${it.key}=${it.value.take(36)}" } + ")"
+            } else ""
+            val actionPart = d.toolId?.let { "[MODEL] $it$argsStr -> ${d.toolStatus ?: "OK"}" }
+                ?: d.proposedAction
+                ?: d.note?.take(60)
+                ?: d.decisionType.name
+            add("Step ${d.iteration} [${d.decisionType.name}]: $actionPart (${d.generatedTokenCount} tok, ${d.latencyMs}ms)")
+        }
+    }
+    val tierBadge = buildString {
+        append(runtimeSnapshot.capabilityTierLabel.name)
+        trace.inferenceTelemetry?.let { tel ->
+            append(" | ").append(tel.verificationClassification.name)
+        }
+        if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
+        append(" | ").append(runtimeSnapshot.commsServicesStatus)
+    }
+    val base = trace.deterministicBaselineAssessment
+    val baselineSummary = if (base != null) {
+        "${base.riskBand.name} (${base.threatCategory})"
+    } else {
+        "UNAVAILABLE"
+    }
+    val tel = trace.inferenceTelemetry
+    val comparison = if (base != null) {
+        val shifted = base.riskBand != trace.canonicalAssessment.riskBand || trace.modelInfluencedOutcome
+        "Rules-Only=$baselineSummary vs Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | Class=${tel?.verificationClassification?.name ?: "DETERMINISTIC"} | ModelInfluenced=${trace.modelInfluencedOutcome} (ShiftedOrEnriched=$shifted, Tokens=${tel?.generatedTokenCount ?: 0})"
+    } else {
+        "Agent=${trace.canonicalAssessment.riskBand.name} (${trace.canonicalAssessment.threatCategory}) | Class=${tel?.verificationClassification?.name ?: "DETERMINISTIC"} | Tokens=${tel?.generatedTokenCount ?: 0}"
+    }
+    val uncertainty = trace.canonicalAssessment.uncertainty.takeIf { it.isNotBlank() }
+        ?: trace.canonicalAssessment.inspectionLimitations.firstOrNull()
+        ?: if (trace.completionStatus != com.susagi.agent.orchestration.LoopCompletionStatus.COMPLETED) {
+            "Investigation status=${trace.completionStatus.name}; verify independently."
+        } else {
+            "Offline evidence inspection only."
+        }
+    val riskyUrl = trace.destinationRecords
+        .firstOrNull { it.assessment.riskBand != com.susagi.safety.Risk.LOW }
+        ?.canonicalDestination
+    val toolDisplayList = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
+        val originTag = if (c.callId == "fast-0" || c.callId.startsWith("fallback-")) "[FAST]" else "[MODEL]"
+        "$originTag ${c.toolId}(${c.arguments.entries.joinToString { "${it.key}=${it.value.take(36)}" }}) -> ${r.status.name} [${r.observedRiskBand?.name ?: "N/A"}]"
+    } + trace.destinationCoverage.map { cov ->
+        "[COVERAGE] ${cov.rawUrl} -> ${cov.status.name}"
+    }
+    val modelAvailabilityDetail = buildString {
+        append("${trace.aiModelUsed} | ${trace.inferenceStatus.name}")
+        if (tel != null) {
+            append(" | ${tel.verificationClassification.name}")
+            append(" | ${tel.actualBackendUsed}")
+            append(" (queue=${tel.timingBreakdown.queueWaitMs}ms, model=${tel.timingBreakdown.modelInferenceMs}ms, tools=${tel.timingBreakdown.toolExecutionMs}ms)")
+        } else {
+            append(" | runtime")
+        }
+    }
+    return AgentObservabilitySnapshot(
+        observationPreview = trace.observation.rawContent.take(120),
+        investigationStatus = trace.completionStatus.name,
+        capabilityTierSummary = tierBadge,
+        decisionChainSummary = decisionChain,
+        toolsExecuted = toolDisplayList,
+        evidenceItems = trace.registeredEvidence.take(5).map { "${it.evidenceId}: ${it.description}" },
+        uncertaintySummary = uncertainty,
+        proposedAction = proposedAct,
+        authorizationStatus = authStatus,
+        executionOutcome = execOutcome,
+        modelIdentityAndAvailability = modelAvailabilityDetail,
+        timelineSteps = timelineSteps,
+        recalledIncidents = trace.memoryHintsUsed,
+        deterministicBaselineSummary = baselineSummary,
+        rulesVsAgentComparison = comparison,
+        firstRiskyUrl = riskyUrl
+    )
+}
 
 data class AssistantMessage(
     val id: String = UUID.randomUUID().toString(),
@@ -207,6 +335,47 @@ fun SuSagiAssistantScreen(
                 )
             )
         )
+    }
+
+    val recentRuntimeTraces by com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collectAsState()
+    val liveRuntimeStatus by com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.collectAsState()
+    val layeredTelemetry by com.susagi.agent.orchestration.SgiGuardianRuntime.layeredTelemetry.collectAsState()
+    var showReferenceServerDialog by remember { mutableStateOf(false) }
+    var refEndpointInput by remember { mutableStateOf("") }
+    var refHostInput by remember { mutableStateOf("") }
+    var refModelIdInput by remember { mutableStateOf("Qwen/Qwen2.5-1.5B-Instruct") }
+    var refTokenInput by remember { mutableStateOf("") }
+    var refPinnedCertInput by remember { mutableStateOf("") }
+    var refConsentChecked by remember { mutableStateOf(false) }
+    val renderedIncidentIds = remember { mutableSetOf<String>() }
+
+    LaunchedEffect(recentRuntimeTraces) {
+        for (trace in recentRuntimeTraces.asReversed()) {
+            if (renderedIncidentIds.add(trace.incidentId)) {
+                val runtimeSnapshot = com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.value
+                messages.add(
+                    AssistantMessage(
+                        isUser = true,
+                        text = "🛡️ [SGI Investigation (${trace.observation.inputChannel.name})]\n${trace.observation.rawContent.take(160)}"
+                    )
+                )
+                messages.add(
+                    AssistantMessage(
+                        isUser = false,
+                        isToolResult = true,
+                        toolName = "SGI Agent (${trace.completionStatus.name})",
+                        text = trace.finalExplanation,
+                        threatCategory = trace.canonicalAssessment.threatCategory,
+                        riskBand = trace.canonicalAssessment.riskBand.name,
+                        evidence = trace.canonicalAssessment.detectedEvidence,
+                        agentTrace = buildAgentSnapshotFromTrace(trace, runtimeSnapshot)
+                    )
+                )
+                if (messages.isNotEmpty()) {
+                    runCatching { listState.scrollToItem(messages.lastIndex) }
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -327,7 +496,8 @@ fun SuSagiAssistantScreen(
                 isCallObservation = false,
                 explicitSubmissionByUser = true
             )
-            val trace = agentOrchestrator.investigate(
+            val liveOrch = com.susagi.agent.orchestration.SgiGuardianRuntime.getOrchestrator(ctx)
+            val trace = liveOrch.investigate(
                 com.susagi.agent.orchestration.SecurityObservation(
                     sessionId = "assistant-session",
                     inputChannel = inputChannel,
@@ -337,55 +507,11 @@ fun SuSagiAssistantScreen(
                     authorizationContext = resolvedAuth
                 )
             )
+            renderedIncidentIds.add(trace.incidentId)
+            com.susagi.agent.orchestration.SgiGuardianRuntime.recordDirectInvestigationTrace(trace)
             val runtimeSnapshot = com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.value
             val toolSummary = trace.toolCallsExecuted.joinToString(" -> ") { it.toolId }
-            val toolsDetailed = trace.toolCallsExecuted.zip(trace.toolResults).map { (c, r) ->
-                val argsPreview = c.arguments.entries.joinToString { "${it.key}=${it.value.take(40)}" }
-                "${c.toolId}($argsPreview) -> ${r.status.name}"
-            }
-            val destRec = trace.destinationRecords.firstOrNull()
-            val authStatus = trace.communicationAuthorization?.reason
-                ?: destRec?.authorization?.reason
-                ?: "NO_ACTION_PROPOSED"
-            val execOutcome = trace.communicationExecutionOutcome?.let {
-                "${it.actionType.name}: rtc=${it.rtcMediaStatus.name} sms=${it.smsDeliveryState.name} attached=${it.executorAttached} ${it.failureReason.orEmpty()}".trim()
-            } ?: destRec?.let { "${it.state.name} (${it.details})" }
-                ?: "NO_EXTERNAL_ACTION_EXECUTED"
-            val proposedAct = trace.proposedProtectiveAction
-                ?: destRec?.authorization?.boundActionType?.name
-                ?: trace.canonicalAssessment.recommendedProtectiveAction.name
-            val uncertainty = trace.canonicalAssessment.inspectionLimitations.firstOrNull()
-                ?: if (trace.completionStatus != com.susagi.agent.orchestration.LoopCompletionStatus.COMPLETED) {
-                    "Investigation status=${trace.completionStatus.name}; verify independently."
-                } else {
-                    "Offline evidence inspection only."
-                }
-
-            val decisionChain = if (trace.iterationDecisions.isNotEmpty()) {
-                trace.iterationDecisions.joinToString(" -> ") { d ->
-                    "${d.iteration}:${d.toolId ?: d.decisionType.name}"
-                }
-            } else {
-                "DETERMINISTIC_FAST_SCREEN"
-            }
-            val tierBadge = buildString {
-                append(runtimeSnapshot.capabilityTierLabel.name)
-                if (trace.researchModeExperimental) append(" [RESEARCH_MODE_AUTO_ACTIONS_DISABLED]")
-                append(" | ").append(runtimeSnapshot.commsServicesStatus)
-            }
-            val traceSnapshot = AgentObservabilitySnapshot(
-                observationPreview = trimmed.take(120),
-                investigationStatus = trace.completionStatus.name,
-                capabilityTierSummary = tierBadge,
-                decisionChainSummary = decisionChain,
-                toolsExecuted = toolsDetailed,
-                evidenceItems = trace.registeredEvidence.take(5).map { "${it.evidenceId}: ${it.description}" },
-                uncertaintySummary = uncertainty,
-                proposedAction = proposedAct,
-                authorizationStatus = authStatus,
-                executionOutcome = execOutcome,
-                modelIdentityAndAvailability = "${trace.aiModelUsed} | ${trace.inferenceStatus.name} | ${runtimeSnapshot.readinessStage.name}"
-            )
+            val traceSnapshot = buildAgentSnapshotFromTrace(trace, runtimeSnapshot)
             val riskBandStr = trace.canonicalAssessment.riskBand.name
             val toolMsg = AssistantMessage(
                 isUser = false,
@@ -641,6 +767,32 @@ fun SuSagiAssistantScreen(
             }
         }
 
+        // Automatic Agentic Observation Routing: only messages containing suspicious URLs/domains,
+        // UPI URIs/VPAs, or scam/verification security cues are routed into GuardianAgentOrchestrator.
+        // Benign conversational inputs NEVER falsely trigger security investigations or incidents, even when hosted inference is active.
+        val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
+        val hasUrlOrDomain = Regex("""(?:https?://|hxxps?://|upi://|\bwww\.|\b[a-z0-9-]+\.(?:com|in|org|net|top|xyz|info|apk|click|link)\b)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+        val hasUpiVpa = Regex("""\b[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]+\b""").containsMatchIn(trimmed)
+        val securityCue = listOf("otp", "kyc", "digital arrest", "cbi", "police", "blocked", "suspended", "urgent", "apk", "check this message", "is this safe", "scam", "verify").any { it in lowerTrimmed }
+        val pureStandaloneUrl = hasUrlOrDomain && !trimmed.contains(' ') && trimmed.startsWith("http", ignoreCase = true)
+        if (pureStandaloneUrl) {
+            executeInspectUrlTool(trimmed)
+            return
+        }
+        if (shouldRouteAssistantQueryToSecurityInvestigation(trimmed)) {
+            runAgentToolInspection(
+                inputChannel = when {
+                    trimmed.startsWith("upi://", ignoreCase = true) -> com.susagi.intelligence.CanonicalInputType.UPI_PAYMENT
+                    else -> com.susagi.intelligence.CanonicalInputType.MESSAGE
+                },
+                headerPrefix = "🛡️ [SGI Agentic Investigation]",
+                sourceTag = "assistant_auto_investigate",
+                rawInput = trimmed,
+                suggestedActions = listOf("Explain with AI", "Dial 1930", "What to avoid sharing")
+            )
+            return
+        }
+
         // Default Mode: Conversational AI (User message -> Conversation Manager -> Local LLM -> Chat UI)
         messages.add(AssistantMessage(isUser = true, text = trimmed))
         conversationManager.addUserMessage(trimmed)
@@ -708,6 +860,111 @@ fun SuSagiAssistantScreen(
             .fillMaxSize()
             .background(GxBase)
     ) {
+        if (showReferenceServerDialog) {
+            AlertDialog(
+                onDismissRequest = { showReferenceServerDialog = false },
+                title = { Text("Hosted Research Reference Runtime (TLS)", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Connect an authenticated HTTPS reference server (e.g. Qwen2.5-1.5B-Instruct). " +
+                                "Explicitly runs in Research Mode with sensitive auto-actions disabled; never classified as on-device AI.",
+                            fontSize = 12.sp,
+                            color = GxTextMid
+                        )
+                        OutlinedTextField(
+                            value = refEndpointInput,
+                            onValueChange = { refEndpointInput = it },
+                            label = { Text("HTTPS Endpoint URL", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refHostInput,
+                            onValueChange = { refHostInput = it },
+                            label = { Text("Approved Hostname (auto if blank)", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refModelIdInput,
+                            onValueChange = { refModelIdInput = it },
+                            label = { Text("Model ID", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refTokenInput,
+                            onValueChange = { refTokenInput = it },
+                            label = { Text("Bearer Token (Session Only)", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refPinnedCertInput,
+                            onValueChange = { refPinnedCertInput = it },
+                            label = { Text("Pinned X.509 Cert PEM (Optional)", fontSize = 12.sp) },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = refConsentChecked, onCheckedChange = { refConsentChecked = it })
+                            Text(
+                                "Authorize synthetic research TLS queries (sensitive auto-actions disabled)",
+                                fontSize = 11.sp,
+                                color = GxTextHi
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    val resolvedHost = refHostInput.trim().ifBlank {
+                        runCatching { java.net.URI(refEndpointInput.trim()).host.orEmpty() }.getOrDefault("")
+                    }
+                    Button(
+                        enabled = refConsentChecked && refEndpointInput.startsWith("https://") && resolvedHost.isNotBlank() && refTokenInput.isNotBlank(),
+                        onClick = {
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+                                com.susagi.agent.memory.VerifiedUserPreferences(
+                                    explicitRemoteAiConsent = true,
+                                    remoteAiActiveDisclaimerAccepted = true
+                                )
+                            )
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
+                                endpointUrl = refEndpointInput.trim(),
+                                approvedHosts = setOf(resolvedHost),
+                                apiKey = refTokenInput.trim(),
+                                modelName = refModelIdInput.trim().ifBlank { "Qwen/Qwen2.5-1.5B-Instruct" },
+                                pinnedTlsCertificatePem = refPinnedCertInput.trim().takeIf { it.isNotBlank() },
+                                timeoutMs = 90_000L,
+                                overallDeadlineMs = 180_000L
+                            )
+                            showReferenceServerDialog = false
+                            Toast.makeText(ctx, "Hosted TLS Reference Runtime configured (Research Mode).", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Connect TLS")
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(
+                            onClick = {
+                                com.susagi.agent.orchestration.SgiGuardianRuntime.disconnectRemoteReferenceModel()
+                                showReferenceServerDialog = false
+                                Toast.makeText(ctx, "Disconnected hosted reference runtime.", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text("Disconnect")
+                        }
+                        TextButton(onClick = { showReferenceServerDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            )
+        }
+
         // ----------------------------------------------------
         // Top Header
         // ----------------------------------------------------
@@ -752,17 +1009,66 @@ fun SuSagiAssistantScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
+                            val tierSubtitle = when (liveRuntimeStatus.capabilityTierLabel) {
+                                com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE ->
+                                    "⚡ ON-DEVICE NATIVE AI (${liveRuntimeStatus.modelId})"
+                                com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE ->
+                                    "🔬 HOSTED TLS REFERENCE (${liveRuntimeStatus.modelId} • NOT On-Device AI)"
+                                else -> if (isIntelligenceActive) {
+                                    "⚡ On-Device Llama 3.2 1B • Build D74"
+                                } else {
+                                    "🛡️ OFFLINE DETERMINISTIC SHIELD • Native AI Unprovisioned"
+                                }
+                            }
                             Text(
-                                if (isIntelligenceActive) "⚡ On-Device Llama 3.2 1B • Build D74"
-                                else "General Conversational AI & Cybersecurity Advisor • Build D74",
-                                color = if (isIntelligenceActive) GxSafe else GxTextLo,
+                                tierSubtitle,
+                                color = when (liveRuntimeStatus.capabilityTierLabel) {
+                                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE -> GxSafe
+                                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE -> GxWarning
+                                    else -> if (isIntelligenceActive) GxSafe else GxTextLo
+                                },
                                 fontSize = 11.sp,
-                                fontWeight = if (isIntelligenceActive) FontWeight.Medium else FontWeight.Normal
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Stage=${liveRuntimeStatus.readinessStage.name} | L1=${layeredTelemetry.layer1Deterministic.lastMs}ms L2=${layeredTelemetry.layer2ContextualClassifier.lastMs}ms L3med=${layeredTelemetry.layer3DeepAgentic.medianMs}ms | Q=${liveRuntimeStatus.queueDepth} Cancel=${layeredTelemetry.staleCancelled}",
+                                color = GxTextLo,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace
                             )
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val outcome = com.susagi.agent.orchestration.SgiGuardianRuntime.activateAndVerifyNativeModel(ctx)
+                                    isLlmReady = llamaEngine.isReady
+                                    Toast.makeText(ctx, outcome.statusMessage, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Psychology,
+                                contentDescription = "Activate and Verify Native Model",
+                                tint = if (liveRuntimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE) GxSafe else GxPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { showReferenceServerDialog = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Security,
+                                contentDescription = "Configure Research TLS Reference Runtime",
+                                tint = if (liveRuntimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE) GxWarning else GxTextMid,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
                         IconButton(
                             onClick = onOpenModelManager,
                             modifier = Modifier.size(36.dp)
@@ -839,12 +1145,15 @@ fun SuSagiAssistantScreen(
                     llamaEngine.isReady -> GxWarning
                     else -> GxTextLo
                 }
+                val isHostedRefActive = liveRuntimeStatus.capabilityTierLabel ==
+                    com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
                 val badgeText = when {
-                    capState.isLlamaVerified -> "⚡ SuSagi Intelligence Active (Llama 3.2 1B)"
+                    capState.isLlamaVerified -> "⚡ On-Device Native AI Active (Llama 3.2 1B)"
+                    isHostedRefActive -> "🔬 Hosted Reference LLM (${liveRuntimeStatus.modelId} • Research Mode • NOT On-Device AI)"
                     capState.isVerifyingLlama -> "⏳ Validating On-Device Llama Execution..."
                     llamaEngine.isReady && !capState.isLlamaVerified && capState.lastHealthCheckError != null -> "⚠️ Llama Verification Failed"
                     llamaEngine.isReady -> "● Llama Model Loaded (Tap to Verify)"
-                    else -> "SuSagi Core (No LLM Active)"
+                    else -> "🛡️ Offline Deterministic Shield (Native AI Unprovisioned)"
                 }
                 val badgeActionText = when {
                     capState.isLlamaVerified -> "• Manage"
@@ -1410,13 +1719,68 @@ private fun AssistantChatBubble(
                                 Text("Observation: ${trace.observationPreview}", color = GxTextMid, fontSize = 10.sp)
                                 Text("Tier: ${trace.capabilityTierSummary}", color = GxTextMid, fontSize = 10.sp)
                                 Text("Status: ${trace.investigationStatus} | Model: ${trace.modelIdentityAndAvailability}", color = GxTextMid, fontSize = 10.sp)
+                                if (trace.rulesVsAgentComparison.isNotBlank()) {
+                                    Text(
+                                        text = trace.rulesVsAgentComparison,
+                                        color = GxTextHi,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 Text("Trajectory: ${trace.decisionChainSummary}", color = GxTextMid, fontSize = 10.sp)
+                                if (trace.timelineSteps.isNotEmpty()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text("Timeline:", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    trace.timelineSteps.forEach { step ->
+                                        Text("  • $step", color = GxTextMid, fontSize = 10.sp)
+                                    }
+                                }
+                                if (trace.recalledIncidents.isNotEmpty()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text("Retrieved Prior Incidents:", color = GxWarning, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    trace.recalledIncidents.forEach { hint ->
+                                        Text("  • ${hint.take(140)}", color = GxWarning, fontSize = 10.sp)
+                                    }
+                                }
+                                if (trace.evidenceItems.isNotEmpty()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text("Registered Evidence:", color = GxTextHi, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    trace.evidenceItems.forEach { ev ->
+                                        Text("  • ${ev.take(140)}", color = GxTextMid, fontSize = 10.sp)
+                                    }
+                                }
                                 if (trace.toolsExecuted.isNotEmpty()) {
                                     Text("Tools: ${trace.toolsExecuted.joinToString("; ")}", color = GxTextMid, fontSize = 10.sp)
                                 }
                                 Text("Proposal: ${trace.proposedAction} | Policy: ${trace.authorizationStatus}", color = GxTextMid, fontSize = 10.sp)
                                 Text("Outcome: ${trace.executionOutcome}", color = GxTextHi, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                 Text("Uncertainty: ${trace.uncertaintySummary}", color = GxTextLo, fontSize = 10.sp)
+                                trace.firstRiskyUrl?.let { targetUrl ->
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val checkIntent = android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    Uri.parse(targetUrl),
+                                                    ctx,
+                                                    com.guardian.app.LinkCheckActivity::class.java
+                                                )
+                                                ctx.startActivity(checkIntent)
+                                            }
+                                        },
+                                        shape = GxShapeSm,
+                                        border = BorderStroke(1.dp, GxWarning),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Guard & Inspect Destination: ${targetUrl.take(38)}",
+                                            color = GxWarning,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

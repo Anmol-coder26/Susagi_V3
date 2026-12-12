@@ -106,11 +106,46 @@ object SgiGuardianRuntime {
     val threatGraph: LightweightThreatGraph = LightweightThreatGraph()
     val scheduler: SgiProactiveScheduler = SgiProactiveScheduler()
 
+    val realTimeCoordinator: RealTimeProtectionCoordinator by lazy {
+        RealTimeProtectionCoordinator(
+            memorySystem = memorySystem,
+            threatGraph = threatGraph,
+            scheduler = scheduler,
+            orchestratorProvider = { ctx -> getOrchestrator(ctx) },
+            sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+            revokedCheck = { sessId -> isSubjectRevoked("", sessId, "") },
+            scope = runtimeScope
+        )
+    }
+
+    val layeredTelemetry: StateFlow<RealTimeProtectionTelemetry>
+        get() = realTimeCoordinator.telemetry
+
     private val _recentTraces = MutableStateFlow<List<AgentExecutionTrace>>(emptyList())
     val recentTraces: StateFlow<List<AgentExecutionTrace>> = _recentTraces.asStateFlow()
 
     private val _runtimeStatus = MutableStateFlow(SgiRuntimeUiStatus())
     val runtimeStatus: StateFlow<SgiRuntimeUiStatus> = _runtimeStatus.asStateFlow()
+
+    private val _assistantAutoOpenRequested = MutableStateFlow(false)
+    val assistantAutoOpenRequested: StateFlow<Boolean> = _assistantAutoOpenRequested.asStateFlow()
+
+    @Volatile
+    private var customRemoteDeadlineMs: Long = 180_000L
+
+    fun setAssistantAutoOpenForUi(open: Boolean) {
+        _assistantAutoOpenRequested.value = open
+    }
+
+    fun recordDirectInvestigationTrace(trace: AgentExecutionTrace) {
+        synchronized(initLock) {
+            if (trace.isAgenticVerified()) {
+                lastAgenticVerifiedModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
+            }
+            _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
+            refreshStatusLocked(trace)
+        }
+    }
 
     private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()
     private val revokedSubjects = mutableSetOf<String>()
@@ -201,7 +236,6 @@ object SgiGuardianRuntime {
             revokedSubjects.add(sessionId)
             activeSessions[sessionId] = activeSessions[sessionId]?.copy(active = false, revoked = true)
                 ?: TrustedSessionRecord(sessionId, participantConsentGranted = false, isCallSession = false, active = false, revoked = true)
-            generationEpoch.incrementAndGet()
         }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)
@@ -383,6 +417,70 @@ object SgiGuardianRuntime {
     }
 
     /**
+     * Exercises Harsh's joint communication executor bridge ([com.susagi.policy.HarshRtcInterventionBridgeAdapter],
+     * [com.susagi.policy.HarshSmsTransportBridgeAdapter], [com.susagi.policy.HarshOutboundCallBridgeAdapter])
+     * directly on the canonical SGI gateway (Directive 024-B Workstream 3).
+     */
+    fun attachJointCommunicationExecutors(
+        context: Context? = null,
+        rtcExecutor: com.susagi.rtc.RtcProtectiveActionExecutor? = null,
+        smsTransport: com.guardian.app.protect.advanced.TrustedContactSmsTransport? = null,
+        protectiveCaller: com.guardian.app.protect.advanced.ProtectiveCallCoordinator? = null,
+        trustedContactProvider: () -> com.guardian.app.protect.advanced.TrustedContactManager.TrustedContact? = {
+            context?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it) }
+        },
+        backendUrl: String = com.guardian.app.BuildConfig.BACKEND_URL,
+        bearerTokenProvider: () -> String? = { null },
+        ownerAlertOptIn: Boolean = false
+    ) {
+        val rtcBridge = rtcExecutor?.let { com.susagi.policy.HarshRtcInterventionBridgeAdapter(it) }
+        val smsBridge = smsTransport?.let {
+            com.susagi.policy.HarshSmsTransportBridgeAdapter(
+                smsTransport = it,
+                contactNameProvider = { trustedContactProvider()?.name ?: "Trusted Contact" },
+                bearerTokenProvider = bearerTokenProvider
+            )
+        }
+        val alertCoord = smsBridge?.let {
+            com.susagi.policy.TrustedContactAlertCoordinator(
+                config = com.susagi.policy.AlertPolicyConfig(ownerOptInEnabled = ownerAlertOptIn),
+                transport = it
+            )
+        }
+        val callBridge = protectiveCaller?.let {
+            com.susagi.policy.HarshOutboundCallBridgeAdapter(
+                protectiveCaller = it,
+                trustedContactProvider = trustedContactProvider,
+                backendUrlProvider = { backendUrl },
+                bearerTokenProvider = bearerTokenProvider
+            )
+        }
+        val adapter = RtcAndAlertGatewayAdapter(
+            rtcBridge = rtcBridge,
+            alertCoordinator = alertCoord,
+            outboundCallExecutor = callBridge,
+            recipientLookup = {
+                val tc = trustedContactProvider()
+                if (tc != null) {
+                    com.susagi.policy.ConsentedTrustedRecipient(
+                        recipientId = tc.phone,
+                        displayName = tc.name.ifBlank { "Trusted Contact" },
+                        verifiedConsent = tc.enabled && tc.ownerOptIn && tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.VERIFIED,
+                        revoked = !tc.enabled || tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.REVOKED
+                    )
+                } else null
+            },
+            sessionActiveCheck = { sessId -> isSessionActive(sessId) },
+            revokedCheck = { incId, sessId, target -> isSubjectRevoked(incId, sessId, target) }
+        )
+        attachCommunicationGateway(adapter)
+    }
+
+    fun disconnectRemoteReferenceModel() {
+        replaceModelClient(null)
+    }
+
+    /**
      * Configures an authorized remote reference inference model cleanly while honoring explicit owner consent
      * and HTTPS/allowlist guards inside [com.susagi.agent.contracts.RemoteReferenceAgentModelClient].
      */
@@ -391,20 +489,28 @@ object SgiGuardianRuntime {
         approvedHosts: Set<String>,
         apiKey: String = "",
         modelName: String = "Qwen/Qwen2.5-1.5B-Instruct",
+        modelRevision: String = "remote-reference",
         allowInsecureLocalhostForTesting: Boolean = false,
-        allowUnauthenticatedLocalhostForTesting: Boolean = false
+        allowUnauthenticatedLocalhostForTesting: Boolean = false,
+        pinnedTlsCertificatePem: String? = null,
+        timeoutMs: Long = 10_000L,
+        overallDeadlineMs: Long = 180_000L
     ) {
+        customRemoteDeadlineMs = overallDeadlineMs
         val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
             endpointUrl = endpointUrl,
             apiKey = apiKey,
             modelName = modelName,
+            modelRevision = modelRevision,
             authorizationProvider = {
                 val prefs = memorySystem.getVerifiedPreferences()
                 prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted
             },
             approvedHosts = approvedHosts,
             allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting,
-            allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting
+            allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting,
+            pinnedTlsCertificatePem = pinnedTlsCertificatePem,
+            timeoutMs = timeoutMs
         )
         replaceModelClient(client)
     }
@@ -414,6 +520,12 @@ object SgiGuardianRuntime {
             lastSmokeVerifiedModelId = if (succeeded) modelId else null
             refreshStatusLocked(null)
         }
+    }
+
+    fun hasActiveAgentModel(context: Context? = null): Boolean = synchronized(initLock) {
+        if (customModelClient != null && customModelClient!!.currentStatus() == InferenceStatus.READY) return true
+        val llama = sharedLlamaEngine ?: context?.applicationContext?.let { getLlamaEngine(it) }
+        llama?.canLazyInitialize() == true
     }
 
     fun replaceModelClient(client: AgentModelClient?) {
@@ -453,8 +565,24 @@ object SgiGuardianRuntime {
             val toolRouter = GuardianToolRouter(store)
             val dispatcher = getNavigationDispatcher(appCtx)
             val resolvedClient = modelClient ?: customModelClient ?: EdgeInferenceAgentModelAdapter(
-                appCtx?.let { getLlamaEngine(it) }
+                engine = appCtx?.let { getLlamaEngine(it) },
+                capabilityProvider = appCtx?.let {
+                    { getModelManager(it).resolveActiveModelCapability() }
+                }
             )
+            val isRemoteRef = resolvedClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
+            val orchConfig = if (isRemoteRef) {
+                AgentInvestigationConfig(
+                    maxIterations = 7,
+                    maxToolCalls = 7,
+                    maxMalformedRetries = 2,
+                    maxReflectionCorrections = 2,
+                    overallDeadlineMs = customRemoteDeadlineMs,
+                    networkAvailable = true
+                )
+            } else {
+                AgentInvestigationConfig()
+            }
             val orch = GuardianAgentOrchestrator(
                 modelClient = resolvedClient,
                 toolRegistry = SecurityToolRegistry(toolRouter, kb, store, memorySystem = memorySystem),
@@ -469,7 +597,8 @@ object SgiGuardianRuntime {
                     ): com.susagi.policy.CommunicationExecutionOutcome =
                         getCommunicationGateway().executeAuthorizedAction(request)
                 },
-                communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } }
+                communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } },
+                config = orchConfig
             )
             if (modelClient == null) {
                 orchestratorInstance = orch
@@ -481,7 +610,7 @@ object SgiGuardianRuntime {
                         if (capturedEpoch != generationEpoch.get() || isSubjectRevoked(trace.incidentId, task.sessionId)) {
                             return@startWorker
                         }
-                        if (trace.inferenceStatus == InferenceStatus.READY && trace.toolCallsExecuted.isNotEmpty()) {
+                        if (trace.isAgenticVerified()) {
                             lastAgenticVerifiedModelId = resolvedClient.capability.modelId
                         }
                         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
@@ -492,6 +621,14 @@ object SgiGuardianRuntime {
             refreshStatusLocked(null)
             return orch
         }
+    }
+
+    /**
+     * Orderly async shutdown awaiting full cancellation of any in-flight scheduler worker.
+     */
+    suspend fun releaseResourcesAndAwait() {
+        releaseResources()
+        scheduler.stopWorkerAndAwait()
     }
 
     /**
@@ -512,6 +649,7 @@ object SgiGuardianRuntime {
             lastSmokeVerifiedModelId = null
             lastAgenticVerifiedModelId = null
             activeSessions.clear()
+            _assistantAutoOpenRequested.value = false
             _recentTraces.value = emptyList()
             _runtimeStatus.value = SgiRuntimeUiStatus(
                 initialized = false,
@@ -546,7 +684,12 @@ object SgiGuardianRuntime {
         }
 
         val origin = when {
-            latestTrace != null && latestTrace.inferenceStatus == InferenceStatus.READY ->
+            customModelClient == null && llama?.isRealNativeJniActive == true &&
+                (latestTrace?.inferenceTelemetry?.isNativeExecutionVerifiedForRequest() == true ||
+                    lastAgenticVerifiedModelId != null ||
+                    lastSmokeVerifiedModelId != null) ->
+                ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
+            latestTrace != null && latestTrace.inferenceTelemetry?.isGenuineModelExecution == true ->
                 (customModelClient?.capability?.originClassification ?: ModelOriginClassification.PRETRAINED_REFERENCE)
             customModelClient != null && customModelClient?.currentStatus() == InferenceStatus.READY ->
                 customModelClient!!.capability.originClassification
@@ -555,10 +698,16 @@ object SgiGuardianRuntime {
 
         val capLabel = when {
             origin == ModelOriginClassification.NATIVE_RUNTIME_VERIFIED &&
-                readiness in setOf(ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED, ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED) ->
+                readiness in setOf(
+                    ModelReadinessStage.INFERENCE_SMOKE_VERIFIED,
+                    ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED,
+                    ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED
+                ) ->
                 CapabilityTierLabel.GENUINE_NATIVE_INFERENCE
             origin == ModelOriginClassification.REMOTE_REFERENCE &&
-                latestTrace?.inferenceStatus == InferenceStatus.READY ->
+                (latestTrace?.inferenceStatus == InferenceStatus.READY ||
+                    lastAgenticVerifiedModelId != null ||
+                    customModelClient?.currentStatus() == InferenceStatus.READY) ->
                 CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
             llamaReady && !prev.modelReady ->
                 CapabilityTierLabel.UNAVAILABLE_NATIVE_INTELLIGENCE
@@ -633,7 +782,12 @@ object SgiGuardianRuntime {
             extractedVpa = extractedVpa,
             authorizationContext = resolvedAuth
         )
-        return scheduler.submitObservation(triggerType, obs, priority)
+        val effectiveTtlMs = if (customModelClient?.capability?.originClassification == ModelOriginClassification.REMOTE_REFERENCE) {
+            customRemoteDeadlineMs.coerceAtLeast(60_000L)
+        } else {
+            60_000L
+        }
+        return scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
     }
 
     fun submitTranscriptEvent(
@@ -686,9 +840,90 @@ object SgiGuardianRuntime {
             activeSessions[sessionId]?.let {
                 activeSessions[sessionId] = it.copy(active = false, revoked = true)
             }
-            generationEpoch.incrementAndGet()
         }
         scheduler.cancelSession(sessionId)
         memorySystem.closeSessionAndPurge(sessionId)
+    }
+
+    data class NativeModelActivationOutcome(
+        val verifiedNativeActive: Boolean,
+        val rolledBackToBaseline: Boolean,
+        val activeModelId: String,
+        val readinessStage: ModelReadinessStage,
+        val statusMessage: String,
+        val latencyMs: Long = 0L
+    )
+
+    /**
+     * Validates provisioned native `.pte` + tokenizer integrity, initializes ExecuTorch,
+     * runs a 1-step structured SGI JSON smoke probe via [AgentResponseParser], and triggers
+     * automatic rollback to the verified Llama baseline if a newly staged handover model fails.
+     */
+    suspend fun activateAndVerifyNativeModel(context: Context): NativeModelActivationOutcome {
+        val appCtx = context.applicationContext ?: context
+        val mgr = getModelManager(appCtx)
+        val engine = getLlamaEngine(appCtx)
+        val capability = mgr.resolveActiveModelCapability()
+
+        if (!mgr.isReady()) {
+            synchronized(initLock) { refreshStatusLocked(null) }
+            return NativeModelActivationOutcome(
+                verifiedNativeActive = false,
+                rolledBackToBaseline = false,
+                activeModelId = "Deterministic-Shield",
+                readinessStage = _runtimeStatus.value.readinessStage,
+                statusMessage = "Native model unprovisioned (${mgr.getModelState().name}); deterministic shield active."
+            )
+        }
+
+        val probePrompt = when (capability.chatTemplate) {
+            com.susagi.agent.contracts.ModelChatTemplate.QWEN2_CHATML ->
+                "<|im_start|>system\nReturn one JSON object only.<|im_end|>\n" +
+                    "<|im_start|>user\nInspect https://sbi-demo.example.net<|im_end|>\n<|im_start|>assistant\n"
+            else ->
+                "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\nReturn one JSON object only.<|eot_id|>" +
+                    "<|start_header_id|>user<|end_header_id|>\n\nInspect https://sbi-demo.example.net<|eot_id|>" +
+                    "<|start_header_id|>assistant<|end_header_id|>\n\n"
+        }
+
+        val bench = engine.generateRawInference(probePrompt, maxSeqLen = 512, stopOnBalancedJson = true)
+        val parsedOk = bench.isModelLoaded && com.susagi.agent.contracts.AgentResponseParser.parseDecision(
+            rawText = bench.generatedText,
+            allowedTools = setOf("inspect_url", "analyze_message", "analyze_domain")
+        ).isSuccess
+
+        if (parsedOk) {
+            recordModelSmokeTestResult(capability.modelId, true)
+            return NativeModelActivationOutcome(
+                verifiedNativeActive = engine.isRealNativeJniActive,
+                rolledBackToBaseline = false,
+                activeModelId = capability.modelId,
+                readinessStage = _runtimeStatus.value.readinessStage,
+                statusMessage = if (engine.isRealNativeJniActive) {
+                    "Verified native ExecuTorch inference for ${capability.modelId} (${bench.totalLatencyMs} ms)."
+                } else {
+                    "Structured smoke probe executed on non-JNI test backend (${capability.modelId}); hardware JNI pending."
+                },
+                latencyMs = bench.totalLatencyMs
+            )
+        }
+
+        val hasStagedManifest = java.io.File(mgr.modelsDir, com.susagi.edgeai.ModelManager.ACTIVE_HANDOVER_MANIFEST_NAME).exists()
+        val rolledBack = if (hasStagedManifest) {
+            val ok = mgr.rollbackToBaseline()
+            if (ok) engine.reinitialize()
+            ok
+        } else {
+            false
+        }
+        recordModelSmokeTestResult(capability.modelId, false)
+        return NativeModelActivationOutcome(
+            verifiedNativeActive = false,
+            rolledBackToBaseline = rolledBack,
+            activeModelId = if (rolledBack) mgr.resolveActiveModelCapability().modelId else capability.modelId,
+            readinessStage = _runtimeStatus.value.readinessStage,
+            statusMessage = "Native structured probe failed (${bench.error ?: "MALFORMED_OR_UNAVAILABLE"}); rolledBack=$rolledBack",
+            latencyMs = bench.totalLatencyMs
+        )
     }
 }
