@@ -485,6 +485,15 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             .filter { it.status == DestinationCoverageStatus.FAILED_INSPECTION }
             .map { "${it.rawUrl} (${it.lastError ?: "FAILED"})" }
 
+        val callInvestigated = request.previousToolResults.any {
+            it.toolId in setOf("extract_requested_action", "retrieve_transcript_evidence", "retrieve_security_guidance", "retrieve_related_incidents")
+        }
+        val needsCallToolInspection = request.inputChannel == CanonicalInputType.CALL_TRANSCRIPT &&
+            !callInvestigated &&
+            request.iteration == 1 &&
+            request.sanitizedObservation.trim().split(Regex("""\s+""")).count { it.isNotBlank() } >= 6 &&
+            !com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(request.sanitizedObservation)
+
         var memoryList = request.incidentMemoryHints.toList()
         var turnsList = request.conversationContext.toList()
         var trimmedMem = 0
@@ -515,7 +524,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             appendLine("<untrusted_input>")
             appendLine(sanitizeUntrustedEnvelopeText(request.sanitizedObservation).take(1200))
             appendLine("</untrusted_input>")
-            if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty()) && capability.maxContextTokens >= 1536) {
+            if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty() || needsCallToolInspection) && capability.maxContextTokens >= 1536) {
                 appendLine("<unverified_artifacts>")
                 if (uninspectedUrls.isNotEmpty()) {
                     appendLine("ACTION_REQUIRED: Uninspected URL(s): ${uninspectedUrls.joinToString(", ")}. Do NOT output FINAL_ASSESSMENT yet; call inspect_url(url=\"${uninspectedUrls.first()}\") now.")
@@ -523,16 +532,16 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 if (failedUrls.isNotEmpty()) {
                     appendLine("Failed URL inspections (error does NOT prove malice): ${failedUrls.joinToString(", ")}.")
                 }
+                if (needsCallToolInspection) {
+                    val sampleTxt = sanitizeUntrustedEnvelopeText(request.sanitizedObservation).replace("\"", "'").take(260)
+                    appendLine("ACTION_REQUIRED: Call transcript actions have not been extracted by an investigation tool yet. Return CALL_TOOL with tool_id=\"extract_requested_action\" and arguments={\"text\":\"$sampleTxt\"} before FINAL_ASSESSMENT.")
+                }
                 appendLine("</unverified_artifacts>")
             } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
                 appendLine("<citation_reminder>")
                 appendLine("When returning FINAL_ASSESSMENT or REQUEST_CLARIFICATION, set \"evidence_ids\": $validIdsArray")
                 if (request.iteration == 1 && sortedEvidence.none { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }) {
-                    if (request.inputChannel == CanonicalInputType.CALL_TRANSCRIPT) {
-                        appendLine("Call extract_requested_action(text=...) or retrieve_transcript_evidence(transcript=...) before FINAL_ASSESSMENT when evaluating a call request.")
-                    } else {
-                        appendLine("Call a tool only if more evidence is needed; for clearly ordinary/benign text or insufficient info, conclude directly.")
-                    }
+                    appendLine("Call a tool only if more evidence is needed; for clearly ordinary/benign text or insufficient info, conclude directly.")
                 }
                 appendLine("</citation_reminder>")
             }

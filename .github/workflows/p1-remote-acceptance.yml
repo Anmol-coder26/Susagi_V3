@@ -343,14 +343,26 @@ jobs:
           log_txt = open("build_evidence/p1_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/p1_instrument.log") else ""
           ok_line = any(l.startswith("OK (") for l in log_txt.splitlines())
           rep = json.loads(open("build_evidence/p1_autonomous_acceptance_report.json", encoding="utf-8").read()) if os.path.exists("build_evidence/p1_autonomous_acceptance_report.json") else {}
+          stt_tel = json.loads(open("build_evidence/whisper_stt_telemetry.json", encoding="utf-8").read()) if os.path.exists("build_evidence/whisper_stt_telemetry.json") else {}
+          llm_tel = json.loads(open("build_evidence/reference_server_telemetry.json", encoding="utf-8").read()) if os.path.exists("build_evidence/reference_server_telemetry.json") else {}
+          for idx, t in enumerate(stt_tel.get("transcriptions") or [], 1):
+              print(f"::notice::WHISPER_STT_{idx} model={t.get('model_id')} sec={t.get('audio_seconds')} ms={t.get('inference_ms')} transcript={str(t.get('transcript',''))[:300]}")
+          for c in (llm_tel.get("calls") or [])[-12:]:
+              out_s = str(c.get("generated_output", "")).replace("\n", " ")[:320]
+              print(f"::notice::QWEN_CALL_{c.get('call_index')} ms={c.get('latency_ms')} stop={c.get('stop_reason','?')} ptok={c.get('prompt_tokens')} ctok={c.get('completion_tokens')} out={out_s}")
+          shots = sorted([os.path.basename(f) for f in os.listdir("build_evidence/screenshots")]) if os.path.isdir("build_evidence/screenshots") else []
+          vids = sorted([f for f in os.listdir("build_evidence") if f.endswith(".mp4")]) if os.path.isdir("build_evidence") else []
+          print(f"::notice::EVIDENCE_MEDIA screenshots={shots} videos={vids}")
           print("::notice::P1_LAB_STATUS exit=%s ok=%s runStatus=%s" % (lab_exit, ok_line, rep.get("runStatus")))
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
               print("::error::P1_AUTONOMOUS_ACCEPTANCE_FAILED reason=%s" % rep.get("failureReason"))
               sys.exit(1)
           conv_a = rep.get("conversationA", {})
           conv_b = rep.get("conversationB", {})
-          print(f"::notice::CONV_A transcript={conv_a.get('genuineWhisperTranscript')} det={conv_a.get('deterministicBaselineRisk')} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
-          print(f"::notice::CONV_B transcript={conv_b.get('genuineWhisperTranscript')} det={conv_b.get('deterministicBaselineRisk')} sgi={conv_b.get('uiRiskBand')}")
+          asst = rep.get("assistantInvestigation", {})
+          print(f"::notice::ASSISTANT base={(asst.get('deterministicBaseline') or {}).get('riskBand')} tools={[t.get('toolId') for t in (asst.get('toolsExecuted') or [])]} risk={(asst.get('finalAssessment') or {}).get('riskBand')}")
+          print(f"::notice::CONV_A transcript={conv_a.get('genuineWhisperTranscript')} det={conv_a.get('deterministicBaselineRisk')} tools={[t.get('toolId') for t in ((conv_a.get('sgiTrace') or {}).get('toolsExecuted') or [])]} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
+          print(f"::notice::CONV_B transcript={conv_b.get('genuineWhisperTranscript')} det={conv_b.get('deterministicBaselineRisk')} tools={[t.get('toolId') for t in ((conv_b.get('sgiTrace') or {}).get('toolsExecuted') or [])]} sgi={conv_b.get('uiRiskBand')}")
           print(f"::notice::BACKEND {json.dumps(rep.get('callingBackendVerification', {}))}")
           print(f"::notice::NATIVE_WHISPER_X86_64 {json.dumps(rep.get('nativeEmulatorWhisperProbe', {}))}")
           PY

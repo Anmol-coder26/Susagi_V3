@@ -338,6 +338,19 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 delay(250)
             }
             assertNotNull("Conv A SGI + Qwen trace did not complete in time (transcript='$transcriptA')", traceA)
+            val uiStatePreActionA = voipActA!!.viewModel.uiState.value
+            report.put("conversationA", JSONObject().apply {
+                put("wavFile", convAFile.name)
+                put("wavBytes", convAFile.length())
+                put("genuineWhisperTranscript", transcriptA)
+                put("deterministicBaselineRisk", detBaselineA.riskBand.name)
+                put("deterministicBaselineEvidence", JSONArray(detBaselineA.detectedEvidence))
+                put("audioToTranscriptLatencyMs", uiStatePreActionA.audioToTranscriptLatencyMs)
+                put("sgiAssessmentLatencyMs", uiStatePreActionA.sgiAssessmentLatencyMs)
+                put("uiRiskBand", uiStatePreActionA.sgiRiskBand)
+                put("sgiTrace", JSONObject(traceA!!.toStructuredJson()))
+            })
+            flushReport("CONV_A_TRACE_CAPTURED")
             assertEquals(InferenceStatus.READY, traceA!!.inferenceStatus)
             assertTrue("Conv A must run model-selected investigation tool(s)", traceA.toolCallsExecuted.any { it.toolId != "analyze_message" })
             assertTrue(
