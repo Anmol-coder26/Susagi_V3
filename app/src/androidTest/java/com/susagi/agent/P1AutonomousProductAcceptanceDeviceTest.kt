@@ -428,6 +428,11 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 "Must enter unseen observation and click Send button via real Assistant UI ($lastUiDiag, tail='${uiScreenTextBlob().takeLast(350)}')",
                 uiSubmitted
             )
+            instrumentation.runOnMainSync {
+                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                mainAct?.window?.decorView?.windowToken?.let { imm?.hideSoftInputFromWindow(it, 0) }
+                mainAct?.currentFocus?.clearFocus()
+            }
 
             val asstDeadline = System.currentTimeMillis() + 420_000L
             var assistantTrace: com.susagi.agent.orchestration.AgentExecutionTrace? = null

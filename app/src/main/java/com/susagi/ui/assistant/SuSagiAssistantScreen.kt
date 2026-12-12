@@ -82,6 +82,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -307,6 +309,8 @@ fun SuSagiAssistantScreen(
     onOpenModelManager: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -720,6 +724,8 @@ fun SuSagiAssistantScreen(
         if (trimmed.isBlank() || isGenerating) return
 
         inputText = ""
+        focusManager.clearFocus()
+        keyboardController?.hide()
 
         // Check if an explicit tool mode is currently active
         when (activeToolMode) {
@@ -1422,45 +1428,47 @@ fun SuSagiAssistantScreen(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            if (messages.size <= 1) {
+                Spacer(Modifier.height(8.dp))
 
-            // Conversational Guidance & Reasoning Chips
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (isIntelligenceActive) {
-                    QuickPromptChip("💡 Why is the sky blue?") {
-                        submitUserQuery("Explain why the sky is blue.")
-                    }
-                    QuickPromptChip("💻 Java Binary Search") {
-                        submitUserQuery("Write a Java implementation of binary search.")
-                    }
-                    QuickPromptChip("🔢 17 × 23") {
-                        submitUserQuery("What is 17 multiplied by 23?")
-                    }
-                    QuickPromptChip("🚨 Digital Arrest Scam") {
-                        submitUserQuery("Explain how Digital Arrest scams operate and how to protect myself.")
-                    }
-                    QuickPromptChip("💳 UPI QR Reverse Debit") {
-                        submitUserQuery("How do scammers use UPI QR codes and collect requests to steal money?")
-                    }
-                    QuickPromptChip("🔗 Spot Fake Link") {
-                        submitUserQuery("How can I detect fake banking and electricity bill phishing links?")
-                    }
-                } else {
-                    QuickPromptChip("🚨 Digital Arrest Scam") {
-                        submitUserQuery("Explain how Digital Arrest scams operate and how to protect myself.")
-                    }
-                    QuickPromptChip("💳 UPI QR Reverse Debit") {
-                        submitUserQuery("How do scammers use UPI QR codes and collect requests to steal money?")
-                    }
-                    QuickPromptChip("🔗 Spot Fake Bank Link") {
-                        submitUserQuery("How can I detect fake banking and electricity bill phishing links?")
-                    }
-                    QuickPromptChip("⚖️ What to do if Debited") {
-                        submitUserQuery("What immediate steps should I take if money was fraudulently debited from my account?")
+                // Conversational Guidance & Reasoning Chips
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isIntelligenceActive) {
+                        QuickPromptChip("💡 Why is the sky blue?") {
+                            submitUserQuery("Explain why the sky is blue.")
+                        }
+                        QuickPromptChip("💻 Java Binary Search") {
+                            submitUserQuery("Write a Java implementation of binary search.")
+                        }
+                        QuickPromptChip("🔢 17 × 23") {
+                            submitUserQuery("What is 17 multiplied by 23?")
+                        }
+                        QuickPromptChip("🚨 Digital Arrest Scam") {
+                            submitUserQuery("Explain how Digital Arrest scams operate and how to protect myself.")
+                        }
+                        QuickPromptChip("💳 UPI QR Reverse Debit") {
+                            submitUserQuery("How do scammers use UPI QR codes and collect requests to steal money?")
+                        }
+                        QuickPromptChip("🔗 Spot Fake Link") {
+                            submitUserQuery("How can I detect fake banking and electricity bill phishing links?")
+                        }
+                    } else {
+                        QuickPromptChip("🚨 Digital Arrest Scam") {
+                            submitUserQuery("Explain how Digital Arrest scams operate and how to protect myself.")
+                        }
+                        QuickPromptChip("💳 UPI QR Reverse Debit") {
+                            submitUserQuery("How do scammers use UPI QR codes and collect requests to steal money?")
+                        }
+                        QuickPromptChip("🔗 Spot Fake Bank Link") {
+                            submitUserQuery("How can I detect fake banking and electricity bill phishing links?")
+                        }
+                        QuickPromptChip("⚖️ What to do if Debited") {
+                            submitUserQuery("What immediate steps should I take if money was fraudulently debited from my account?")
+                        }
                     }
                 }
             }
