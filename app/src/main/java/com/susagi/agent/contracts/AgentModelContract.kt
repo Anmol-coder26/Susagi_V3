@@ -466,7 +466,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             items.joinToString("\n") { r ->
                 val keptFacts = r.facts.entries
                     .filter { (k, _) -> k !in noisyFactKeys }
-                    .take(if (compactFacts) 2 else 3)
+                    .take(if (compactFacts) 4 else 6)
                     .joinToString { "${it.key}=${it.value.take(if (compactFacts) 36 else 52)}" }
                 val lim = if (compactFacts) "" else r.limitations.firstOrNull()?.take(72)?.let { " lim=$it" }.orEmpty()
                 "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts={$keptFacts}$lim"
@@ -528,7 +528,11 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 appendLine("<citation_reminder>")
                 appendLine("When returning FINAL_ASSESSMENT or REQUEST_CLARIFICATION, set \"evidence_ids\": $validIdsArray")
                 if (request.iteration == 1 && sortedEvidence.none { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }) {
-                    appendLine("Call a tool only if more evidence is needed; for clearly ordinary/benign text or insufficient info, conclude directly.")
+                    if (request.inputChannel == CanonicalInputType.CALL_TRANSCRIPT) {
+                        appendLine("Call extract_requested_action(text=...) or retrieve_transcript_evidence(transcript=...) before FINAL_ASSESSMENT when evaluating a call request.")
+                    } else {
+                        appendLine("Call a tool only if more evidence is needed; for clearly ordinary/benign text or insufficient info, conclude directly.")
+                    }
                 }
                 appendLine("</citation_reminder>")
             }

@@ -25,7 +25,7 @@ object EducationalContentDetector {
         "scammers often", "attackers use", "common scam tactics", "never fall for",
         "stay safe from", "how scammers operate", "beware of", "do not be fooled",
         "case study", "detection rule", "indicator of compromise", "iocs",
-        "mitre att&ck", "proof of concept", "cyber crime awareness",
+        "mitre att&ck", "proof of concept", "cyber crime awareness", "awareness club", "preparing slides", "explaining how",
         "cybersecurity", "master directive", "arm ai-soc", "unit test", "regression test",
         "false positive", "safebrowsing", "link shield",
         // Reported third-person scam narratives (not incoming attack instructions)

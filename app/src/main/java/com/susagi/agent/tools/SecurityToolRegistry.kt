@@ -772,18 +772,20 @@ class SecurityToolRegistry(
             else -> "NONE"
         }
         val authorityDetected = (assess.claimedIdentity.isNotBlank() && assess.claimedIdentity != "NONE") ||
-            listOf("inspector", "cyber cell", "police", "cbi", "crime branch", "customs", "rbi", "income tax", "trai")
-                .any { it in lower }
+            listOf(
+                "inspector", "officer", "enforcement", "warrant", "cyber cell", "police", "cbi",
+                "crime branch", "customs", "rbi", "income tax", "trai"
+            ).any { it in lower }
         val financialDemand = targetArtifact != "NONE" ||
-            listOf("pay the", "pay ", "verification fee", "rs ", "rupees", "inr", "upi fee", "wire")
+            listOf("transfer", "pay the", "pay ", "verification fee", "escrow", "rs ", "rupees", "inr", "upi fee", "wire")
                 .any { it in lower }
         val urgencyDetected = listOf(
-            "urgent", "immediately", "quickly", "asap", "right now", "tonight", "2 hours",
+            "urgent", "immediately", "quickly", "asap", "right now", "within ten minutes", "tonight", "2 hours",
             "turant", "jaldi", "abhi", "तुरंत", "जल्दी", "अभी"
         ).any { it in lower }
         val secrecyDetected = listOf(
-            "do not tell", "don't tell", "do not inform", "don't inform", "keep secret",
-            "do not share with family", "mat batana", "फोन मत काटना"
+            "do not tell", "don't tell", "do not inform", "don't inform", "do not disconnect", "don't disconnect",
+            "stay silent", "keep secret", "do not share with family", "anyone in your family", "mat batana", "फोन मत काटना"
         ).any { it in lower }
         val isEducational = com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(text)
         val signalCount = if (isEducational) 0 else listOf(authorityDetected, financialDemand, urgencyDetected, secrecyDetected).count { it }

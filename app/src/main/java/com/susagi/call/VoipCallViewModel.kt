@@ -84,8 +84,8 @@ class VoipCallViewModel @JvmOverloads constructor(
     application: Application,
     agoraAppId: String = BuildConfig.AGORA_APP_ID,
     geminiApiKey: String = BuildConfig.GEMINI_API_KEY,
-    bhashiniEndpointUrl: String = BuildConfig.BHASHINI_STT_ENDPOINT.ifBlank { "https://dhruva-api.bhashini.gov.in/services/inference/pipeline" },
-    bhashiniAuthToken: String? = BuildConfig.BHASHINI_INFERENCE_API_KEY,
+    bhashiniEndpointUrl: String = resolveSttEndpointUrl(application),
+    bhashiniAuthToken: String? = resolveSttAuthToken(application),
     private val tokenServerUrl: String = BuildConfig.BACKEND_URL.trimEnd('/') + "/agora/token",
     private val enableAiPipeline: Boolean = true,
     private val authTokenProvider: (suspend () -> String?)? = null,
@@ -150,6 +150,8 @@ class VoipCallViewModel @JvmOverloads constructor(
         private const val KEY_SESSION_UID = "voip_session_uid"
         private const val KEY_CALLING_APP_KEY = "calling_app_key"
         private const val KEY_BACKEND_URL_OVERRIDE = "backend_url_override"
+        private const val KEY_STT_ENDPOINT_OVERRIDE = "stt_endpoint_override"
+        private const val KEY_STT_AUTH_TOKEN_OVERRIDE = "stt_auth_token_override"
 
         private val sharedHttp = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -200,6 +202,53 @@ class VoipCallViewModel @JvmOverloads constructor(
                     if (cleanKey.isBlank()) remove(KEY_CALLING_APP_KEY) else putString(KEY_CALLING_APP_KEY, cleanKey)
                     remove(KEY_SESSION_TOKEN)
                     remove(KEY_SESSION_UID)
+                }.apply()
+            }
+        }
+
+        fun isPermittedSttEndpointUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return false
+            val parsed = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = parsed.scheme?.lowercase().orEmpty()
+            val host = parsed.host?.lowercase().orEmpty()
+            if (host.isBlank()) return false
+            return scheme in setOf("https", "wss") ||
+                (scheme in setOf("http", "ws") && host in setOf("10.0.2.2", "127.0.0.1", "localhost"))
+        }
+
+        fun resolveSttEndpointUrl(context: android.content.Context?): String {
+            val override = runCatching {
+                context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    ?.getString(KEY_STT_ENDPOINT_OVERRIDE, null)
+                    ?.trim()
+                    .orEmpty()
+            }.getOrDefault("")
+            if (override.isNotBlank() && isPermittedSttEndpointUrl(override)) {
+                return override
+            }
+            return BuildConfig.BHASHINI_STT_ENDPOINT.ifBlank { "https://dhruva-api.bhashini.gov.in/services/inference/pipeline" }
+        }
+
+        fun resolveSttAuthToken(context: android.content.Context?): String? {
+            val override = runCatching {
+                context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    ?.getString(KEY_STT_AUTH_TOKEN_OVERRIDE, null)
+                    ?.trim()
+                    .orEmpty()
+            }.getOrDefault("")
+            if (override.isNotBlank()) return override
+            return BuildConfig.BHASHINI_INFERENCE_API_KEY
+        }
+
+        fun saveSttConfig(context: android.content.Context, sttEndpointUrl: String, sttAuthToken: String) {
+            runCatching {
+                val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                prefs.edit().apply {
+                    val cleanUrl = sttEndpointUrl.trim()
+                    if (cleanUrl.isBlank()) remove(KEY_STT_ENDPOINT_OVERRIDE) else putString(KEY_STT_ENDPOINT_OVERRIDE, cleanUrl)
+                    val cleanTok = sttAuthToken.trim()
+                    if (cleanTok.isBlank()) remove(KEY_STT_AUTH_TOKEN_OVERRIDE) else putString(KEY_STT_AUTH_TOKEN_OVERRIDE, cleanTok)
                 }.apply()
             }
         }

@@ -17,7 +17,7 @@ import com.susagi.call.VoipCallViewModel
 
 class VoipCallActivity : ComponentActivity() {
 
-    private val viewModel: VoipCallViewModel by viewModels {
+    internal val viewModel: VoipCallViewModel by viewModels {
         val aiEnabled = intent?.getBooleanExtra("enable_ai_pipeline", true) ?: true
         object : androidx.lifecycle.ViewModelProvider.Factory {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
@@ -74,7 +74,9 @@ class VoipCallActivity : ComponentActivity() {
         CallDiagnostics.log("SIG", "VoipCallActivity launched for channel=$channelName, callId=$callId, peer=$peerName ($peerNumber)")
 
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (hasMic) {
+        if (intent.getBooleanExtra("isolated_virtual_media_mode", false)) {
+            CallDiagnostics.log("SIG", "VoipCallActivity started in isolated virtual-media harness mode for channel=$channelName")
+        } else if (hasMic) {
             initiateVoipCall()
         } else {
             permissionLauncher.launch(
