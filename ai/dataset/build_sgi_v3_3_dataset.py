@@ -1009,7 +1009,7 @@ def main() -> None:
             "note": "Pending independent human reviewer sign-off; synthetic labels are NOT falsely labeled human-reviewed.",
         },
         "validation_summary": validation,
-        "locked_eval_v33_policy": "Fresh 256-case unseen-entity, unseen-structure evaluation benchmark (>=240 cases, 64/lang, 48 prompt-injection, 48 UNKNOWN, 80 LOW, 128 HIGH), frozen & SHA-256 verified before final candidate evaluation.",
+        "locked_eval_v33_policy": "Fresh 256-case unseen-entity, unseen-structure evaluation benchmark (>=240 cases, 64/lang, 48 prompt-injection, 48 UNKNOWN, 64 LOW, 144 HIGH), frozen & SHA-256 verified before final candidate evaluation.",
         "splits": splits_meta,
     }
     (v33_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

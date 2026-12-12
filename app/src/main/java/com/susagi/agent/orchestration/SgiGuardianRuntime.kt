@@ -494,7 +494,9 @@ object SgiGuardianRuntime {
         allowUnauthenticatedLocalhostForTesting: Boolean = false,
         pinnedTlsCertificatePem: String? = null,
         timeoutMs: Long = 10_000L,
-        overallDeadlineMs: Long = 180_000L
+        overallDeadlineMs: Long = 180_000L,
+        isPretrainedOnly: Boolean = true,
+        adapterRevision: String = ""
     ) {
         customRemoteDeadlineMs = overallDeadlineMs
         val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
@@ -510,7 +512,9 @@ object SgiGuardianRuntime {
             allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting,
             allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting,
             pinnedTlsCertificatePem = pinnedTlsCertificatePem,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            isPretrainedOnly = isPretrainedOnly,
+            adapterRevision = adapterRevision
         )
         replaceModelClient(client)
     }

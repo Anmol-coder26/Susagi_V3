@@ -58,12 +58,15 @@ import com.susagi.intelligence.NavigationPolicy
 import com.susagi.intelligence.PromptInjectionGuard
 import com.susagi.intelligence.PromptInjectionInspection
 import com.susagi.intelligence.ProtectiveActionRecommendation
+import com.susagi.policy.AlertDeliveryLifecycleState
 import com.susagi.policy.CommunicationActionType
 import com.susagi.policy.CommunicationExecutionGateway
 import com.susagi.policy.CommunicationExecutionOutcome
 import com.susagi.policy.CommunicationExecutionRequest
 import com.susagi.policy.CybercrimeIncidentReport
 import com.susagi.policy.CybercrimeIncidentReportManager
+import com.susagi.policy.OutboundCallExecutionStatus
+import com.susagi.policy.RtcMediaExecutionStatus
 import com.susagi.safety.Risk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +173,160 @@ data class AgenticVerificationResult(
     val deterministicFastToolsExecuted: List<String>,
     val failureReasons: List<String>
 )
+
+data class ExplanationGroundingAudit(
+    val verified: Boolean,
+    val strippedClaims: List<String> = emptyList(),
+    val inspectedUrlCount: Int = 0,
+    val observedUrlCount: Int = 0,
+    val executedNavBlocks: Int = 0,
+    val executedCommActions: List<String> = emptyList()
+)
+
+/**
+ * Deterministic receipt-grounding audit for consumer explanations (Harsh Directive 012 §4).
+ *
+ * Prevents LLM `user_explanation` strings from fabricating unexecuted multi-URL checks
+ * (e.g. "Checked both links") or unexecuted protective enforcement (e.g. "navigation blocked",
+ * "call paused", "alert sent") when no verified tool or executor receipt exists.
+ */
+object ReceiptGroundedExplanationBuilder {
+    private val multiUrlClaimRegex = Regex(
+        """\b(?:both|all|all\s+\d+|every)\s+(?:the\s+)?(?:links|urls|sites|domains)\b|दोनों\s+(?:लिंक|url|यूआरएल)|सभी\s+(?:लिंक|url|यूआरएल)|dono\s+link""",
+        RegexOption.IGNORE_CASE
+    )
+    private val urlCheckedClaimRegex = Regex(
+        """\b(?:checked|verified|inspected|scanned|analyzed)\b[^.!?\n]{0,40}\b(?:links?|urls?|sites?|domains?)\b|\b(?:links?|urls?)\b[^.!?\n]{0,20}\b(?:checked|verified|inspected|safe)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val navBlockedClaimRegex = Regex(
+        """\b(?:navigation|link|url|site|download|apk|access)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?blocked\b|\bblocked\s+(?:the\s+)?(?:navigation|link|url|download|apk|access)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val callActionClaimRegex = Regex(
+        """\b(?:call|mic|microphone|audio|media)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?(?:paused|muted|terminated|ended|disconnected)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val alertActionClaimRegex = Regex(
+        """\b(?:alert|sms)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?sent\b|\btrusted\s+contact\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?(?:notified|called|alerted)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun executedCommActionsFromOutcome(commOutcome: CommunicationExecutionOutcome?): List<String> {
+        if (commOutcome == null) return emptyList()
+        val out = mutableListOf<String>()
+        if (commOutcome.rtcMediaStatus in setOf(
+                RtcMediaExecutionStatus.CONFIRMED_PAUSED,
+                RtcMediaExecutionStatus.CONFIRMED_RESUMED,
+                RtcMediaExecutionStatus.CONFIRMED_TERMINATED
+            )
+        ) {
+            out.add("${commOutcome.actionType.name}:${commOutcome.rtcMediaStatus.name}")
+        }
+        if (commOutcome.smsDeliveryState in setOf(
+                AlertDeliveryLifecycleState.PROVIDER_ACCEPTED,
+                AlertDeliveryLifecycleState.SENT,
+                AlertDeliveryLifecycleState.DELIVERED
+            )
+        ) {
+            out.add("${commOutcome.actionType.name}:SMS_${commOutcome.smsDeliveryState.name}")
+        }
+        if (commOutcome.outboundCallStatus in setOf(
+                OutboundCallExecutionStatus.DIAL_REQUESTED,
+                OutboundCallExecutionStatus.CONNECTED
+            )
+        ) {
+            out.add("${commOutcome.actionType.name}:CALL_${commOutcome.outboundCallStatus.name}")
+        }
+        return out
+    }
+
+    fun auditModelExplanation(
+        rawModelExplanation: String?,
+        destinationCoverage: List<DestinationCoverageEntry>,
+        toolCalls: List<ToolCall>,
+        toolResults: List<ToolResult>,
+        destRecords: List<DestinationActionRecord>,
+        commOutcome: CommunicationExecutionOutcome?
+    ): ExplanationGroundingAudit {
+        val inspectedCount = destinationCoverage.count { it.status == DestinationCoverageStatus.INSPECTED_URL }
+        val observedCount = destinationCoverage.size
+        val hasUninspectedOrFailed = destinationCoverage.any { it.status != DestinationCoverageStatus.INSPECTED_URL }
+        val executedBlocks = destRecords.count { it.state == DestinationActionState.BLOCK_CONFIRMED }
+        val executedComm = executedCommActionsFromOutcome(commOutcome)
+
+        val text = rawModelExplanation.orEmpty().trim()
+        if (text.isBlank()) {
+            return ExplanationGroundingAudit(
+                verified = true,
+                strippedClaims = emptyList(),
+                inspectedUrlCount = inspectedCount,
+                observedUrlCount = observedCount,
+                executedNavBlocks = executedBlocks,
+                executedCommActions = executedComm
+            )
+        }
+
+        val violations = mutableListOf<String>()
+        if (multiUrlClaimRegex.containsMatchIn(text) && (hasUninspectedOrFailed || inspectedCount < 2)) {
+            violations.add("UNVERIFIED_MULTI_URL_CHECK_CLAIM")
+        }
+        val anyUrlToolSucceeded = toolCalls.zip(toolResults).any { (c, r) ->
+            c.toolId == "inspect_url" && r.succeeded && r.status != ToolResultStatus.FAILED_OPERATION
+        }
+        if (urlCheckedClaimRegex.containsMatchIn(text) && observedCount > 0 && (inspectedCount == 0 || !anyUrlToolSucceeded)) {
+            violations.add("UNVERIFIED_URL_INSPECTION_CLAIM")
+        }
+        if (navBlockedClaimRegex.containsMatchIn(text) && executedBlocks == 0) {
+            violations.add("UNVERIFIED_NAVIGATION_BLOCK_CLAIM")
+        }
+        val hasRtcExec = commOutcome != null && commOutcome.rtcMediaStatus in setOf(
+            RtcMediaExecutionStatus.CONFIRMED_PAUSED,
+            RtcMediaExecutionStatus.CONFIRMED_TERMINATED
+        )
+        if (callActionClaimRegex.containsMatchIn(text) && !hasRtcExec) {
+            violations.add("UNVERIFIED_RTC_EXECUTION_CLAIM")
+        }
+        val hasTrustedExec = commOutcome != null && (
+            commOutcome.smsDeliveryState in setOf(
+                AlertDeliveryLifecycleState.PROVIDER_ACCEPTED,
+                AlertDeliveryLifecycleState.SENT,
+                AlertDeliveryLifecycleState.DELIVERED
+            ) || commOutcome.outboundCallStatus in setOf(
+                OutboundCallExecutionStatus.DIAL_REQUESTED,
+                OutboundCallExecutionStatus.CONNECTED
+            )
+            )
+        if (alertActionClaimRegex.containsMatchIn(text) && !hasTrustedExec) {
+            violations.add("UNVERIFIED_TRUSTED_ALERT_EXECUTION_CLAIM")
+        }
+
+        return ExplanationGroundingAudit(
+            verified = violations.isEmpty(),
+            strippedClaims = violations,
+            inspectedUrlCount = inspectedCount,
+            observedUrlCount = observedCount,
+            executedNavBlocks = executedBlocks,
+            executedCommActions = executedComm
+        )
+    }
+
+    private val benignCategoryTokens = listOf("benign", "ordinary", "normal", "legit", "safe", "no_threat", "no known threat", "none")
+
+    fun inferClaimedRisk(decision: AgentDecision?): Risk {
+        if (decision == null) return Risk.LOW
+        if (decision.decisionType in setOf(AgentDecisionType.REQUEST_CLARIFICATION, AgentDecisionType.ABSTAIN)) {
+            return Risk.UNKNOWN
+        }
+        val act = decision.proposedProtectiveAction?.uppercase(Locale.ROOT)?.trim()
+        val hasEscalatingAction = !act.isNullOrBlank() && act !in setOf("NONE", "NO_ACTION", "ALLOW", "ALLOW_WITH_GUIDANCE", "SHOW_WARNING", "WARN_USER")
+        val allBenignCats = decision.threatCategories.isEmpty() || decision.threatCategories.all { rawCat ->
+            val low = rawCat.lowercase(Locale.ROOT).trim()
+            low.isBlank() || benignCategoryTokens.any { tok -> tok in low }
+        }
+        return if (allBenignCats && !hasEscalatingAction) Risk.LOW else Risk.HIGH
+    }
+}
 
 /**
  * Centralized evidence-backed agentic verification predicate (Workstream A).
@@ -382,7 +539,8 @@ data class AgentExecutionTrace(
     val modelInfluencedOutcome: Boolean = false,
     val inferenceTelemetry: PerRequestInferenceTelemetry? = null,
     val deterministicBaselineAssessment: CanonicalSecurityAssessment? = null,
-    val destinationCoverage: List<DestinationCoverageEntry> = emptyList()
+    val destinationCoverage: List<DestinationCoverageEntry> = emptyList(),
+    val explanationGroundingAudit: ExplanationGroundingAudit? = null
 ) {
     fun isAgenticVerified(): Boolean = inferenceTelemetry?.isCompletedAgenticInvestigation == true
     /**
@@ -535,6 +693,16 @@ data class AgentExecutionTrace(
             })
         }
         root.put("destinationCoverage", covArr)
+        explanationGroundingAudit?.let { audit ->
+            root.put("explanationGroundingAudit", org.json.JSONObject().apply {
+                put("verified", audit.verified)
+                put("strippedClaims", org.json.JSONArray(audit.strippedClaims))
+                put("inspectedUrlCount", audit.inspectedUrlCount)
+                put("observedUrlCount", audit.observedUrlCount)
+                put("executedNavBlocks", audit.executedNavBlocks)
+                put("executedCommActions", org.json.JSONArray(audit.executedCommActions))
+            })
+        }
         return root.toString(2)
     }
 }
@@ -1030,11 +1198,7 @@ class GuardianAgentOrchestrator(
                             )
                             continue
                         }
-                        val claimedRisk = when {
-                            dec.threatCategories.isEmpty() &&
-                                (dec.proposedProtectiveAction.isNullOrBlank() || dec.proposedProtectiveAction in setOf("SHOW_WARNING", "WARN_USER")) -> Risk.LOW
-                            else -> Risk.HIGH
-                        }
+                        val claimedRisk = ReceiptGroundedExplanationBuilder.inferClaimedRisk(dec)
                         val detail = evidenceRegistry.validateReferencesDetailed(
                             incidentId = incidentId,
                             candidateIds = dec.evidenceIds,
@@ -1147,7 +1311,7 @@ class GuardianAgentOrchestrator(
                 discardReason = discardReason
             )
             else -> AgentReflector.verifyCandidateAssessment(
-                claimedRisk = if (finalModelDecision == null || finalModelDecision.threatCategories.isEmpty()) Risk.LOW else Risk.HIGH,
+                claimedRisk = ReceiptGroundedExplanationBuilder.inferClaimedRisk(finalModelDecision),
                 claimedEvidenceIds = finalModelDecision?.evidenceIds.orEmpty(),
                 invalidEvidenceIds = rejectedIds,
                 registeredEvidence = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId),
@@ -1318,6 +1482,14 @@ class GuardianAgentOrchestrator(
             language = observation.language
         )
         val verifiedModelDec = if (!modelOutputDiscarded) finalModelDecision else null
+        val preCommGroundingAudit = ReceiptGroundedExplanationBuilder.auditModelExplanation(
+            rawModelExplanation = verifiedModelDec?.userExplanation,
+            destinationCoverage = finalCoverage,
+            toolCalls = callsExecuted,
+            toolResults = results,
+            destRecords = destRecords,
+            commOutcome = null
+        )
         val highDestAssessment = destRecords.firstOrNull { it.assessment.riskBand == Risk.HIGH }?.assessment
         val hasVerifiedHighToolEvidence = registeredEvidence.any {
             it.observedRisk == Risk.HIGH && it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR
@@ -1333,15 +1505,24 @@ class GuardianAgentOrchestrator(
                         (highDestAssessment?.detectedEvidence ?: emptyList()) +
                         registeredEvidence.filter { it.observedRisk == Risk.HIGH }.map { it.description }
                     ).distinct()
+                val resolvedCat = modelCat ?: highDestAssessment?.threatCategory ?: "VERIFIED_AGENTIC_THREAT"
+                val receiptFallbackEn = "Verified threat finding ($resolvedCat): ${
+                    mergedEvidence.take(2).joinToString("; ").ifBlank { "verified suspicious indicators" }
+                }."
+                val groundedExplanationEn = if (preCommGroundingAudit.verified) {
+                    verifiedModelDec?.userExplanation?.takeIf { it.isNotBlank() } ?: receiptFallbackEn
+                } else {
+                    receiptFallbackEn
+                }
                 baseTopAssessment.copy(
                     riskBand = Risk.HIGH,
-                    threatCategory = modelCat ?: highDestAssessment?.threatCategory ?: "VERIFIED_AGENTIC_THREAT",
+                    threatCategory = resolvedCat,
                     detectedEvidence = mergedEvidence,
                     inspectionLimitations = (baseTopAssessment.inspectionLimitations + verifiedModelDec?.uncertainties.orEmpty()).distinct(),
                     recommendedProtectiveAction = ProtectiveActionRecommendation.BLOCK_OR_DECLINE,
                     navigationOutcome = NavigationOutcome.BLOCKED,
                     explanationSource = modelLabel,
-                    explanationEn = verifiedModelDec?.userExplanation?.takeIf { it.isNotBlank() } ?: baseTopAssessment.explanationEn
+                    explanationEn = groundedExplanationEn
                 )
             }
             baseTopAssessment.riskBand == Risk.LOW &&
@@ -1564,15 +1745,29 @@ class GuardianAgentOrchestrator(
             else -> DynamicIncidentRiskState.LOW
         }
 
+        val finalGroundingAudit = ReceiptGroundedExplanationBuilder.auditModelExplanation(
+            rawModelExplanation = verifiedModelDec?.userExplanation,
+            destinationCoverage = finalCoverage,
+            toolCalls = callsExecuted,
+            toolResults = results,
+            destRecords = destRecords,
+            commOutcome = commOutcome
+        )
+
         val finalExplanation = composeHonestUserExplanation(
             assessment = effectiveTopAssessment,
             language = observation.language,
             modelDecision = finalModelDecision,
             kbPassages = retrieval.passages,
+            toolCalls = callsExecuted,
+            toolResults = results,
+            destinationCoverage = finalCoverage,
             destRecords = destRecords,
+            commOutcome = commOutcome,
             completionStatus = completionStatus,
             injection = injection,
-            modelOutputDiscarded = modelOutputDiscarded
+            modelOutputDiscarded = modelOutputDiscarded,
+            groundingAudit = finalGroundingAudit
         )
 
         val fallbackInvoked = finalModelDecision == null || modelOutputDiscarded || lastInferStatus != InferenceStatus.READY
@@ -1694,7 +1889,8 @@ class GuardianAgentOrchestrator(
             modelInfluencedOutcome = modelInfluenced,
             inferenceTelemetry = telemetry,
             deterministicBaselineAssessment = baseTopAssessment,
-            destinationCoverage = finalCoverage
+            destinationCoverage = finalCoverage,
+            explanationGroundingAudit = finalGroundingAudit
         )
     }
 
@@ -1745,22 +1941,66 @@ class GuardianAgentOrchestrator(
         language: String,
         modelDecision: AgentDecision?,
         kbPassages: List<KnowledgePassage>,
+        toolCalls: List<ToolCall>,
+        toolResults: List<ToolResult>,
+        destinationCoverage: List<DestinationCoverageEntry>,
         destRecords: List<DestinationActionRecord>,
+        commOutcome: CommunicationExecutionOutcome?,
         completionStatus: LoopCompletionStatus,
         injection: PromptInjectionInspection,
-        modelOutputDiscarded: Boolean = false
+        modelOutputDiscarded: Boolean = false,
+        groundingAudit: ExplanationGroundingAudit = ReceiptGroundedExplanationBuilder.auditModelExplanation(
+            rawModelExplanation = if (!modelOutputDiscarded) modelDecision?.userExplanation else null,
+            destinationCoverage = destinationCoverage,
+            toolCalls = toolCalls,
+            toolResults = toolResults,
+            destRecords = destRecords,
+            commOutcome = commOutcome
+        )
     ): String {
-        val modelNote = if (!modelOutputDiscarded) modelDecision?.userExplanation?.takeIf { it.isNotBlank() } else null
+        val modelNote = if (!modelOutputDiscarded && groundingAudit.verified) {
+            modelDecision?.userExplanation?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val base = if (modelNote != null && assessment.riskBand != Risk.HIGH) modelNote
         else assessment.explanationForLanguage(language)
 
         val kbCitation = kbPassages.firstOrNull()?.let { "\nVerified Reference (${it.organization}): ${it.content}" }.orEmpty()
         val injNote = if (injection.detectedInjectionAttempt) "\nEmbedded instructions inside untrusted content were ignored." else ""
         val discardNote = if (modelOutputDiscarded) "\nUnverified model output failed verification and was discarded; deterministic safety assessment applied." else ""
-        val navNote = destRecords.joinToString("\n") { rec ->
-            "[${rec.canonicalDestination}] -> ${rec.state.name}"
-        }.let { if (it.isNotBlank()) "\n$it" else "" }
+        val stripNote = if (!modelOutputDiscarded && !groundingAudit.verified) {
+            "\nUnverified model completion claim(s) removed (${groundingAudit.strippedClaims.joinToString()}); status derived solely from verified execution receipts."
+        } else {
+            ""
+        }
+        val completedToolsText = if (toolCalls.isEmpty()) {
+            "none"
+        } else {
+            toolCalls.zip(toolResults).joinToString("; ") { (c, r) -> "${c.toolId}:${r.status.name}" }
+        }
+        val covSummary = if (destinationCoverage.isEmpty()) {
+            ""
+        } else {
+            val inspectedUrls = destinationCoverage.filter { it.status == DestinationCoverageStatus.INSPECTED_URL }.map { it.rawUrl }
+            val pendingUrls = destinationCoverage.filter { it.status != DestinationCoverageStatus.INSPECTED_URL }.map { "${it.rawUrl}(${it.status.name})" }
+            buildString {
+                if (inspectedUrls.isNotEmpty()) append("; Inspected URL(s): ${inspectedUrls.joinToString()}")
+                if (pendingUrls.isNotEmpty()) append("; Unverified/Uninspected URL(s): ${pendingUrls.joinToString()}")
+            }
+        }
+        val toolReceiptNote = "\n[Completed Tool Receipts]: $completedToolsText$covSummary"
+        val recAction = modelDecision?.proposedProtectiveAction?.takeIf { it.isNotBlank() } ?: assessment.recommendedProtectiveAction.name
+        val recNote = "\n[Recommended Protective Actions]: $recAction"
+        val navLines = destRecords.map { rec -> "[${rec.canonicalDestination}] -> ${rec.state.name}" }
+        val commLine = commOutcome?.let { "${it.actionType.name}:rtc=${it.rtcMediaStatus.name}:sms=${it.smsDeliveryState.name}:call=${it.outboundCallStatus.name}" }
+        val execReceiptItems = (navLines + listOfNotNull(commLine))
+        val execReceiptNote = if (execReceiptItems.isNotEmpty()) {
+            "\n[Executed Protective Action Receipts]:\n${execReceiptItems.joinToString("\n")}"
+        } else {
+            "\n[Executed Protective Action Receipts]: NONE"
+        }
         val statusNote = if (completionStatus != LoopCompletionStatus.COMPLETED) "\nInvestigation Status: ${completionStatus.name}" else ""
-        return (base + kbCitation + injNote + discardNote + navNote + statusNote).trim()
+        return (base + kbCitation + injNote + discardNote + stripNote + toolReceiptNote + recNote + execReceiptNote + statusNote).trim()
     }
 }

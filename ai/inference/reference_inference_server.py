@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -147,6 +148,10 @@ def is_balanced_json_complete(text: str) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description="SuSagi Authenticated HTTPS Reference Inference Server")
     parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
+    parser.add_argument("--model-revision", default="", help="Optional pinned base HuggingFace revision SHA")
+    parser.add_argument("--adapter-dir", default="", help="Optional PEFT/QLoRA adapter directory (e.g. artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011)")
+    parser.add_argument("--quant-mode", default="auto", choices=("auto", "nf4", "fp16", "cpu"), help="Weight loading mode; auto uses CUDA NF4 when GPU present")
+    parser.add_argument("--local-files-only", action="store_true", help="Load base model/tokenizer strictly from local HuggingFace cache")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
@@ -172,31 +177,85 @@ def main() -> None:
 
     torch.set_num_threads(max(1, args.threads))
     load_t0 = time.time()
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id)
+    tok_kwargs: dict[str, Any] = {"local_files_only": bool(args.local_files_only)}
+    if args.model_revision:
+        tok_kwargs["revision"] = args.model_revision
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, **tok_kwargs)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
     has_avx512_bf16 = False
     try:
         if Path("/proc/cpuinfo").is_file():
             has_avx512_bf16 = "avx512_bf16" in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
     except OSError:
         has_avx512_bf16 = False
-    if torch.cuda.is_available():
+    use_cuda = torch.cuda.is_available() and args.quant_mode != "cpu"
+    load_kwargs: dict[str, Any] = {
+        "low_cpu_mem_usage": True,
+        "local_files_only": bool(args.local_files_only),
+    }
+    if args.model_revision:
+        load_kwargs["revision"] = args.model_revision
+    if use_cuda and args.quant_mode in ("auto", "nf4"):
+        from transformers import BitsAndBytesConfig
+
         dtype = torch.float16
         device = "cuda"
-    elif has_avx512_bf16:
-        dtype = torch.bfloat16
-        device = "cpu"
+        actual_quant_mode = "nf4"
+        load_kwargs["torch_dtype"] = dtype
+        load_kwargs["device_map"] = {"": 0}
+        load_kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.float16,
+        )
+        model = AutoModelForCausalLM.from_pretrained(args.model_id, **load_kwargs)
     else:
-        dtype = torch.float32
-        device = "cpu"
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model_id,
-        torch_dtype=dtype,
-        low_cpu_mem_usage=True,
-    ).to(device)
+        if use_cuda:
+            dtype = torch.float16
+            device = "cuda"
+            actual_quant_mode = "fp16"
+        elif has_avx512_bf16:
+            dtype = torch.bfloat16
+            device = "cpu"
+            actual_quant_mode = "cpu_bf16"
+        else:
+            dtype = torch.float32
+            device = "cpu"
+            actual_quant_mode = "cpu_fp32"
+        load_kwargs["torch_dtype"] = dtype
+        model = AutoModelForCausalLM.from_pretrained(args.model_id, **load_kwargs).to(device)
+
+    adapter_id = ""
+    adapter_sha256 = ""
+    adapter_raw = str(args.adapter_dir or "").strip()
+    if adapter_raw and adapter_raw.lower() != "none":
+        from peft import PeftModel
+
+        repo_root = Path(__file__).resolve().parents[2]
+        cand_path = Path(adapter_raw)
+        if not cand_path.is_absolute():
+            cand_path = (repo_root / cand_path).resolve()
+        weights_file = cand_path / "adapter_model.safetensors"
+        if not weights_file.is_file():
+            raise SystemExit(f"Missing adapter weights file: {weights_file}")
+        adapter_sha256 = hashlib.sha256(weights_file.read_bytes()).hexdigest()
+        adapter_id = cand_path.name
+        model = PeftModel.from_pretrained(model, str(cand_path))
+
+    is_specialized_model = bool(adapter_sha256)
+    is_pretrained_only = not is_specialized_model
+    model_origin = "SPECIALIZED_ADAPTER_RESEARCH" if is_specialized_model else "PRETRAINED_BASE_REFERENCE"
+    if getattr(model, "generation_config", None) is not None:
+        model.generation_config.do_sample = False
+        model.generation_config.temperature = None
+        model.generation_config.top_p = None
+        model.generation_config.top_k = None
     model.eval()
     load_sec = round(time.time() - load_t0, 2)
 
-    model_revision = getattr(model.config, "_commit_hash", None) or ""
+    model_revision = args.model_revision or getattr(model.config, "_commit_hash", None) or ""
     if not model_revision:
         try:
             from huggingface_hub import try_to_load_from_cache
@@ -237,6 +296,13 @@ def main() -> None:
         payload = {
             "model_id": args.model_id,
             "model_revision": model_revision,
+            "adapter_id": adapter_id,
+            "adapter_sha256": adapter_sha256,
+            "is_specialized_model": is_specialized_model,
+            "is_pretrained_only": is_pretrained_only,
+            "model_origin": model_origin,
+            "research_mode_only": True,
+            "quant_mode": actual_quant_mode,
             "device": device,
             "dtype": str(dtype),
             "model_load_seconds": load_sec,
@@ -279,6 +345,13 @@ def main() -> None:
                         "status": "ready",
                         "model_id": args.model_id,
                         "model_revision": model_revision,
+                        "adapter_id": adapter_id,
+                        "adapter_sha256": adapter_sha256,
+                        "is_specialized_model": is_specialized_model,
+                        "is_pretrained_only": is_pretrained_only,
+                        "model_origin": model_origin,
+                        "research_mode_only": True,
+                        "quant_mode": actual_quant_mode,
                         "device": device,
                         "dtype": str(dtype),
                         "requests_served": len(telemetry_records),
@@ -359,6 +432,12 @@ def main() -> None:
                         "object": "chat.completion",
                         "model": args.model_id,
                         "model_revision": model_revision,
+                        "adapter_id": adapter_id,
+                        "adapter_sha256": adapter_sha256,
+                        "is_specialized_model": is_specialized_model,
+                        "is_pretrained_only": is_pretrained_only,
+                        "model_origin": model_origin,
+                        "research_mode_only": True,
                         "choices": [
                             {
                                 "index": 0,
@@ -390,6 +469,13 @@ def main() -> None:
                     "health": f"https://{args.host}:{args.port}/v1/health",
                     "model_id": args.model_id,
                     "model_revision": model_revision,
+                    "adapter_id": adapter_id,
+                    "adapter_sha256": adapter_sha256,
+                    "is_specialized_model": is_specialized_model,
+                    "is_pretrained_only": is_pretrained_only,
+                    "model_origin": model_origin,
+                    "quant_mode": actual_quant_mode,
+                    "research_mode_only": True,
                     "load_seconds": load_sec,
                 },
                 indent=2,

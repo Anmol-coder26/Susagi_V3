@@ -1041,7 +1041,10 @@ class RemoteReferenceAgentModelClient(
     private val pinnedTlsCertificatePem: String? = null,
     private val timeoutMs: Long = 10_000L,
     private val maxOutputTokens: Int = 280,
-    private val recommendedPromptBudgetTokens: Int = 1536
+    private val recommendedPromptBudgetTokens: Int = 1536,
+    private val isPretrainedOnly: Boolean = true,
+    private val adapterRevision: String = "",
+    private val runtimeBackendLabel: String = "remote-http-reference"
 ) : AgentModelClient {
 
     companion object {
@@ -1081,17 +1084,47 @@ class RemoteReferenceAgentModelClient(
 
     override val capability: ModelCapability = ModelCapability(
         modelId = modelName,
-        revision = modelRevision,
+        revision = if (adapterRevision.isNotBlank()) "$modelRevision+adapter:${adapterRevision.take(12)}" else modelRevision,
         chatTemplate = ModelChatTemplate.QWEN2_CHATML,
         supportsNativeToolCalling = true,
         supportsStructuredJson = true,
         maxContextTokens = 4096,
-        runtimeBackend = "remote-http-reference",
-        isPretrainedOnly = true,
+        runtimeBackend = runtimeBackendLabel,
+        isPretrainedOnly = isPretrainedOnly,
         originClassification = ModelOriginClassification.REMOTE_REFERENCE,
         recommendedPromptBudgetTokens = recommendedPromptBudgetTokens,
         maxOutputTokens = maxOutputTokens
     )
+
+    suspend fun fetchServerHealth(): Result<JSONObject> {
+        val endpointErr = validateEndpointPolicy()
+        if (endpointErr != null) {
+            return Result.failure(IllegalStateException(endpointErr))
+        }
+        if (!authorizationProvider()) {
+            return Result.failure(IllegalStateException("REMOTE_REFERENCE_CONSENT_MISSING_OR_REVOKED"))
+        }
+        val healthUrl = endpointUrl.trim().replace(Regex("""/v1/chat/completions/?$"""), "/v1/health")
+        val reqBuilder = Request.Builder().url(healthUrl).get()
+        if (apiKey.isNotBlank()) {
+            reqBuilder.addHeader("Authorization", "Bearer $apiKey")
+        }
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.isRedirect) return@withContext Result.failure(IllegalStateException("REDIRECT_BLOCKED_HTTP_${resp.code}"))
+                    if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP_${resp.code}"))
+                    val text = resp.body?.string().orEmpty()
+                    if (text.length > MAX_RESPONSE_BYTES) return@withContext Result.failure(IllegalStateException("REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"))
+                    Result.success(JSONObject(text))
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("REMOTE_HEALTH_FAILED:${e.javaClass.simpleName}"))
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -1181,6 +1214,10 @@ class RemoteReferenceAgentModelClient(
             var reportedPromptTokens = 0
             var reportedCompletionTokens = 0
             var reportedStopReason = ""
+            var reportedAdapterId = ""
+            var reportedAdapterSha256 = ""
+            var reportedSpecialized: Boolean? = null
+            var reportedModelRev = ""
             val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val call = client.newCall(reqBuilder.build())
                 call.execute().use { resp ->
@@ -1209,6 +1246,12 @@ class RemoteReferenceAgentModelClient(
                     val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
                     reportedPromptTokens = respObj.optJSONObject("usage")?.optInt("prompt_tokens", 0) ?: 0
                     reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
+                    reportedAdapterId = respObj.optString("adapter_id", "").trim()
+                    reportedAdapterSha256 = respObj.optString("adapter_sha256", "").trim()
+                    if (respObj.has("is_specialized_model")) {
+                        reportedSpecialized = respObj.optBoolean("is_specialized_model", false)
+                    }
+                    reportedModelRev = respObj.optString("model_revision", "").trim()
                     val choiceObj = respObj.optJSONArray("choices")?.optJSONObject(0)
                     reportedStopReason = choiceObj?.optString("finish_reason", "").orEmpty()
                     val msgObj = choiceObj?.optJSONObject("message")
@@ -1243,6 +1286,19 @@ class RemoteReferenceAgentModelClient(
                     requestedMaxOutputTokens = maxOutputTokens
                 )
             }
+            val effectiveBaseRev = reportedModelRev.ifBlank { modelRevision }
+            val effectiveAdapterTag = reportedAdapterSha256.takeIf { it.isNotBlank() } ?: adapterRevision
+            val effectivePretrainedOnly = reportedSpecialized?.let { !it } ?: capability.isPretrainedOnly
+            val effectiveBackend = if (reportedAdapterId.isNotBlank()) {
+                "$runtimeBackendLabel:$reportedAdapterId"
+            } else {
+                runtimeBackendLabel
+            }
+            val effectiveCapability = capability.copy(
+                revision = if (effectiveAdapterTag.isNotBlank()) "$effectiveBaseRev+adapter:${effectiveAdapterTag.take(12)}" else effectiveBaseRev,
+                runtimeBackend = effectiveBackend,
+                isPretrainedOnly = effectivePretrainedOnly
+            )
             val completedMs = System.currentTimeMillis()
             val effectivePromptTokens = if (reportedPromptTokens > 0) reportedPromptTokens else built.estimatedTokens
             val estimatedCompletionTokens = when {
@@ -1254,12 +1310,12 @@ class RemoteReferenceAgentModelClient(
                 return AgentModelResponse(
                     status = InferenceStatus.MALFORMED_OUTPUT,
                     decision = null,
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     error = "OUTPUT_TRUNCATED_AT_MAX_TOKENS:$estimatedCompletionTokens",
                     promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
-                    backendUsed = "remote-http-reference",
+                    backendUsed = effectiveBackend,
                     generatedTokenCount = estimatedCompletionTokens,
                     generationStartedAtMs = startMs,
                     generationCompletedAtMs = completedMs,
@@ -1278,11 +1334,11 @@ class RemoteReferenceAgentModelClient(
                 AgentModelResponse(
                     status = InferenceStatus.READY,
                     decision = parsed.getOrThrow(),
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
-                    backendUsed = "remote-http-reference",
+                    backendUsed = effectiveBackend,
                     generatedTokenCount = estimatedCompletionTokens,
                     generationStartedAtMs = startMs,
                     generationCompletedAtMs = completedMs,
@@ -1295,12 +1351,12 @@ class RemoteReferenceAgentModelClient(
                 AgentModelResponse(
                     status = InferenceStatus.MALFORMED_OUTPUT,
                     decision = null,
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     error = parsed.exceptionOrNull()?.message,
                     promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
-                    backendUsed = "remote-http-reference",
+                    backendUsed = effectiveBackend,
                     generatedTokenCount = estimatedCompletionTokens,
                     generationStartedAtMs = startMs,
                     generationCompletedAtMs = completedMs,

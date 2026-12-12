@@ -274,3 +274,9 @@ dependencies {
     testImplementation("org.json:json:20231013")
     androidTestImplementation("junit:junit:4.13.2")
 }
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    if (!System.getenv("SUSAGI_LIVE_REF_CFG").isNullOrBlank()) {
+        outputs.upToDateWhen { false }
+    }
+}

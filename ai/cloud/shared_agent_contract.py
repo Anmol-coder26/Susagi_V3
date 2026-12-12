@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -563,3 +564,102 @@ class MaskedCausalDataCollator:
             "attention_mask": torch.tensor(mask, dtype=torch.long),
             "labels": torch.tensor(labs, dtype=torch.long),
         }
+
+
+_HTTP_URL_RE = re.compile(r"https?://[^\s<>\"\)]+", re.IGNORECASE)
+_MULTI_URL_CLAIM_RE = re.compile(
+    r"\b(?:both|all|all\s+\d+|every)\s+(?:the\s+)?(?:links|urls|sites|domains)\b|दोनों\s+(?:लिंक|url|यूआरएल)|सभी\s+(?:लिंक|url|यूआरएल)|dono\s+link",
+    re.IGNORECASE,
+)
+_URL_CHECKED_CLAIM_RE = re.compile(
+    r"\b(?:checked|verified|inspected|scanned|analyzed)\b[^.!?\n]{0,40}\b(?:links?|urls?|sites?|domains?)\b|\b(?:links?|urls?)\b[^.!?\n]{0,20}\b(?:checked|verified|inspected|safe)\b",
+    re.IGNORECASE,
+)
+_NAV_BLOCKED_CLAIM_RE = re.compile(
+    r"\b(?:navigation|link|url|site|download|apk|access)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?blocked\b|\bblocked\s+(?:the\s+)?(?:navigation|link|url|download|apk|access)\b",
+    re.IGNORECASE,
+)
+_CALL_ACTION_CLAIM_RE = re.compile(
+    r"\b(?:call|mic|microphone|audio|media)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?(?:paused|muted|terminated|ended|disconnected)\b",
+    re.IGNORECASE,
+)
+_ALERT_ACTION_CLAIM_RE = re.compile(
+    r"\b(?:alert|sms)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?sent\b|\btrusted\s+contact\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?(?:notified|called|alerted)\b",
+    re.IGNORECASE,
+)
+
+
+def audit_and_ground_explanation(
+    *,
+    raw_explanation: str,
+    observation: str,
+    completed_tools: list[dict[str, Any]],
+    executed_actions: list[str] | None = None,
+    recommended_action: str | None = None,
+    risk_band: str = "UNKNOWN",
+) -> dict[str, Any]:
+    """Audit and strip ungrounded completion/execution claims from model explanations (Directive 012 §4)."""
+    observed_urls = [u.rstrip(".,;:") for u in _HTTP_URL_RE.findall(str(observation or ""))]
+    seen_obs: list[str] = []
+    for u in observed_urls:
+        if u not in seen_obs:
+            seen_obs.append(u)
+
+    inspected_urls: list[str] = []
+    verified_findings: list[str] = []
+    for entry in completed_tools:
+        tool_id = str(entry.get("tool_id") or "")
+        succeeded = bool(entry.get("succeeded"))
+        args = entry.get("arguments") if isinstance(entry.get("arguments"), dict) else {}
+        if tool_id == "inspect_url" and succeeded:
+            u = str(args.get("url") or "").strip().rstrip(".,;:")
+            if u and u not in inspected_urls:
+                inspected_urls.append(u)
+        if succeeded:
+            rk = str(entry.get("risk") or "").upper()
+            if rk in {"HIGH", "REVIEW", "SUSPICIOUS"}:
+                verified_findings.append(f"{tool_id}({rk})")
+
+    exec_set = {str(a).upper() for a in (executed_actions or []) if str(a).strip()}
+    text = str(raw_explanation or "").strip()
+    violations: list[str] = []
+
+    uninspected_urls = [u for u in seen_obs if u not in inspected_urls]
+    if _MULTI_URL_CLAIM_RE.search(text) and (bool(uninspected_urls) or len(inspected_urls) < 2):
+        violations.append("UNVERIFIED_MULTI_URL_CHECK_CLAIM")
+    if _URL_CHECKED_CLAIM_RE.search(text) and seen_obs and not inspected_urls:
+        violations.append("UNVERIFIED_URL_INSPECTION_CLAIM")
+    if _NAV_BLOCKED_CLAIM_RE.search(text) and not any(k in exec_set for k in ("BLOCK_CONFIRMED", "BLOCK_NAVIGATION")):
+        violations.append("UNVERIFIED_NAVIGATION_BLOCK_CLAIM")
+    if _CALL_ACTION_CLAIM_RE.search(text) and not any(k in exec_set for k in ("CONFIRMED_PAUSED", "CONFIRMED_TERMINATED", "PAUSE_CALL", "END_CALL")):
+        violations.append("UNVERIFIED_RTC_EXECUTION_CLAIM")
+    if _ALERT_ACTION_CLAIM_RE.search(text) and not any(k in exec_set for k in ("SMS_SENT", "SMS_DELIVERED", "CALL_CONNECTED", "SEND_TRUSTED_ALERT")):
+        violations.append("UNVERIFIED_TRUSTED_ALERT_EXECUTION_CLAIM")
+
+    tools_desc = ", ".join(f"{e.get('tool_id')}:{e.get('status')}" for e in completed_tools) or "none"
+    exec_desc = ", ".join(sorted(exec_set)) or "NONE (recommended only; sensitive autonomous execution disabled)"
+    rec_desc = str(recommended_action or "NONE")
+    grounded_summary = (
+        f"Risk={risk_band}. "
+        f"Completed tool receipts=[{tools_desc}]; "
+        f"Inspected URLs={len(inspected_urls)}/{len(seen_obs)}; "
+        f"Recommended protective action={rec_desc}; "
+        f"Executed protective actions={exec_desc}."
+    )
+    if violations:
+        grounded_text = f"Unverified model completion claims removed ({', '.join(violations)}). {grounded_summary}"
+    elif text:
+        grounded_text = f"{text} {grounded_summary}".strip()
+    else:
+        grounded_text = grounded_summary
+
+    return {
+        "grounded": len(violations) == 0,
+        "violations": violations,
+        "original_explanation_stripped": bool(violations),
+        "observed_urls": seen_obs,
+        "inspected_urls": inspected_urls,
+        "uninspected_urls": uninspected_urls,
+        "verified_findings": verified_findings,
+        "grounded_explanation": grounded_text,
+    }

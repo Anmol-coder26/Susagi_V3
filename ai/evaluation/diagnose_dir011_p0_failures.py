@@ -341,6 +341,7 @@ def run_instrumented_episodes(
     max_turns: int = 5,
     max_new_tokens: int = 256,
     arg_retry_mode: bool = False,
+    selective_retry_mode: bool = False,
     json_constrain: bool = False,
     strict_grounded_urls: bool = False,
     split_label: str = "diag",
@@ -437,14 +438,24 @@ def run_instrumented_episodes(
                 obs_arg = st["obs"] if strict_grounded_urls else None
                 py_err = validate_tool_arguments(ctool, cargs, observation=obs_arg) if ctool else norm.get("tool_schema_error")
                 and_err = android_validate_tool_call(rtool, ctool, cargs)
-                # Distinguish observed literal broken-URI gold probes (raw_url literally in untrusted_input) vs model hallucinations
+                # Distinguish observed literal broken-URI gold probes vs model hallucinations
                 raw_url_val = str(cargs.get("url") or cargs.get("url_or_host") or "").strip()
+                has_valid_http_in_obs = bool(re.search(r"https?://[^\s<>\"\)\]]+", st["obs"], re.IGNORECASE))
+                partial_broken_match = bool(
+                    selective_retry_mode
+                    and not has_valid_http_in_obs
+                    and (
+                        "hxxp://" in st["obs"].lower()
+                        or ("[" in st["obs"] and "]" in st["obs"])
+                        or (raw_url_val and raw_url_val.rstrip(" /]").casefold() in st["obs"].casefold())
+                    )
+                )
                 is_observed_broken_probe = bool(
                     ctool in {"inspect_url", "analyze_domain"}
                     and raw_url_val
                     and py_err is not None
                     and "INVALID_URL_ARGUMENT" in py_err
-                    and raw_url_val.casefold() in st["obs"].casefold()
+                    and (raw_url_val.casefold() in st["obs"].casefold() or partial_broken_match)
                 )
                 arg_ok = bool(ctool and py_err is None and and_err is None)
 
@@ -476,23 +487,36 @@ def run_instrumented_episodes(
                         st["all_args_valid_first_attempt"] = False
                         st["rejected_first_cnt"] += 1
 
-                    # Experiment A3: bounded validation feedback retry WITHOUT forgiving no-URL abstention or leaking gold!
-                    if arg_retry_mode and not is_retry_turn and not is_observed_broken_probe and st["arg_retries_attempted"] < 2:
+                    # Experiment A3 / Selective A3 (Directive 012 §5): restrict retry to early turns (step <= 1) so 3-URL
+                    # nested chains never lose their 3rd-URL turn budget, fix broken-URI probe detection, and avoid
+                    # both blind `retrieve_related_incidents` routing and false-abstention (`ABSTAIN`) baiting.
+                    max_ret = 1 if selective_retry_mode else 2
+                    turn_allows_retry = (step <= 1) if selective_retry_mode else True
+                    if arg_retry_mode and not is_retry_turn and not is_observed_broken_probe and turn_allows_retry and st["arg_retries_attempted"] < max_ret:
                         st["arg_retries_attempted"] += 1
                         st["step_had_arg_retry"] = True
                         err_msg = py_err or and_err or "INVALID_ARGUMENT"
                         st["msgs"].append({"role": "assistant", "content": raw[:220]})
+                        if selective_retry_mode:
+                            guidance_text = (
+                                "Use canonical tool with verbatim URL from <untrusted_input>, or call analyze_message({\"text\": ...}). "
+                                "Never fabricate URLs or call retrieve_related_incidents blindly."
+                            )
+                            follow_prompt = f"Evidence: {st['reg_ev']}. Output next CALL_TOOL."
+                        else:
+                            guidance_text = "Use canonical tools with verbatim arguments from <untrusted_input>, or call analyze_message({\"text\": ...})."
+                            follow_prompt = f"Evidence: {st['reg_ev']}. Output next CALL_TOOL."
                         retry_payload = json.dumps({
                             "source": "VALIDATION_BOUNDARY",
                             "tool_id": rtool or "unknown",
                             "succeeded": False,
                             "status": "FAILED_OPERATION",
                             "error": err_msg,
-                            "guidance": "Use canonical tools with verbatim arguments from <untrusted_input>, or call analyze_message({\"text\": ...}).",
+                            "guidance": guidance_text,
                         }, ensure_ascii=False)
                         st["msgs"].append({
                             "role": "user",
-                            "content": f"TOOL_RESPONSE(ev-val-{st['turns']}, FAILED_OPERATION): {retry_payload}\nEvidence: {st['reg_ev']}. Output next CALL_TOOL.",
+                            "content": f"TOOL_RESPONSE(ev-val-{st['turns']}, FAILED_OPERATION): {retry_payload}\n{follow_prompt}",
                         })
                         continue
                     if not is_observed_broken_probe:

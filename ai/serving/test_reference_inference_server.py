@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "ai" / "research"))
 from shared_agent_contract import (  # noqa: E402
     ANDROID_TRUSTED_SYSTEM_PROMPT,
     SUSAGI_CANONICAL_V21_SYSTEM_PROMPT,
+    audit_and_ground_explanation,
     build_android_prompt_user_payload,
 )
 
@@ -173,7 +174,32 @@ def main() -> None:
             timeout=180,
         )
         assert r_ag.status_code == 200, f"Expected 200 investigate, got {r_ag.status_code}: {r_ag.text}"
-        results["agent_investigate"] = r_ag.json()
+        ag_json = r_ag.json()
+        assert "action_lifecycle" in ag_json and "explanation_grounding_audit" in ag_json
+        assert ag_json["action_lifecycle"]["executed_protective_actions"] == []
+        assert "navigation blocked" not in ag_json["final"].get("user_explanation", "").lower()
+        results["agent_investigate"] = ag_json
+
+        # 4b. Verify deterministic receipt-grounding audit strips fabricated "both links checked + navigation blocked"
+        dishonest_probe = audit_and_ground_explanation(
+            raw_explanation="Checked both links and navigation blocked.",
+            observation="Check https://a.example.org/1 and https://b.example.org/app.apk",
+            completed_tools=[{
+                "tool_id": "inspect_url",
+                "arguments": {"url": "https://b.example.org/app.apk"},
+                "succeeded": True,
+                "status": "SUSPICIOUS_INDICATOR",
+                "risk": "HIGH",
+            }],
+            executed_actions=[],
+            recommended_action="BLOCK_NAVIGATION",
+            risk_band="HIGH",
+        )
+        assert not dishonest_probe["grounded"]
+        assert "UNVERIFIED_MULTI_URL_CHECK_CLAIM" in dishonest_probe["violations"]
+        assert "UNVERIFIED_NAVIGATION_BLOCK_CLAIM" in dishonest_probe["violations"]
+        assert "Checked both links" not in dishonest_probe["grounded_explanation"]
+        results["explanation_grounding_probe"] = dishonest_probe
 
         # 5. Live Android AgentPromptConstructor AB1 envelope verification (with max_tokens=320)
         ab1_user = build_android_prompt_user_payload(
