@@ -41,6 +41,7 @@ from shared_agent_contract import (  # noqa: E402
     JsonPrefixAndKeyGuardLogitsProcessor,
     SUSAGI_CANONICAL_V21_SYSTEM_PROMPT,
     apply_chat_template_compat,
+    audit_and_ground_explanation,
     parse_and_normalize_agent_json,
 )
 from teacher_student_distill import deterministic_tool_executor  # noqa: E402
@@ -259,13 +260,54 @@ class InferenceRuntime:
             msgs.append({"role": "user", "content": f"TOOL_RESPONSE({ev_id}, {tool_resp.get('status', 'UNKNOWN')}): {json.dumps(tool_resp, ensure_ascii=False)}\n{follow}"})
         raw_act = final_norm.get("proposed_protective_action")
         android_act = "HOLD_NAVIGATION" if raw_act == "PAUSE_NAVIGATION" else raw_act
+        requested_tools = [
+            {
+                "step": s["step"],
+                "tool_id": s["parsed"].get("canonical_tool") or s["parsed"].get("raw_tool"),
+                "arguments": s["parsed"].get("arguments") or {},
+            }
+            for s in trace
+            if s.get("parsed", {}).get("decision_type") == "CALL_TOOL"
+        ]
+        completed_tools = [
+            {
+                "step": s["step"],
+                "tool_id": s["parsed"].get("canonical_tool") or s["parsed"].get("raw_tool"),
+                "arguments": s["parsed"].get("arguments") or {},
+                "succeeded": bool(s["tool_result"].get("succeeded")),
+                "status": s["tool_result"].get("status"),
+                "risk": s["tool_result"].get("risk"),
+            }
+            for s in trace
+            if "tool_result" in s
+        ]
+        grounding_audit = audit_and_ground_explanation(
+            raw_explanation=str(final_norm.get("user_explanation") or ""),
+            observation=observation,
+            completed_tools=completed_tools,
+            executed_actions=[],
+            recommended_action=android_act,
+            risk_band=str(final_norm.get("risk_band") or "UNKNOWN"),
+        )
+        final_grounded = dict(final_norm)
+        if grounding_audit["original_explanation_stripped"]:
+            final_grounded["raw_unverified_model_explanation"] = final_norm.get("user_explanation")
+        final_grounded["user_explanation"] = grounding_audit["grounded_explanation"]
         return {
             "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
             "research_mode_only": True,
             "sensitive_autonomous_actions_supported": False,
-            "final": final_norm,
+            "final": final_grounded,
             "android_compatible_action": android_act,
             "registered_evidence": reg_ev,
+            "action_lifecycle": {
+                "requested_tools": requested_tools,
+                "completed_tool_executions": completed_tools,
+                "verified_findings": grounding_audit["verified_findings"],
+                "recommended_protective_actions": [android_act] if android_act else [],
+                "executed_protective_actions": [],
+            },
+            "explanation_grounding_audit": grounding_audit,
             "steps": trace,
         }
 

@@ -339,6 +339,9 @@
         "report": "ai/reports/dir011_15b_quantization_eval_report.json"
       },
       "remote_inference_smoke": "ai/reports/dir011_reference_inference_smoke_report.json",
+      "directive012_reference_smoke": "ai/reports/dir012_reference_inference_smoke_report.json",
+      "directive012_live_android_report": "ai/reports/dir012_live_android_base_vs_v33_report.json",
+      "directive012_failure_parity_report": "ai/reports/dir012_failure_diagnosis_and_parity_report.json",
       "integration_package": "docs/engineering/HARSH_DIRECTIVE_011_MODEL_INTEGRATION_PACKAGE.md",
       "notes": "Directive 011 Exp A4 targeted recovery (88 steps from dir010 on 1,392 examples incl. Android AgentPromptConstructor + V3.3 + V3.2 replay, lr=6e-5, max_tok_len=1360, 0 truncated rows): fixes dir010 Android contract mismatch from 10/32 (31.25%) -> 32/32 (100%), improves historical 488 accuracy 0.8996 -> 0.9406, HIGH recall 0.9286 -> 0.9643, benign FPR 0.0625 -> 0.0104, model pinj 34/48 -> 45/48, locked_eval_224 0.9777 -> 0.9866 (0.9974 post-retry call validity), and scores 0.8867-0.8945 model / 0.9375-0.9492 Guardian with 0.0 FPR and 27 genuine LLM-only catches on fresh 256-case locked_eval_v33. Retained at RESEARCH_REFERENCE / EXPORT_INCOMPLETE (recommended_primary_candidate=null) because fresh locked_eval_v33 model-only HIGH recall (0.8194), obfuscated-spelled pinj (7/16), conflicting cross-channel (9/16), and post-retry ep valid args (0.9766) remain below >=0.95 / >=0.99 promotion thresholds and private-weight Linux .pte export awaits approved archive provisioning."
     }

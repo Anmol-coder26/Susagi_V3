@@ -22,7 +22,7 @@
     "android_contract_eval_count": 32,
     "error_samples": []
   },
-  "locked_eval_v33_policy": "Fresh 256-case unseen-entity, unseen-structure evaluation benchmark (>=240 cases, 64/lang, 48 prompt-injection, 48 UNKNOWN, 80 LOW, 128 HIGH), frozen & SHA-256 verified before final candidate evaluation.",
+  "locked_eval_v33_policy": "Fresh 256-case unseen-entity, unseen-structure evaluation benchmark (>=240 cases, 64/lang, 48 prompt-injection, 48 UNKNOWN, 64 LOW, 144 HIGH), frozen & SHA-256 verified before final candidate evaluation.",
   "splits": {
     "train_recovery": {
       "file": "train_recovery.jsonl",

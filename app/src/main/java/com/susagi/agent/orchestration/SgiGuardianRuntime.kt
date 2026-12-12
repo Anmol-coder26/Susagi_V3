@@ -480,6 +480,9 @@ object SgiGuardianRuntime {
         replaceModelClient(null)
     }
 
+    const val APPROVED_V33_RESEARCH_MODEL_ID = "qwen2.5-1.5b-qlora-v33-dir011"
+    const val APPROVED_V33_ADAPTER_SHA256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"
+
     /**
      * Configures an authorized remote reference inference model cleanly while honoring explicit owner consent
      * and HTTPS/allowlist guards inside [com.susagi.agent.contracts.RemoteReferenceAgentModelClient].
@@ -494,9 +497,18 @@ object SgiGuardianRuntime {
         allowUnauthenticatedLocalhostForTesting: Boolean = false,
         pinnedTlsCertificatePem: String? = null,
         timeoutMs: Long = 10_000L,
-        overallDeadlineMs: Long = 180_000L
+        overallDeadlineMs: Long = 180_000L,
+        isPretrainedOnly: Boolean = true,
+        adapterRevision: String = "",
+        expectedAdapterSha256: String? = null
     ) {
         customRemoteDeadlineMs = overallDeadlineMs
+        val requiresSpecializedIdentity = !isPretrainedOnly ||
+            modelName.contains("v33", ignoreCase = true) ||
+            modelName.contains("qlora", ignoreCase = true)
+        val resolvedExpectedSha256 = expectedAdapterSha256?.trim()?.takeIf { it.isNotBlank() }
+            ?: adapterRevision.trim().takeIf { it.length == 64 }
+            ?: if (requiresSpecializedIdentity) APPROVED_V33_ADAPTER_SHA256 else null
         val client = com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
             endpointUrl = endpointUrl,
             apiKey = apiKey,
@@ -510,7 +522,10 @@ object SgiGuardianRuntime {
             allowInsecureLocalhostForTesting = allowInsecureLocalhostForTesting,
             allowUnauthenticatedLocalhostForTesting = allowUnauthenticatedLocalhostForTesting,
             pinnedTlsCertificatePem = pinnedTlsCertificatePem,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            expectedAdapterSha256 = resolvedExpectedSha256,
+            isPretrainedOnly = isPretrainedOnly && resolvedExpectedSha256 == null,
+            adapterRevision = resolvedExpectedSha256 ?: adapterRevision
         )
         replaceModelClient(client)
     }
@@ -521,6 +536,11 @@ object SgiGuardianRuntime {
             refreshStatusLocked(null)
         }
     }
+
+    fun activeRemoteReferenceClientSnapshot(): com.susagi.agent.contracts.RemoteReferenceAgentModelClient? =
+        synchronized(initLock) {
+            customModelClient as? com.susagi.agent.contracts.RemoteReferenceAgentModelClient
+        }
 
     fun hasActiveAgentModel(context: Context? = null): Boolean = synchronized(initLock) {
         if (customModelClient != null && customModelClient!!.currentStatus() == InferenceStatus.READY) return true

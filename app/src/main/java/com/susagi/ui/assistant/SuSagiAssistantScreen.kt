@@ -346,6 +346,8 @@ fun SuSagiAssistantScreen(
     var refModelIdInput by remember { mutableStateOf("Qwen/Qwen2.5-1.5B-Instruct") }
     var refTokenInput by remember { mutableStateOf("") }
     var refPinnedCertInput by remember { mutableStateOf("") }
+    var refRequireV33Adapter by remember { mutableStateOf(false) }
+    var refExpectedAdapterShaInput by remember { mutableStateOf(com.susagi.agent.orchestration.SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256) }
     var refConsentChecked by remember { mutableStateOf(false) }
     val renderedIncidentIds = remember { mutableSetOf<String>() }
 
@@ -908,6 +910,31 @@ fun SuSagiAssistantScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = refRequireV33Adapter,
+                                onCheckedChange = { checked ->
+                                    refRequireV33Adapter = checked
+                                    if (checked && refExpectedAdapterShaInput.isBlank()) {
+                                        refExpectedAdapterShaInput = com.susagi.agent.orchestration.SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256
+                                    }
+                                }
+                            )
+                            Text(
+                                "Require Harsh V3.3 Specialized Adapter (SHA-256 verified)",
+                                fontSize = 11.sp,
+                                color = GxTextHi
+                            )
+                        }
+                        if (refRequireV33Adapter) {
+                            OutlinedTextField(
+                                value = refExpectedAdapterShaInput,
+                                onValueChange = { refExpectedAdapterShaInput = it },
+                                label = { Text("Expected Adapter SHA-256 (64 hex)", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = refConsentChecked, onCheckedChange = { refConsentChecked = it })
                             Text(
                                 "Authorize synthetic research TLS queries (sensitive auto-actions disabled)",
@@ -921,8 +948,17 @@ fun SuSagiAssistantScreen(
                     val resolvedHost = refHostInput.trim().ifBlank {
                         runCatching { java.net.URI(refEndpointInput.trim()).host.orEmpty() }.getOrDefault("")
                     }
+                    val resolvedExpectedSha = if (refRequireV33Adapter) {
+                        refExpectedAdapterShaInput.trim().ifBlank {
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256
+                        }
+                    } else null
                     Button(
-                        enabled = refConsentChecked && refEndpointInput.startsWith("https://") && resolvedHost.isNotBlank() && refTokenInput.isNotBlank(),
+                        enabled = refConsentChecked &&
+                            refEndpointInput.startsWith("https://") &&
+                            resolvedHost.isNotBlank() &&
+                            refTokenInput.isNotBlank() &&
+                            (!refRequireV33Adapter || resolvedExpectedSha?.length == 64),
                         onClick = {
                             com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
                                 com.susagi.agent.memory.VerifiedUserPreferences(
@@ -937,10 +973,18 @@ fun SuSagiAssistantScreen(
                                 modelName = refModelIdInput.trim().ifBlank { "Qwen/Qwen2.5-1.5B-Instruct" },
                                 pinnedTlsCertificatePem = refPinnedCertInput.trim().takeIf { it.isNotBlank() },
                                 timeoutMs = 90_000L,
-                                overallDeadlineMs = 180_000L
+                                overallDeadlineMs = 180_000L,
+                                isPretrainedOnly = !refRequireV33Adapter,
+                                adapterRevision = resolvedExpectedSha.orEmpty(),
+                                expectedAdapterSha256 = resolvedExpectedSha
                             )
                             showReferenceServerDialog = false
-                            Toast.makeText(ctx, "Hosted TLS Reference Runtime configured (Research Mode).", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                ctx,
+                                if (refRequireV33Adapter) "Hosted V3.3 Specialized TLS Runtime configured (SHA-256 pinned)."
+                                else "Hosted TLS Reference Runtime configured (Research Mode).",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     ) {
                         Text("Connect TLS")

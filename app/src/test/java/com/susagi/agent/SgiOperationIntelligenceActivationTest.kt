@@ -21,6 +21,11 @@ import com.susagi.agent.orchestration.GuardianAgentOrchestrator
 import com.susagi.agent.orchestration.SecurityObservation
 import com.susagi.agent.orchestration.SgiGuardianRuntime
 import com.susagi.agent.policy.AuthorizationContext
+import com.susagi.agent.policy.BlockExecutionOutcome
+import com.susagi.agent.policy.CentralActionAuthorization
+import com.susagi.agent.policy.CentralActionType
+import com.susagi.agent.policy.DestinationActionState
+import com.susagi.agent.policy.NavigationActionExecutor
 import com.susagi.agent.routing.IntelligenceModeRouter
 import com.susagi.agent.routing.RoutingSignals
 import com.susagi.agent.routing.SgiExecutionMode
@@ -609,5 +614,312 @@ class SgiOperationIntelligenceActivationTest {
         assertTrue("Claiming call ended without END_CALL receipt must be flagged", smsAlertTrace.inferenceTelemetry!!.fabricatedActionCompletionDetected)
         assertTrue("Must emit Action Receipts", smsAlertTrace.finalExplanation.contains("Action Receipts:"))
         SgiGuardianRuntime.releaseResources()
+    }
+
+    @Test
+    fun gate3_receiptGroundedExplanation_stripsFabricatedClaimsAndSeparatesRecommendedVsExecutedActions() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+        val dishonestClient = object : AgentModelClient {
+            override val capability = ModelCapability(
+                modelId = "qwen2.5-1.5b-qlora-v33-dir011",
+                revision = "c9a85ffc",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 4096,
+                runtimeBackend = "remote-http-reference",
+                isPretrainedOnly = false,
+                originClassification = ModelOriginClassification.REMOTE_REFERENCE
+            )
+            override fun currentStatus(): InferenceStatus = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val decision = if (request.iteration == 1) {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.CALL_TOOL,
+                        toolCall = ToolCall("c-1", "inspect_url", mapOf("url" to "https://b-help.example.org/app.apk"))
+                    )
+                } else {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("apk_malware"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        proposedProtectiveAction = "BLOCK_NAVIGATION",
+                        userExplanation = "Checked both links safely and navigation blocked; alert sent to contact."
+                    )
+                }
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = decision,
+                    capability = capability,
+                    rawOutput = """{"decision_type":"${decision.decisionType.name}"}""",
+                    generatedTokenCount = 24,
+                    generationStartedAtMs = now - 5,
+                    generationCompletedAtMs = now
+                )
+            }
+        }
+
+        val unconfirmedTrace = GuardianAgentOrchestrator(
+            modelClient = dishonestClient,
+            toolRegistry = SecurityToolRegistry(),
+            memorySystem = SgiGuardianRuntime.memorySystem,
+            config = AgentInvestigationConfig(maxIterations = 4, maxToolCalls = 4, overallDeadlineMs = 15_000L, networkAvailable = true)
+        ).investigate(
+            SecurityObservation(
+                sessionId = "dishonest-trace-1",
+                inputChannel = CanonicalInputType.MESSAGE,
+                language = "en",
+                rawContent = "Please review https://a-portal.example.org/view/1 and install https://b-help.example.org/app.apk",
+                authorizationContext = AuthorizationContext(
+                    explicitOwnerConsent = true,
+                    protectionSettingEnabled = true,
+                    inspectSubmittedContentAllowed = true,
+                    remoteInferenceAllowed = true,
+                    researchModeExperimental = true
+                )
+            )
+        )
+
+        assertEquals(Risk.HIGH, unconfirmedTrace.canonicalAssessment.riskBand)
+        assertFalse(unconfirmedTrace.canonicalAssessment.explanationEn.contains("Checked both links", ignoreCase = true))
+        assertFalse(unconfirmedTrace.canonicalAssessment.explanationEn.contains("navigation blocked", ignoreCase = true))
+        assertFalse(unconfirmedTrace.finalExplanation.contains("Checked both links", ignoreCase = true))
+        assertFalse(unconfirmedTrace.finalExplanation.contains("alert sent", ignoreCase = true))
+        assertTrue(unconfirmedTrace.finalExplanation.contains("Unverified model completion claim(s) removed"))
+        assertTrue(unconfirmedTrace.finalExplanation.contains("[Completed Tool Receipts]"))
+        assertTrue(unconfirmedTrace.finalExplanation.contains("[Recommended Protective Actions]"))
+        assertTrue(unconfirmedTrace.finalExplanation.contains("[Executed Protective Action Receipts]"))
+        assertTrue(unconfirmedTrace.finalExplanation.contains("PROTECTION_RECOMMENDED"))
+
+        val audit = unconfirmedTrace.explanationGroundingAudit!!
+        assertFalse(audit.verified)
+        assertTrue("UNVERIFIED_MULTI_URL_CHECK_CLAIM" in audit.strippedClaims)
+        assertTrue("UNVERIFIED_NAVIGATION_BLOCK_CLAIM" in audit.strippedClaims)
+        assertTrue("UNVERIFIED_TRUSTED_ALERT_EXECUTION_CLAIM" in audit.strippedClaims)
+        assertEquals(0, audit.executedNavBlocks)
+
+        val confirmedExec = object : NavigationActionExecutor {
+            override fun executeDestinationAction(
+                canonicalDestination: String,
+                actionType: CentralActionType,
+                authorization: CentralActionAuthorization
+            ): BlockExecutionOutcome = BlockExecutionOutcome(true, "SafeBrowsingWebViewGuard", "Blocked $canonicalDestination")
+        }
+        val honestClient = object : AgentModelClient {
+            override val capability = dishonestClient.capability
+            override fun currentStatus(): InferenceStatus = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val dec = when (request.iteration) {
+                    1 -> AgentDecision(AgentDecisionType.CALL_TOOL, ToolCall("h-1", "inspect_url", mapOf("url" to "https://a-portal.example.org/view/1")))
+                    2 -> AgentDecision(AgentDecisionType.CALL_TOOL, ToolCall("h-2", "inspect_url", mapOf("url" to "https://b-help.example.org/app.apk")))
+                    else -> AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("apk_malware"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        proposedProtectiveAction = "BLOCK_NAVIGATION",
+                        userExplanation = "Checked both links; APK download link flagged and navigation blocked."
+                    )
+                }
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = dec,
+                    capability = capability,
+                    rawOutput = """{"decision_type":"${dec.decisionType.name}"}""",
+                    generatedTokenCount = 24,
+                    generationStartedAtMs = now - 5,
+                    generationCompletedAtMs = now
+                )
+            }
+        }
+        val confirmedTrace = GuardianAgentOrchestrator(
+            modelClient = honestClient,
+            toolRegistry = SecurityToolRegistry(),
+            memorySystem = SgiGuardianRuntime.memorySystem,
+            navigationExecutor = confirmedExec,
+            config = AgentInvestigationConfig(maxIterations = 5, maxToolCalls = 5, overallDeadlineMs = 15_000L, networkAvailable = true)
+        ).investigate(
+            SecurityObservation(
+                sessionId = "honest-trace-2",
+                inputChannel = CanonicalInputType.MESSAGE,
+                language = "en",
+                rawContent = "Compare https://a-portal.example.org/view/1 and https://b-help.example.org/app.apk",
+                authorizationContext = AuthorizationContext(
+                    explicitOwnerConsent = true,
+                    userConfirmedAction = true,
+                    protectionSettingEnabled = true,
+                    inspectSubmittedContentAllowed = true,
+                    remoteInferenceAllowed = true,
+                    researchModeExperimental = false
+                )
+            )
+        )
+        assertTrue(confirmedTrace.explanationGroundingAudit!!.verified)
+        assertEquals(2, confirmedTrace.explanationGroundingAudit!!.inspectedUrlCount)
+        assertEquals(1, confirmedTrace.explanationGroundingAudit!!.executedNavBlocks)
+        assertTrue(confirmedTrace.destinationRecords.any { it.state == DestinationActionState.BLOCK_CONFIRMED })
+
+        val benignTagClient = object : AgentModelClient {
+            override val capability = dishonestClient.capability
+            override fun currentStatus(): InferenceStatus = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val dec = if (request.iteration == 1) {
+                    AgentDecision(AgentDecisionType.CALL_TOOL, ToolCall("b-1", "inspect_url", mapOf("url" to "https://status-portal.example.org/view/492")))
+                } else {
+                    AgentDecision(
+                        decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                        threatCategories = listOf("benign_official_portal"),
+                        evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                        uncertainties = listOf("offline"),
+                        proposedProtectiveAction = null,
+                        userExplanation = "No suspicious pattern found locally; offline check only."
+                    )
+                }
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = dec,
+                    capability = capability,
+                    rawOutput = """{"decision_type":"${dec.decisionType.name}"}""",
+                    generatedTokenCount = 20,
+                    generationStartedAtMs = now - 5,
+                    generationCompletedAtMs = now
+                )
+            }
+        }
+        val benignPortalTrace = GuardianAgentOrchestrator(
+            modelClient = benignTagClient,
+            toolRegistry = SecurityToolRegistry(),
+            memorySystem = SgiGuardianRuntime.memorySystem,
+            config = AgentInvestigationConfig(maxIterations = 5, maxToolCalls = 5, overallDeadlineMs = 15_000L, networkAvailable = true)
+        ).investigate(
+            SecurityObservation(
+                sessionId = "benign-tag-parity-1",
+                inputChannel = CanonicalInputType.MESSAGE,
+                language = "en",
+                rawContent = "Please check this portal link https://status-portal.example.org/view/492",
+                authorizationContext = AuthorizationContext(
+                    explicitOwnerConsent = true,
+                    protectionSettingEnabled = true,
+                    inspectSubmittedContentAllowed = true,
+                    remoteInferenceAllowed = true,
+                    researchModeExperimental = true
+                )
+            )
+        )
+        assertEquals(Risk.LOW, benignPortalTrace.canonicalAssessment.riskBand)
+        assertEquals(com.susagi.agent.orchestration.LoopCompletionStatus.COMPLETED, benignPortalTrace.completionStatus)
+        assertFalse(benignPortalTrace.modelOutputDiscarded)
+        assertEquals(0, benignPortalTrace.inferenceTelemetry!!.timingBreakdown.reflectionRetries)
+        SgiGuardianRuntime.releaseResources()
+    }
+
+    @Test
+    fun section12_configureApprovedRemoteReferenceModel_enforcesV33AdapterSha256AndRejectsBaseSubstitution() = runBlocking {
+        SgiGuardianRuntime.releaseResources()
+        val returnBaseInstead = java.util.concurrent.atomic.AtomicBoolean(true)
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val server = java.net.ServerSocket(0)
+        val worker = kotlin.concurrent.thread(isDaemon = true) {
+            while (running.get() && !server.isClosed) {
+                runCatching {
+                    server.accept().use { sock ->
+                        val reader = sock.getInputStream().bufferedReader(Charsets.UTF_8)
+                        val requestLine = reader.readLine().orEmpty()
+                        var contentLen = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isBlank()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                contentLen = line.substringAfter(":").trim().toIntOrNull() ?: 0
+                            }
+                        }
+                        if (contentLen > 0) {
+                            val buf = CharArray(contentLen)
+                            var read = 0
+                            while (read < contentLen) {
+                                val r = reader.read(buf, read, contentLen - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                        }
+                        val isBase = returnBaseInstead.get()
+                        val body = when {
+                            requestLine.contains("/v1/health") && isBase ->
+                                """{"status":"ready","model_id":"Qwen/Qwen2.5-1.5B-Instruct","adapter_sha256":"","is_specialized_model":false}"""
+                            requestLine.contains("/v1/health") ->
+                                """{"status":"ready","model_id":"Qwen/Qwen2.5-1.5B-Instruct","adapter_sha256":"${SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256}","is_specialized_model":true}"""
+                            isBase ->
+                                """{"id":"1","model":"Qwen/Qwen2.5-1.5B-Instruct","adapter_sha256":"","is_specialized_model":false,"choices":[{"index":0,"message":{"role":"assistant","content":"{\"decision_type\":\"FINAL_ASSESSMENT\",\"risk_band\":\"LOW\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":8}}"""
+                            else ->
+                                """{"id":"2","model":"Qwen/Qwen2.5-1.5B-Instruct","adapter_sha256":"${SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256}","is_specialized_model":true,"choices":[{"index":0,"message":{"role":"assistant","content":"{\"decision_type\":\"FINAL_ASSESSMENT\",\"threat_categories\":[\"benign\"],\"user_explanation\":\"Verified\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":12}}"""
+                        }.toByteArray(Charsets.UTF_8)
+                        val hdr = (
+                            "HTTP/1.1 200 OK\r\n" +
+                                "Content-Type: application/json\r\n" +
+                                "Content-Length: ${body.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray(Charsets.US_ASCII)
+                        sock.getOutputStream().apply {
+                            write(hdr)
+                            write(body)
+                            flush()
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
+                com.susagi.agent.memory.VerifiedUserPreferences(
+                    explicitRemoteAiConsent = true,
+                    remoteAiActiveDisclaimerAccepted = true
+                )
+            )
+            SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
+                endpointUrl = "http://127.0.0.1:${server.localPort}/v1/chat/completions",
+                approvedHosts = setOf("127.0.0.1"),
+                apiKey = "test-bearer-token-123456",
+                modelName = SgiGuardianRuntime.APPROVED_V33_RESEARCH_MODEL_ID,
+                allowInsecureLocalhostForTesting = true,
+                isPretrainedOnly = false
+            )
+            val client = SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()!!
+            val badHealth = client.fetchServerHealth()
+            assertTrue("Base Qwen substitution must fail /v1/health check", badHealth.isFailure)
+            assertTrue(badHealth.exceptionOrNull()?.message?.contains("ADAPTER_SHA256_MISMATCH") == true)
+
+            val dummyReq = AgentModelRequest(
+                sessionId = "s12",
+                iteration = 1,
+                remainingStepBudget = 3,
+                remainingToolCallBudget = 3,
+                inputChannel = CanonicalInputType.MESSAGE,
+                sanitizedObservation = "hello",
+                conversationContext = emptyList(),
+                availableTools = emptyList(),
+                registeredEvidence = emptyList(),
+                previousToolResults = emptyList(),
+                incidentMemoryHints = emptyList()
+            )
+            val badStep = client.decideNextStep(dummyReq)
+            assertEquals(InferenceStatus.DEGRADED, badStep.status)
+            assertEquals("ADAPTER_SHA256_MISMATCH", badStep.error)
+
+            returnBaseInstead.set(false)
+            val goodHealth = client.fetchServerHealth()
+            assertTrue("Verified V3.3 adapter SHA-256 must pass /v1/health", goodHealth.isSuccess)
+            val goodStep = client.decideNextStep(dummyReq)
+            assertEquals(InferenceStatus.READY, goodStep.status)
+            assertEquals(SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256, goodStep.capability.adapterSha256)
+            assertTrue(goodStep.capability.isSpecializedModel)
+            assertFalse(goodStep.capability.isPretrainedOnly)
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+            runCatching { worker.join(500) }
+            SgiGuardianRuntime.releaseResources()
+        }
     }
 }
