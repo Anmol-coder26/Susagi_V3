@@ -679,33 +679,21 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
 
             // Two-arm evidence-sensitivity proof using genuine Qwen2.5-1.5B-Instruct (same prompt, differing returned evidence)
             val identicalObs = "Portal notice: please review your monthly status at https://portal-doc-view.example.org/ticket-409"
-            val remoteClient = SgiGuardianRuntime.getOrchestrator(ctx).let {
-                SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
-                    endpointUrl = llmEndpointUrl,
-                    approvedHosts = setOf("localhost", "127.0.0.1"),
-                    apiKey = llmBearerToken,
-                    modelName = llmModelName,
-                    modelRevision = llmModelRevision,
-                    allowInsecureLocalhostForTesting = false,
-                    allowUnauthenticatedLocalhostForTesting = false,
-                    pinnedTlsCertificatePem = llmCertPem,
-                    timeoutMs = 150_000L,
-                    overallDeadlineMs = researchDeadlineMs,
-                    isPretrainedOnly = true
-                )
-                com.susagi.agent.contracts.RemoteReferenceAgentModelClient(
-                    endpointUrl = llmEndpointUrl,
-                    approvedHosts = setOf("localhost", "127.0.0.1"),
-                    apiKey = llmBearerToken,
-                    modelName = llmModelName,
-                    modelRevision = llmModelRevision,
-                    allowInsecureLocalhostForTesting = false,
-                    allowUnauthenticatedLocalhostForTesting = false,
-                    pinnedTlsCertificatePem = llmCertPem,
-                    timeoutMs = 150_000L,
-                    isPretrainedOnly = true
-                )
-            }
+            SgiGuardianRuntime.configureApprovedRemoteReferenceModel(
+                endpointUrl = llmEndpointUrl,
+                approvedHosts = setOf("localhost", "127.0.0.1"),
+                apiKey = llmBearerToken,
+                modelName = llmModelName,
+                modelRevision = llmModelRevision,
+                allowInsecureLocalhostForTesting = false,
+                allowUnauthenticatedLocalhostForTesting = false,
+                pinnedTlsCertificatePem = llmCertPem,
+                timeoutMs = 150_000L,
+                overallDeadlineMs = researchDeadlineMs,
+                isPretrainedOnly = true
+            )
+            val remoteClient = SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()!!
+            assertEquals("Configured remote reference client must report READY for counterfactual proof", InferenceStatus.READY, remoteClient.currentStatus())
             val cfAuth = AuthorizationContext(
                 explicitOwnerConsent = true,
                 protectionSettingEnabled = true,
@@ -747,6 +735,10 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             val cfDang = GuardianAgentOrchestrator(modelClient = remoteClient, toolRegistry = buildCfRegistry(true), config = cfConfig).investigate(
                 SecurityObservation(sessionId = "cf-dang", inputChannel = CanonicalInputType.MESSAGE, rawContent = identicalObs, authorizationContext = cfAuth)
             )
+            assertEquals(InferenceStatus.READY, cfBenign.inferenceStatus)
+            assertEquals(InferenceStatus.READY, cfDang.inferenceStatus)
+            assertTrue("cfBenign must execute real Qwen calls", (cfBenign.inferenceTelemetry?.inferenceExecutionIds?.size ?: 0) >= 1)
+            assertTrue("cfDang must execute real Qwen calls", (cfDang.inferenceTelemetry?.inferenceExecutionIds?.size ?: 0) >= 1)
             assertEquals(
                 "Counterfactual benign arm must stay LOW (got=${cfBenign.canonicalAssessment.riskBand}, tools=${cfBenign.toolCallsExecuted.map { it.toolId }}, lastOut=${cfBenign.iterationDecisions.lastOrNull()?.rawModelOutput?.take(180)})",
                 Risk.LOW,

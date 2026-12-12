@@ -122,14 +122,31 @@ class WhisperAudioProcessor(
         fun isValidWavFile(wavFile: File): Boolean {
             if (!wavFile.exists() || !wavFile.isFile || wavFile.length() <= 44L) return false
             return try {
-                val header = ByteArray(44)
-                val read = wavFile.inputStream().use { it.read(header) }
+                val headLen = minOf(wavFile.length().toInt(), 4096)
+                val bytes = ByteArray(headLen)
+                val read = wavFile.inputStream().use { it.read(bytes) }
                 if (read < 44) return false
-                val riff = String(header, 0, 4, Charsets.US_ASCII)
-                val wave = String(header, 8, 4, Charsets.US_ASCII)
-                val fmt = String(header, 12, 4, Charsets.US_ASCII)
-                val data = String(header, 36, 4, Charsets.US_ASCII)
-                riff == "RIFF" && wave == "WAVE" && fmt == "fmt " && data == "data"
+                val riff = String(bytes, 0, 4, Charsets.US_ASCII)
+                val wave = String(bytes, 8, 4, Charsets.US_ASCII)
+                if (riff != "RIFF" || wave != "WAVE") return false
+                var hasFmt = false
+                var hasData = false
+                var pos = 12
+                while (pos + 8 <= read) {
+                    val id = String(bytes, pos, 4, Charsets.US_ASCII)
+                    val sz = (bytes[pos + 4].toInt() and 0xFF) or
+                        ((bytes[pos + 5].toInt() and 0xFF) shl 8) or
+                        ((bytes[pos + 6].toInt() and 0xFF) shl 16) or
+                        ((bytes[pos + 7].toInt() and 0xFF) shl 24)
+                    if (id == "fmt ") hasFmt = true
+                    if (id == "data" && sz > 0) {
+                        hasData = true
+                        break
+                    }
+                    if (sz < 0) break
+                    pos += 8 + sz + (sz and 1)
+                }
+                hasFmt && hasData
             } catch (_: Throwable) {
                 false
             }

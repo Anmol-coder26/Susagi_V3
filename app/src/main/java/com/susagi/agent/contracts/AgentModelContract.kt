@@ -525,8 +525,15 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 }
                 appendLine("</unverified_artifacts>")
             } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
+                val hasThreatFloor = sortedEvidence.any {
+                    it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR ||
+                        it.threatRelevance == ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+                }
                 appendLine("<citation_reminder>")
                 appendLine("Output JSON with \"decision_type\":\"FINAL_ASSESSMENT\" (or \"CALL_TOOL\"/\"REQUEST_CLARIFICATION\"/\"ABSTAIN\"), \"threat_categories\", \"evidence_ids\":$validIdsArray, \"uncertainties\", \"user_explanation\" (<=20 words).")
+                if (!hasThreatFloor) {
+                    appendLine("If evidence is only benign/informational, set \"threat_categories\":[] (never escalate benign content).")
+                }
                 if (request.iteration == 1 && sortedEvidence.none { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }) {
                     appendLine("Call a tool only if more evidence is needed; otherwise conclude directly.")
                 }
