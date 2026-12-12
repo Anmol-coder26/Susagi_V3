@@ -20,10 +20,8 @@ import com.susagi.stt.whisper.WhisperAudioProcessor
 import com.susagi.stt.whisper.WhisperSttEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -181,6 +179,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 .edit()
                 .putBoolean("message_protection_enabled", true)
                 .putBoolean("call_protection_enabled", true)
+                .putString("preferred_stt_mode", com.susagi.stt.SttEngineMode.BHASHINI_ONLINE.name)
                 .commit()
 
             SgiGuardianRuntime.memorySystem.updateVerifiedPreferences(
@@ -199,24 +198,24 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             assertTrue("Calling backend must be reachable at $backendUrl: ${backendHealth.summary}", backendHealth.reachable)
             assertTrue("Backend must authenticate Calling App Key -> sgi_v3 session", backendHealth.sessionAuthenticated)
 
-            // Verify unauthenticated request to /agora/token fails cleanly with HTTP 401
+            // Verify unauthenticated request to GET /agora/token fails cleanly with HTTP 401
             val unauthTokenCode = http.newCall(
                 Request.Builder()
-                    .url("$backendUrl/agora/token")
-                    .post("""{"channelName":"gx_unauth_probe"}""".toRequestBody("application/json".toMediaType()))
+                    .url("$backendUrl/agora/token?channelName=gx_unauth_probe")
+                    .get()
                     .build()
             ).execute().use { it.code }
             assertEquals("Unauthenticated /agora/token must return 401", 401, unauthTokenCode)
 
-            // Authenticate session & inspect actual /agora/token result
+            // Authenticate session & inspect actual GET /agora/token result
             val pid = VoipCallViewModel.resolveOrCreateParticipantId(ctx)
             val sessionToken = VoipCallViewModel.authenticateCallingSessionAt(ctx, backendUrl, callingAppKey, pid)
             assertNotNull("Session token must be issued by live server.js", sessionToken)
             val tokenProbeResp = http.newCall(
                 Request.Builder()
-                    .url("$backendUrl/agora/token")
+                    .url("$backendUrl/agora/token?channelName=gx_p1_lab_probe")
                     .header("Authorization", "Bearer $sessionToken")
-                    .post("""{"channelName":"gx_p1_lab_probe"}""".toRequestBody("application/json".toMediaType()))
+                    .get()
                     .build()
             ).execute().use { resp ->
                 resp.code to resp.body?.string().orEmpty()
@@ -305,6 +304,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             }
             voipActA = instrumentation.startActivitySync(intentA) as VoipCallActivity
             Thread.sleep(1000L)
+            voipActA!!.viewModel.setSttEngineMode(com.susagi.stt.SttEngineMode.BHASHINI_ONLINE)
             val sessA = voipActA!!.viewModel.startControlledAudioSession("gx_p1_conv_a", participantConsentGranted = true)
             assertNotNull(sessA)
 
@@ -392,6 +392,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             }
             voipActB = instrumentation.startActivitySync(intentB) as VoipCallActivity
             Thread.sleep(1000L)
+            voipActB!!.viewModel.setSttEngineMode(com.susagi.stt.SttEngineMode.BHASHINI_ONLINE)
             val sessB = voipActB!!.viewModel.startControlledAudioSession("gx_p1_conv_b", participantConsentGranted = true)
             assertNotNull(sessB)
 
