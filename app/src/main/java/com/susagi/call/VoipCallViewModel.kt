@@ -8,6 +8,7 @@ import com.guardian.app.voip.CallDiagnostics
 import com.guardian.app.voip.DiagnosticEntry
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -118,7 +119,7 @@ class VoipCallViewModel @JvmOverloads constructor(
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
-    private val rawTranscriptLines = mutableListOf<TranscriptLine>()
+    private val rawTranscriptLines = java.util.Collections.synchronizedList(mutableListOf<TranscriptLine>())
     private var peerNumber: String = ""
     private var activeCallId: String = ""
     private var activeRtcUid: Int = 0
@@ -583,7 +584,7 @@ class VoipCallViewModel @JvmOverloads constructor(
             }
         }
 
-        vmScope.launch {
+        vmScope.launch(start = CoroutineStart.UNDISPATCHED) {
             manager.transcriptsFlow.collect { line ->
                 if (line.isFinal) {
                     if (_uiState.value.audioToTranscriptLatencyMs == null && callAudioStartMs > 0L) {
@@ -652,7 +653,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                 _uiState.update { it.copy(isSpeakerphone = speaker) }
             }
         }
-        vmScope.launch {
+        vmScope.launch(start = CoroutineStart.UNDISPATCHED) {
             manager.currentPipelineCoordinator()?.immediateDeterministicWarning?.collect { warn ->
                 if (warn != null && _uiState.value.isCallActive) {
                     val latency = if (callAudioStartMs > 0L) (warn.observedAtMs - callAudioStartMs).coerceAtLeast(0L) else 0L
@@ -666,7 +667,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
             }
         }
-        vmScope.launch {
+        vmScope.launch(start = CoroutineStart.UNDISPATCHED) {
             com.susagi.agent.orchestration.SgiGuardianRuntime.recentTraces.collect { traces ->
                 val activeSess = manager.currentCallSessionId() ?: return@collect
                 if (!_uiState.value.isCallActive || _uiState.value.isSimulatedCall) return@collect
@@ -681,6 +682,8 @@ class VoipCallViewModel @JvmOverloads constructor(
                     else (latest.inferenceTelemetry?.timingBreakdown?.orchestrationTotalMs ?: 0L)
                 val modelId = latest.inferenceTelemetry?.modelArtifactId ?: latest.aiModelUsed
                 val uncert = latest.canonicalAssessment.uncertainty.takeIf { it.isNotBlank() }
+                    ?: latest.canonicalAssessment.inspectionLimitations.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Offline evidence inspection only; verify caller independently."
                 val prop = latest.canonicalAssessment.recommendedProtectiveAction.name
                 val riskBandName = latest.canonicalAssessment.riskBand.name
                 val sgiScoreFloor = when (latest.canonicalAssessment.riskBand) {
@@ -813,7 +816,8 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     private fun rebuildTranscriptUi() {
         val risk = manager.riskState.value
-        val uiLines = rawTranscriptLines.map { line ->
+        val snapshot = synchronized(rawTranscriptLines) { rawTranscriptLines.toList() }
+        val uiLines = snapshot.map { line ->
             val isVictim = risk.victimRole == line.speaker
             val isScammer = risk.scammerRole == line.speaker
             val label = when {
@@ -824,7 +828,7 @@ class VoipCallViewModel @JvmOverloads constructor(
             }
             TranscriptUiLine(line.speaker, line.text, label)
         }
-        _uiState.value = _uiState.value.copy(transcriptLines = uiLines)
+        _uiState.update { cur -> cur.copy(transcriptLines = uiLines) }
     }
 
     fun startCallWithToken(channelName: String, token: String, peerPhone: String = "", uid: Int = 0, expiresAtMs: Long = 0L) {

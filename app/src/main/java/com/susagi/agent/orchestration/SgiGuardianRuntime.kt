@@ -802,12 +802,16 @@ object SgiGuardianRuntime {
             extractedVpa = extractedVpa,
             authorizationContext = resolvedAuth
         )
-        val effectiveTtlMs = if (customModelClient?.capability?.originClassification == ModelOriginClassification.REMOTE_REFERENCE) {
+        val effectiveTtlMs = resolveTaskTtlMs()
+        return scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
+    }
+
+    private fun resolveTaskTtlMs(): Long {
+        return if (customModelClient?.capability?.originClassification == ModelOriginClassification.REMOTE_REFERENCE) {
             customRemoteDeadlineMs.coerceAtLeast(60_000L)
         } else {
             60_000L
         }
-        return scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
     }
 
     fun submitTranscriptEvent(
@@ -851,7 +855,8 @@ object SgiGuardianRuntime {
         return scheduler.submitObservation(
             triggerType = ProactiveTriggerType.TRANSCRIPT_EVENT,
             observation = obs,
-            priority = SchedulerPriority.TRANSCRIPT_EVENT
+            priority = SchedulerPriority.TRANSCRIPT_EVENT,
+            ttlMs = resolveTaskTtlMs()
         )
     }
 

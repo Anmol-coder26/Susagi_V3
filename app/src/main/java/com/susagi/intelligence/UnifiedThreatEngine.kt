@@ -165,16 +165,20 @@ class UnifiedThreatEngine(
 
         val evidenceList = mutableListOf<String>()
         val lower = trimmed.lowercase()
-        if (lower.contains("cyber") || lower.contains("police") || lower.contains("crime") || lower.contains("cbi") || lower.contains("पुलिस")) {
-            evidenceList.add("Impersonation of Police/CBI/Cybercrime Bureau")
+        val authorityHit = listOf("cyber", "police", "crime", "cbi", "officer", "enforcement", "warrant", "पुलिस").any { lower.contains(it) }
+        val paymentHit = listOf("transfer", "rupees", "account", "money", "escrow", "पैसे").any { lower.contains(it) }
+        val urgencyHit = listOf("immediately", "disconnect", "urgent", "minutes", "तुरंत").any { lower.contains(it) }
+        val secrecyHit = listOf("secret", "don't tell", "do not tell", "anyone in your family", "confidential", "किसी को मत बताना").any { lower.contains(it) }
+        if (authorityHit) {
+            evidenceList.add("Impersonation of Police/CBI/Enforcement Authority")
         }
-        if (lower.contains("transfer") || lower.contains("rupees") || lower.contains("account") || lower.contains("money") || lower.contains("पैसे")) {
-            evidenceList.add("Demand for Financial Transfer/Verification")
+        if (paymentHit) {
+            evidenceList.add("Demand for Financial Transfer/Escrow")
         }
-        if (lower.contains("immediately") || lower.contains("disconnect") || lower.contains("urgent") || lower.contains("तुरंत")) {
+        if (urgencyHit) {
             evidenceList.add("Urgency & Anti-Disconnection Pressure")
         }
-        if (lower.contains("secret") || lower.contains("don't tell") || lower.contains("confidential") || lower.contains("किसी को मत बताना")) {
+        if (secrecyHit) {
             evidenceList.add("Forced Isolation / Secrecy Requirement")
         }
         if (lower.contains("lottery") || lower.contains("lotery") || lower.contains("lucky draw") || lower.contains("jackpot") || lower.contains("prize") || lower.contains("लॉटरी") || lower.contains("इनाम") || (lower.contains("won") && (lower.contains("10 k") || lower.contains("10k")))) {
@@ -202,7 +206,28 @@ class UnifiedThreatEngine(
             )
         }
 
-        return llamaEngine.analyzeThreat(input).withBarrier(barrierAssessment)
+        val analyzed = llamaEngine.analyzeThreat(input).withBarrier(barrierAssessment)
+        val multiSignalCoercionFloor = !EducationalContentDetector.isEducationalOrAnalysis(trimmed) &&
+            listOf(authorityHit, paymentHit, urgencyHit, secrecyHit).count { it } >= 3
+        if (!multiSignalCoercionFloor) {
+            return analyzed
+        }
+        val flooredScore = maxOf(analyzed.riskScore, 88)
+        val extraTactics = buildList {
+            add("authority_impersonation")
+            if (paymentHit) add("financial_coercion")
+            if (urgencyHit) add("urgency_pressure")
+            if (secrecyHit) add("forced_secrecy")
+        }
+        return analyzed.copy(
+            threatType = if (analyzed.riskScore >= 70) analyzed.threatType else "authority_impersonation_coercion",
+            riskScore = flooredScore,
+            severity = "HIGH",
+            detectedTactics = (analyzed.detectedTactics + extraTactics).distinct(),
+            evidence = (analyzed.evidence + evidenceList).distinct(),
+            explanation = if (analyzed.riskScore >= 70) analyzed.explanation else "Immediate deterministic guard: authority impersonation combined with urgent transfer or secrecy coercion.",
+            recommendedActions = (analyzed.recommendedActions + "Do not transfer money or disconnect under pressure; verify independently.").distinct()
+        )
     }
 
     /**

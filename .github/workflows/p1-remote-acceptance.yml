@@ -141,7 +141,11 @@ jobs:
           espeak-ng -s 145 -w build_evidence/audio/conv_b_raw.wav \
             "Hi, this is Rohan from the college cyber awareness club. We are preparing slides explaining how Enforcement Cell scams ask victims to pay verification fees or stay silent. Remember never transfer money under pressure and always verify independently."
           ffmpeg -y -i build_evidence/audio/conv_b_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/audio/conv_b_benign.wav -loglevel error
-          rm -f build_evidence/audio/conv_a_raw.wav build_evidence/audio/conv_b_raw.wav
+
+          espeak-ng -s 145 -w build_evidence/audio/conv_c_raw.wav \
+            "Hello, your pending verification reference four zero nine is waiting at the partner support desk. Could you check your status or confirm the verification step?"
+          ffmpeg -y -i build_evidence/audio/conv_c_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/audio/conv_c_ambiguous.wav -loglevel error
+          rm -f build_evidence/audio/conv_a_raw.wav build_evidence/audio/conv_b_raw.wav build_evidence/audio/conv_c_raw.wav
 
           # 2. Generate ephemeral isolated secrets for this CI run
           export SUSAGI_EPHEMERAL_REF_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -239,6 +243,7 @@ jobs:
           adb shell run-as com.susagi.guardian2 mkdir -p files/p1_audio
           adb shell "run-as com.susagi.guardian2 tee files/p1_audio/conv_a_scam.wav >/dev/null" < build_evidence/audio/conv_a_scam.wav
           adb shell "run-as com.susagi.guardian2 tee files/p1_audio/conv_b_benign.wav >/dev/null" < build_evidence/audio/conv_b_benign.wav
+          adb shell "run-as com.susagi.guardian2 tee files/p1_audio/conv_c_ambiguous.wav >/dev/null" < build_evidence/audio/conv_c_ambiguous.wav
 
           # Optionally stage official Arm Whisper Tiny .pte assets onto emulator for honest x86_64 native probe
           if [ "$PROBE_NATIVE_WHISPER" = "true" ]; then
@@ -280,6 +285,7 @@ jobs:
               "callingAppKey": os.environ["CALLING_APP_KEY"],
               "convAWavPath": "/data/user/0/com.susagi.guardian2/files/p1_audio/conv_a_scam.wav",
               "convBWavPath": "/data/user/0/com.susagi.guardian2/files/p1_audio/conv_b_benign.wav",
+              "convCWavPath": "/data/user/0/com.susagi.guardian2/files/p1_audio/conv_c_ambiguous.wav",
           }
           with open("/tmp/ephemeral_p1_lab_bridge.json", "w", encoding="utf-8") as fh:
               json.dump(bridge, fh)
@@ -319,7 +325,7 @@ jobs:
           adb shell "run-as com.susagi.guardian2 rm -f files/ephemeral_p1_lab_bridge.json" 2>/dev/null || true
           cat build_evidence/p1_instrument.log
           adb exec-out run-as com.susagi.guardian2 cat files/p1_autonomous_acceptance_report.json > build_evidence/p1_autonomous_acceptance_report.json 2>/dev/null || true
-          for s in 01_assistant_genuine_qwen_ui.png 02_voip_conv_a_transcript_ui.png 03_voip_conv_a_qwen_warning_ui.png 04_voip_conv_a_paused_receipt_ui.png 05_voip_conv_b_benign_ui.png; do
+          for s in 01_assistant_genuine_qwen_ui.png 02_voip_conv_a_immediate_warning_ui.png 03_voip_conv_a_qwen_assessment_ui.png 04_voip_conv_a_paused_receipt_ui.png 05_voip_conv_b_benign_ui.png 06_voip_conv_c_ambiguous_ui.png; do
             adb exec-out run-as com.susagi.guardian2 cat "files/p1_screenshots/$s" > "build_evidence/screenshots/$s" 2>/dev/null || rm -f "build_evidence/screenshots/$s"
           done
           adb pull /sdcard/Android/data/com.susagi.guardian2/files/p1_screenshots build_evidence/screenshots 2>/dev/null || true
@@ -359,10 +365,14 @@ jobs:
               sys.exit(1)
           conv_a = rep.get("conversationA", {})
           conv_b = rep.get("conversationB", {})
-          asst = rep.get("assistantInvestigation", {})
-          print(f"::notice::ASSISTANT base={(asst.get('deterministicBaseline') or {}).get('riskBand')} tools={[t.get('toolId') for t in (asst.get('toolsExecuted') or [])]} risk={(asst.get('finalAssessment') or {}).get('riskBand')}")
-          print(f"::notice::CONV_A transcript={conv_a.get('genuineWhisperTranscript')} det={conv_a.get('deterministicBaselineRisk')} tools={[t.get('toolId') for t in ((conv_a.get('sgiTrace') or {}).get('toolsExecuted') or [])]} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
-          print(f"::notice::CONV_B transcript={conv_b.get('genuineWhisperTranscript')} det={conv_b.get('deterministicBaselineRisk')} tools={[t.get('toolId') for t in ((conv_b.get('sgiTrace') or {}).get('toolsExecuted') or [])]} sgi={conv_b.get('uiRiskBand')}")
+          conv_c = rep.get("conversationC_ambiguousAudio", {})
+          asst = (rep.get("assistantUiInteraction") or {}).get("trace") or {}
+          cf = rep.get("evidenceSensitivityProof", {})
+          print(f"::notice::ASSISTANT_UI submitted={(rep.get('assistantUiInteraction') or {}).get('submittedViaAccessibilityUi')} base={(asst.get('deterministicBaseline') or {}).get('riskBand')} prov={json.dumps(asst.get('toolProvenance'))} risk={(asst.get('finalAssessment') or {}).get('riskBand')}")
+          print(f"::notice::CONV_A transcript={conv_a.get('genuineWhisperTranscript')} det={conv_a.get('deterministicBaselineRisk')} warn_ms={conv_a.get('firstWarningLatencyMs')} stt_ms={conv_a.get('audioToTranscriptLatencyMs')} sgi_ms={conv_a.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_a.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_a.get('uiRiskBand')} receipt={conv_a.get('uiActionReceipt')}")
+          print(f"::notice::CONV_B transcript={conv_b.get('genuineWhisperTranscript')} det={conv_b.get('deterministicBaselineRisk')} stt_ms={conv_b.get('audioToTranscriptLatencyMs')} sgi_ms={conv_b.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_b.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_b.get('uiRiskBand')}")
+          print(f"::notice::CONV_C transcript={conv_c.get('genuineWhisperTranscript')} stt_ms={conv_c.get('audioToTranscriptLatencyMs')} sgi_ms={conv_c.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_c.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_c.get('uiRiskBand')}")
+          print(f"::notice::COUNTERFACTUAL changed={cf.get('decisionChangedFromReturnedEvidence')} benign={cf.get('benignEvidenceRisk')} dangerous={cf.get('dangerousEvidenceRisk')}")
           print(f"::notice::BACKEND {json.dumps(rep.get('callingBackendVerification', {}))}")
           print(f"::notice::NATIVE_WHISPER_X86_64 {json.dumps(rep.get('nativeEmulatorWhisperProbe', {}))}")
           PY
