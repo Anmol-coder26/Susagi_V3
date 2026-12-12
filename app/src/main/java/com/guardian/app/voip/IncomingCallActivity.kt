@@ -206,16 +206,19 @@ class IncomingCallActivity : ComponentActivity() {
 
         scope.launch(Dispatchers.IO) {
             sendStateApi("accept")
+            val sessionUid = intent.getIntExtra("rtc_uid", intent.getIntExtra("rtcUid", 0))
+                .takeIf { it > 0 } ?: com.susagi.call.VoipCallViewModel.readCachedSessionUid(this@IncomingCallActivity)
             withContext(Dispatchers.Main) {
-                val intent = Intent(this@IncomingCallActivity, VoipCallActivity::class.java).apply {
+                val nextIntent = Intent(this@IncomingCallActivity, VoipCallActivity::class.java).apply {
                     putExtra("channel_name", channelName)
                     putExtra("callId", callId)
                     putExtra("rtcToken", rtcToken)
+                    if (sessionUid > 0) putExtra("rtc_uid", sessionUid)
                     putExtra("peerName", callerName)
                     putExtra("peerNumber", callerNumber)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
-                startActivity(intent)
+                startActivity(nextIntent)
                 finish()
             }
         }
@@ -239,13 +242,15 @@ class IncomingCallActivity : ComponentActivity() {
 
     private suspend fun sendStateApi(action: String) {
         try {
-            val user = FirebaseAvailability.getAuthOrNull(this)?.currentUser
-            val token = user?.getIdToken(true)?.result?.token ?: ""
-            val url = "${BuildConfig.BACKEND_URL}/calls/$callId/$action"
+            val participantId = com.susagi.call.VoipCallViewModel.resolveOrCreateParticipantId(this)
+            val token = com.susagi.call.VoipCallViewModel.resolveAuthBearerForActivity(this, participantId).orEmpty()
+            val backendBase = com.susagi.call.VoipCallViewModel.resolveBackendUrl(this)
+            val url = "$backendBase/calls/$callId/$action"
             val request = okhttp3.Request.Builder()
                 .url(url)
+                .header("x-participant-uid", participantId)
                 .post(okhttp3.RequestBody.create(null, ByteArray(0)))
-                .header("Authorization", "Bearer $token")
+                .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
                 .build()
             okhttp3.OkHttpClient().newCall(request).execute().use { resp ->
                 CallDiagnostics.log("SIG", "POST /calls/$callId/$action response: ${resp.code}")

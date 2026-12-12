@@ -442,7 +442,7 @@ class SgiProactiveScheduler(
             workerJob?.cancel()
             workerJob = null
             while (queue.isNotEmpty()) {
-                val leftover = queue.removeFirst()
+                val leftover = queue.removeAt(0)
                 markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
             }
             cancelledObservations.clear()
@@ -457,7 +457,7 @@ class SgiProactiveScheduler(
             val prev = workerJob
             workerJob = null
             while (queue.isNotEmpty()) {
-                val leftover = queue.removeFirst()
+                val leftover = queue.removeAt(0)
                 markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
             }
             cancelledObservations.clear()

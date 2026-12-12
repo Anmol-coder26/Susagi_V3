@@ -129,6 +129,9 @@ android {
 
         val backendUrl = resolveConfigValue("BACKEND_URL", "http://10.0.2.2:3001")
         buildConfigField("String", "BACKEND_URL", buildConfigStringLiteral(backendUrl))
+
+        val callingAppKey = resolveConfigValue("CALLING_APP_KEY")
+        buildConfigField("String", "CALLING_APP_KEY", buildConfigStringLiteral(callingAppKey))
     }
 
     val keystorePropsFile = rootProject.file("keystore.properties")
@@ -174,6 +177,7 @@ android {
             buildConfigField("String", "BHASHINI_ULCA_API_KEY", "\"\"")
             buildConfigField("String", "BHASHINI_INFERENCE_API_KEY", "\"\"")
             buildConfigField("String", "ABLY_API_KEY", "\"\"")
+            buildConfigField("String", "CALLING_APP_KEY", "\"\"")
         }
     }
 

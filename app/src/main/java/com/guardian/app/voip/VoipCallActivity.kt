@@ -30,6 +30,7 @@ class VoipCallActivity : ComponentActivity() {
     private var callId: String = ""
     private var rtcToken: String = ""
     private var rtcUid: Int = 0
+    private var tokenExpiresAtMs: Long = 0L
     private var peerName: String = ""
     private var peerNumber: String = ""
 
@@ -59,6 +60,7 @@ class VoipCallActivity : ComponentActivity() {
         callId = intent.getStringExtra("call_id") ?: intent.getStringExtra("callId") ?: ""
         rtcToken = intent.getStringExtra("rtc_token") ?: intent.getStringExtra("rtcToken") ?: ""
         rtcUid = intent.getIntExtra("rtc_uid", intent.getIntExtra("rtcUid", 0))
+        tokenExpiresAtMs = intent.getLongExtra("expires_at_ms", 0L)
         peerName = intent.getStringExtra("peer_name") ?: intent.getStringExtra("peerName") ?: ""
         peerNumber = intent.getStringExtra("peer_number") ?: intent.getStringExtra("peerNumber") ?: ""
 
@@ -109,7 +111,7 @@ class VoipCallActivity : ComponentActivity() {
             CallDiagnostics.log("SIG", "VoipCallService start failed: ${e.message}", LogLevel.WARN)
         }
         if (rtcToken.isNotBlank()) {
-            viewModel.startCallWithToken(channelName, rtcToken, peerNumber, uid = rtcUid)
+            viewModel.startCallWithToken(channelName, rtcToken, peerNumber, uid = rtcUid, expiresAtMs = tokenExpiresAtMs)
         } else {
             viewModel.startCall(channelName, peerNumber)
         }

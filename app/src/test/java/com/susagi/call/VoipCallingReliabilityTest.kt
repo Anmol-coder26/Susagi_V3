@@ -234,4 +234,141 @@ class VoipCallingReliabilityTest {
             stub.stop()
         }
     }
+
+    private fun testAppWithPrefs(initialPrefs: Map<String, Any> = emptyMap()): Application {
+        val map = java.util.concurrent.ConcurrentHashMap<String, Any>(initialPrefs)
+        val prefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = map
+            override fun getString(key: String?, defValue: String?): String? = map[key] as? String ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
+            override fun contains(key: String?): Boolean = map.containsKey(key)
+            override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+                private val ops = mutableMapOf<String, Any?>()
+                override fun putString(key: String?, value: String?) = apply { if (key != null) ops[key] = value }
+                override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { }
+                override fun putInt(key: String?, value: Int) = apply { if (key != null) ops[key] = value }
+                override fun putLong(key: String?, value: Long) = apply { if (key != null) ops[key] = value }
+                override fun putFloat(key: String?, value: Float) = apply { if (key != null) ops[key] = value }
+                override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) ops[key] = value }
+                override fun remove(key: String?) = apply { if (key != null) ops[key] = null }
+                override fun clear() = apply { map.clear() }
+                override fun commit(): Boolean {
+                    ops.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+                    return true
+                }
+                override fun apply() { commit() }
+            }
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+        return object : Application() {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = prefs
+        }
+    }
+
+    @Test
+    fun testStartCall_refreshesExpiredSessionOn401_andRetriesTokenRequest() = runBlocking(Dispatchers.IO) {
+        val joinCalls = CopyOnWriteArrayList<Triple<String, String, Int>>()
+        val joinLatch = java.util.concurrent.CountDownLatch(1)
+        val callsSeen = CopyOnWriteArrayList<String>()
+        val stub = LocalHttpStub { method, path, _, headers ->
+            callsSeen.add("$method $path auth=${headers["authorization"]}")
+            when {
+                method == "GET" && path == "/agora/token" && headers["authorization"] == "Bearer sgi_v3.expired.sig" ->
+                    401 to """{"error":"SESSION_TOKEN_EXPIRED","message":"Session token expired."}"""
+                method == "POST" && path == "/auth/session" -> {
+                    assertEquals("shared-dev-app-key", headers["x-calling-app-key"])
+                    200 to """{"sessionToken":"sgi_v3.fresh.sig","participantId":"dev_a","rtcUid":612345,"expiresAt":1899999999000}"""
+                }
+                method == "GET" && path == "/agora/token" && headers["authorization"] == "Bearer sgi_v3.fresh.sig" ->
+                    200 to """{"token":"007_fresh_agora_tok","channelName":"gx_778899","uid":612345,"expiresAt":${System.currentTimeMillis() + 600_000},"tokenRequired":true}"""
+                else -> 403 to """{"error":"UNEXPECTED_CALL"}"""
+            }
+        }
+        try {
+            val app = testAppWithPrefs(
+                mapOf(
+                    "voip_participant_id" to "dev_a",
+                    "voip_session_token" to "sgi_v3.expired.sig",
+                    "calling_app_key" to "shared-dev-app-key"
+                )
+            )
+            val vm = VoipCallViewModel(
+                application = app,
+                agoraAppId = "0123456789abcdef0123456789abcdef",
+                tokenServerUrl = "${stub.baseUrl}/agora/token",
+                enableAiPipeline = false,
+                onJoinRtcChannel = { ch, tok, uid ->
+                    joinCalls.add(Triple(ch, tok, uid))
+                    joinLatch.countDown()
+                },
+                customDispatcher = Dispatchers.IO
+            )
+            vm.startCall("gx_778899")
+            assertTrue(
+                "Timed out waiting for refreshed token join callback",
+                joinLatch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            )
+
+            assertEquals(1, joinCalls.size)
+            assertEquals("gx_778899", joinCalls[0].first)
+            assertEquals("007_fresh_agora_tok", joinCalls[0].second)
+            assertEquals(612345, joinCalls[0].third)
+            assertTrue(callsSeen.any { it.startsWith("POST /auth/session") })
+            assertNull(vm.uiState.value.diagnosticReason)
+        } finally {
+            stub.stop()
+        }
+    }
+
+    @Test
+    fun testStartCall_handles503MissingAgoraCertificate_andPreflightReportsStatus() = runBlocking(Dispatchers.IO) {
+        val joinCalls = CopyOnWriteArrayList<Triple<String, String, Int>>()
+        val stub = LocalHttpStub { method, path, _, _ ->
+            when {
+                method == "GET" && path == "/health" ->
+                    200 to """{"status":"ok","agora":{"appIdConfigured":true,"certificateConfigured":false,"mode":"unconfigured_certificate"},"auth":{"signedSessionConfigured":true}}"""
+                method == "POST" && path == "/auth/session" ->
+                    200 to """{"sessionToken":"sgi_v3.tok.ok","rtcUid":555001}"""
+                method == "GET" && path == "/agora/token" ->
+                    503 to """{"error":"AGORA_CERTIFICATE_REQUIRED","message":"Agora APP_CERTIFICATE is required for authenticated token issuance."}"""
+                else -> 404 to """{"error":"NOT_FOUND"}"""
+            }
+        }
+        try {
+            val app = testAppWithPrefs(
+                mapOf(
+                    "voip_participant_id" to "dev_b",
+                    "calling_app_key" to "shared-dev-app-key"
+                )
+            )
+            val health = VoipCallViewModel.checkCallingBackendHealth(app, backendUrlOverride = stub.baseUrl)
+            assertTrue(health.reachable)
+            assertTrue(health.serverAppIdConfigured)
+            assertFalse(health.serverCertificateConfigured)
+            assertTrue(health.sessionAuthenticated)
+
+            val vm = VoipCallViewModel(
+                application = app,
+                agoraAppId = "0123456789abcdef0123456789abcdef",
+                tokenServerUrl = "${stub.baseUrl}/agora/token",
+                enableAiPipeline = false,
+                onJoinRtcChannel = { ch, tok, uid -> joinCalls.add(Triple(ch, tok, uid)) },
+                customDispatcher = Dispatchers.IO
+            )
+            vm.startCall("gx_112233")
+            delay(500)
+
+            assertTrue(joinCalls.isEmpty())
+            assertEquals(CallConnectionState.FAILED, vm.uiState.value.callState)
+            assertTrue(vm.uiState.value.diagnosticReason!!.contains("APP_CERTIFICATE"))
+        } finally {
+            stub.stop()
+        }
+    }
 }

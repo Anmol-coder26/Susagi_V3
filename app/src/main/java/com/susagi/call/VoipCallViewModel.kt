@@ -56,6 +56,18 @@ data class VoipUiState(
     val isTranscriptionActive: Boolean = false
 )
 
+data class BackendHealthStatus(
+    val reachable: Boolean,
+    val backendUrl: String,
+    val agoraAppIdOnDevice: Boolean,
+    val serverAppIdConfigured: Boolean = false,
+    val serverCertificateConfigured: Boolean = false,
+    val signedSessionConfigured: Boolean = false,
+    val sessionAuthenticated: Boolean = false,
+    val mode: String = "unknown",
+    val summary: String
+)
+
 class VoipCallViewModel @JvmOverloads constructor(
     application: Application,
     agoraAppId: String = BuildConfig.AGORA_APP_ID,
@@ -115,28 +127,271 @@ class VoipCallViewModel @JvmOverloads constructor(
         }
     }
 
-    fun currentRtcUid(): Int = activeRtcUid
+    companion object {
+        private const val PREFS_NAME = "guardian_secure_prefs"
+        private const val KEY_PARTICIPANT_ID = "voip_participant_id"
+        private const val KEY_SESSION_TOKEN = "voip_session_token"
+        private const val KEY_SESSION_UID = "voip_session_uid"
+        private const val KEY_CALLING_APP_KEY = "calling_app_key"
+        private const val KEY_BACKEND_URL_OVERRIDE = "backend_url_override"
 
-    private fun resolveBackendBaseUrl(): String {
-        val idx = tokenServerUrl.indexOf("/agora/token")
-        return if (idx > 0) tokenServerUrl.substring(0, idx).trimEnd('/') else BuildConfig.BACKEND_URL.trimEnd('/')
-    }
+        private val sharedHttp = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
 
-    private fun resolveLocalParticipantId(): String {
-        participantIdProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        return try {
-            val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
-            val existing = prefs.getString("voip_participant_id", null)
+        fun isPermittedBackendUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return false
+            val parsed = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = parsed.scheme?.lowercase().orEmpty()
+            val host = parsed.host?.lowercase().orEmpty()
+            if (host.isBlank()) return false
+            return scheme == "https" || (scheme == "http" && host in setOf("10.0.2.2", "127.0.0.1", "localhost"))
+        }
+
+        fun resolveBackendUrl(context: android.content.Context?): String {
+            val override = runCatching {
+                context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    ?.getString(KEY_BACKEND_URL_OVERRIDE, null)
+                    ?.trim()
+                    .orEmpty()
+            }.getOrDefault("")
+            if (override.isNotBlank() && isPermittedBackendUrl(override)) {
+                return override.trimEnd('/')
+            }
+            return BuildConfig.BACKEND_URL.trimEnd('/')
+        }
+
+        fun resolveCallingAppKey(context: android.content.Context?): String {
+            val prefKey = runCatching {
+                context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    ?.getString(KEY_CALLING_APP_KEY, null)
+                    ?.trim()
+                    .orEmpty()
+            }.getOrDefault("")
+            if (prefKey.isNotBlank()) return prefKey
+            return BuildConfig.CALLING_APP_KEY.trim()
+        }
+
+        fun saveBackendConfig(context: android.content.Context, backendUrl: String, callingAppKey: String) {
+            runCatching {
+                val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                prefs.edit().apply {
+                    val cleanUrl = backendUrl.trim().trimEnd('/')
+                    if (cleanUrl.isBlank()) remove(KEY_BACKEND_URL_OVERRIDE) else putString(KEY_BACKEND_URL_OVERRIDE, cleanUrl)
+                    val cleanKey = callingAppKey.trim()
+                    if (cleanKey.isBlank()) remove(KEY_CALLING_APP_KEY) else putString(KEY_CALLING_APP_KEY, cleanKey)
+                    remove(KEY_SESSION_TOKEN)
+                    remove(KEY_SESSION_UID)
+                }.apply()
+            }
+        }
+
+        fun clearCachedSession(context: android.content.Context?) {
+            runCatching {
+                context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                    ?.edit()
+                    ?.remove(KEY_SESSION_TOKEN)
+                    ?.remove(KEY_SESSION_UID)
+                    ?.apply()
+            }
+        }
+
+        fun readCachedSessionUid(context: android.content.Context?): Int = runCatching {
+            context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                ?.getInt(KEY_SESSION_UID, 0) ?: 0
+        }.getOrDefault(0)
+
+        fun resolveOrCreateParticipantId(context: android.content.Context?): String = runCatching {
+            val prefs = context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            val existing = prefs?.getString(KEY_PARTICIPANT_ID, null)?.trim()
             if (!existing.isNullOrBlank()) {
                 existing
             } else {
                 val created = "sgi_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
-                prefs.edit().putString("voip_participant_id", created).apply()
+                prefs?.edit()?.putString(KEY_PARTICIPANT_ID, created)?.apply()
                 created
             }
-        } catch (_: Exception) {
+        }.getOrElse {
             "sgi_ephemeral_" + (100000..999999).random()
         }
+
+        suspend fun authenticateCallingSessionAt(
+            context: android.content.Context?,
+            backendBase: String,
+            callingAppKey: String,
+            participantId: String
+        ): String? = withContext(Dispatchers.IO) {
+            if (callingAppKey.isBlank() || backendBase.isBlank()) return@withContext null
+            try {
+                val payload = JSONObject().apply {
+                    put("participantId", participantId)
+                    put("deviceId", participantId)
+                }
+                val request = Request.Builder()
+                    .url("${backendBase.trimEnd('/')}/auth/session")
+                    .header("x-calling-app-key", callingAppKey)
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                sharedHttp.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        CallDiagnostics.log("SIG", "POST /auth/session returned HTTP ${resp.code}", LogLevel.WARN)
+                        return@use null
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(body) }.getOrNull() ?: return@use null
+                    val token = json.optString("sessionToken", "")
+                        .ifBlank { json.optString("token", "") }
+                        .trim()
+                    val rtcUid = json.optInt("rtcUid", 0)
+                    if (token.isNotBlank()) {
+                        runCatching {
+                            val prefs = context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                            prefs?.edit()
+                                ?.putString(KEY_SESSION_TOKEN, token)
+                                ?.putInt(KEY_SESSION_UID, rtcUid)
+                                ?.apply()
+                        }
+                        token
+                    } else {
+                        null
+                    }
+                }
+            } catch (e: Exception) {
+                CallDiagnostics.log("SIG", "POST /auth/session error: ${e.message}", LogLevel.WARN)
+                null
+            }
+        }
+
+        suspend fun resolveAuthBearerForActivity(
+            context: android.content.Context?,
+            participantId: String,
+            forceRefresh: Boolean = false,
+            backendBaseOverride: String? = null
+        ): String? {
+            if (forceRefresh) {
+                clearCachedSession(context)
+            } else {
+                val cached = runCatching {
+                    context?.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                        ?.getString(KEY_SESSION_TOKEN, null)?.trim()
+                }.getOrNull()
+                if (!cached.isNullOrBlank()) return cached
+            }
+            val appKey = resolveCallingAppKey(context)
+            val backendBase = backendBaseOverride?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
+                ?: resolveBackendUrl(context)
+            if (appKey.isNotBlank() && backendBase.isNotBlank()) {
+                authenticateCallingSessionAt(context, backendBase, appKey, participantId)?.let { return it }
+            }
+            return try {
+                val authClass = Class.forName("com.google.firebase.auth.FirebaseAuth")
+                val authInstance = authClass.getMethod("getInstance").invoke(null)
+                val currentUser = authClass.getMethod("getCurrentUser").invoke(authInstance) ?: return null
+                val task = currentUser.javaClass.getMethod("getIdToken", Boolean::class.javaPrimitiveType).invoke(currentUser, forceRefresh)
+                val tasksClass = Class.forName("com.google.android.gms.tasks.Tasks")
+                val result = tasksClass.getMethod("await", Class.forName("com.google.android.gms.tasks.Task")).invoke(null, task) ?: return null
+                result.javaClass.getMethod("getToken").invoke(result) as? String
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        suspend fun checkCallingBackendHealth(
+            context: android.content.Context?,
+            backendUrlOverride: String? = null,
+            callingAppKeyOverride: String? = null
+        ): BackendHealthStatus = withContext(Dispatchers.IO) {
+            val deviceAppIdOk = BuildConfig.AGORA_APP_ID.isNotBlank()
+            val effectiveUrl = backendUrlOverride?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
+                ?: resolveBackendUrl(context)
+            val effectiveKey = callingAppKeyOverride?.trim()?.takeIf { it.isNotBlank() }
+                ?: resolveCallingAppKey(context)
+
+            if (!isPermittedBackendUrl(effectiveUrl)) {
+                return@withContext BackendHealthStatus(
+                    reachable = false,
+                    backendUrl = effectiveUrl,
+                    agoraAppIdOnDevice = deviceAppIdOk,
+                    summary = "Invalid or insecure Backend URL (use http://10.0.2.2:3001 or HTTPS)"
+                )
+            }
+            try {
+                val req = Request.Builder().url("$effectiveUrl/health").get().build()
+                sharedHttp.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || body.isBlank()) {
+                        return@withContext BackendHealthStatus(
+                            reachable = false,
+                            backendUrl = effectiveUrl,
+                            agoraAppIdOnDevice = deviceAppIdOk,
+                            summary = "Backend HTTP ${resp.code} at $effectiveUrl"
+                        )
+                    }
+                    val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                    val agoraObj = json.optJSONObject("agora")
+                    val authObj = json.optJSONObject("auth")
+                    val srvAppId = agoraObj?.optBoolean("appIdConfigured", false) ?: false
+                    val srvCert = agoraObj?.optBoolean("certificateConfigured", false) ?: false
+                    val mode = agoraObj?.optString("mode", "unknown").orEmpty()
+                    val signedSession = authObj?.optBoolean("signedSessionConfigured", false) ?: false
+                    var sessionAuthed = false
+                    if (signedSession && effectiveKey.isNotBlank()) {
+                        val pid = resolveOrCreateParticipantId(context)
+                        sessionAuthed = authenticateCallingSessionAt(context, effectiveUrl, effectiveKey, pid) != null
+                    }
+                    val summary = when {
+                        !deviceAppIdOk -> "APK missing AGORA_APP_ID (local.properties)"
+                        !srvAppId -> "Backend reachable, missing APP_ID in server/.env"
+                        !srvCert && mode != "app_id_only_testing" -> "Backend reachable, missing APP_CERTIFICATE in server/.env"
+                        !signedSession && !effectiveKey.isBlank() -> "Backend reachable, SESSION_TOKEN_SECRET/CALLING_APP_KEY not set in server/.env"
+                        effectiveKey.isBlank() -> "Backend ready ($mode); set Calling App Key or sign in"
+                        !sessionAuthed -> "Calling App Key rejected (HTTP 401 on /auth/session)"
+                        else -> "READY ($mode, session verified)"
+                    }
+                    BackendHealthStatus(
+                        reachable = true,
+                        backendUrl = effectiveUrl,
+                        agoraAppIdOnDevice = deviceAppIdOk,
+                        serverAppIdConfigured = srvAppId,
+                        serverCertificateConfigured = srvCert,
+                        signedSessionConfigured = signedSession,
+                        sessionAuthenticated = sessionAuthed,
+                        mode = mode,
+                        summary = summary
+                    )
+                }
+            } catch (e: Exception) {
+                BackendHealthStatus(
+                    reachable = false,
+                    backendUrl = effectiveUrl,
+                    agoraAppIdOnDevice = deviceAppIdOk,
+                    summary = "Backend unreachable at $effectiveUrl (${e.javaClass.simpleName})"
+                )
+            }
+        }
+    }
+
+    fun currentRtcUid(): Int = activeRtcUid
+
+    private fun isCustomTokenServerInjected(): Boolean =
+        tokenServerUrl != BuildConfig.BACKEND_URL.trimEnd('/') + "/agora/token"
+
+    private fun resolveBackendBaseUrl(): String {
+        val idx = tokenServerUrl.indexOf("/agora/token")
+        if (isCustomTokenServerInjected()) {
+            return if (idx > 0) tokenServerUrl.substring(0, idx).trimEnd('/') else tokenServerUrl.trimEnd('/')
+        }
+        return resolveBackendUrl(getApplication())
+    }
+
+    private fun resolveTokenEndpointUrl(): String =
+        if (isCustomTokenServerInjected()) tokenServerUrl else "${resolveBackendBaseUrl()}/agora/token"
+
+    private fun resolveLocalParticipantId(): String {
+        participantIdProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return resolveOrCreateParticipantId(getApplication())
     }
 
     private fun deriveDeterministicUid(participantId: String): Int {
@@ -152,69 +407,18 @@ class VoipCallViewModel @JvmOverloads constructor(
     suspend fun authenticateCallingSession(
         callingAppKey: String,
         participantId: String = resolveLocalParticipantId(),
-    ): String? = withContext(Dispatchers.IO) {
-        if (callingAppKey.isBlank()) return@withContext null
+    ): String? {
+        if (callingAppKey.isBlank()) return null
         val backendBase = resolveBackendBaseUrl()
-        if (backendBase.isBlank()) return@withContext null
-        return@withContext try {
-            val payload = JSONObject().apply {
-                put("participantId", participantId)
-                put("deviceId", participantId)
-            }
-            val request = Request.Builder()
-                .url("$backendBase/auth/session")
-                .header("x-calling-app-key", callingAppKey)
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            http.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(body) }.getOrNull() ?: return@use null
-                val token = json.optString("sessionToken", "")
-                    .ifBlank { json.optString("token", "") }
-                    .trim()
-                val rtcUid = json.optInt("rtcUid", 0)
-                if (token.isNotBlank()) {
-                    try {
-                        val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
-                        prefs.edit()
-                            .putString("voip_session_token", token)
-                            .putInt("voip_session_uid", rtcUid)
-                            .apply()
-                    } catch (_: Exception) {}
-                    token
-                } else {
-                    null
-                }
-            }
-        } catch (_: Exception) {
-            null
-        }
+        return authenticateCallingSessionAt(getApplication(), backendBase, callingAppKey, participantId)
     }
 
-    private suspend fun resolveBearerAuthToken(): String? {
-        authTokenProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        try {
-            val prefs = getApplication<Application>().getSharedPreferences("guardian_secure_prefs", android.content.Context.MODE_PRIVATE)
-            prefs.getString("voip_session_token", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-            val configuredAppKey = prefs.getString("calling_app_key", null)?.trim().orEmpty()
-            if (configuredAppKey.isNotEmpty()) {
-                authenticateCallingSession(configuredAppKey)?.let { return it }
-            }
-        } catch (_: Exception) {}
-        return try {
-            val authClass = Class.forName("com.google.firebase.auth.FirebaseAuth")
-            val getInstance = authClass.getMethod("getInstance")
-            val authInstance = getInstance.invoke(null)
-            val currentUser = authClass.getMethod("getCurrentUser").invoke(authInstance) ?: return null
-            val task = currentUser.javaClass.getMethod("getIdToken", Boolean::class.javaPrimitiveType).invoke(currentUser, false)
-            val tasksClass = Class.forName("com.google.android.gms.tasks.Tasks")
-            val awaitMethod = tasksClass.getMethod("await", Class.forName("com.google.android.gms.tasks.Task"))
-            val result = awaitMethod.invoke(null, task) ?: return null
-            result.javaClass.getMethod("getToken").invoke(result) as? String
-        } catch (_: Throwable) {
-            null
+    private suspend fun resolveBearerAuthToken(forceRefresh: Boolean = false): String? {
+        if (authTokenProvider != null) {
+            return authTokenProvider.invoke()?.trim()?.takeIf { it.isNotEmpty() }
         }
+        val app = getApplication<Application>()
+        return resolveAuthBearerForActivity(app, resolveLocalParticipantId(), forceRefresh, resolveBackendBaseUrl())
     }
 
     init {
@@ -652,106 +856,141 @@ class VoipCallViewModel @JvmOverloads constructor(
     ): TokenFetchResult = withContext(Dispatchers.IO) {
         val startTs = System.currentTimeMillis()
         val participantId = resolveLocalParticipantId()
-        val uidToUse = if (requestedUid > 0) requestedUid else deriveDeterministicUid(participantId)
-        val bearer = resolveBearerAuthToken()
+        val cachedSessionUid = if (!isCustomTokenServerInjected()) readCachedSessionUid(getApplication()) else 0
+        var uidToUse = when {
+            requestedUid > 0 -> requestedUid
+            cachedSessionUid > 0 -> cachedSessionUid
+            else -> deriveDeterministicUid(participantId)
+        }
         val backendBase = resolveBackendBaseUrl()
+        val roomTokenEndpoint = resolveTokenEndpointUrl()
+        var bearer = resolveBearerAuthToken(forceRefresh = false)
+        var didReauthOn401 = false
+        var lastResult = TokenFetchResult("", 0L, "Token request not executed", uidToUse)
 
-        try {
-            val reqBuilder = Request.Builder()
-            if (!bearer.isNullOrBlank()) {
-                reqBuilder.header("Authorization", "Bearer $bearer")
+        for (attempt in 0..2) {
+            val freshUidFromCache = if (!isCustomTokenServerInjected()) readCachedSessionUid(getApplication()) else 0
+            if (requestedUid <= 0 && freshUidFromCache > 0) {
+                uidToUse = freshUidFromCache
             }
-            reqBuilder.header("x-participant-uid", participantId)
+            try {
+                val reqBuilder = Request.Builder()
+                if (!bearer.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $bearer")
+                }
+                reqBuilder.header("x-participant-uid", participantId)
 
-            val request = when {
-                activeCallId.isNotBlank() -> {
-                    reqBuilder
-                        .url("$backendBase/calls/$activeCallId/token?uid=$uidToUse")
-                        .get()
-                        .build()
-                }
-                isRenewal -> {
-                    val bodyJson = JSONObject().apply {
-                        put("channelName", channelName)
-                        put("uid", uidToUse)
+                val request = when {
+                    activeCallId.isNotBlank() -> {
+                        reqBuilder
+                            .url("$backendBase/calls/$activeCallId/token?uid=$uidToUse")
+                            .get()
+                            .build()
                     }
-                    reqBuilder
-                        .url("$backendBase/agora/token/renew")
-                        .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                        .build()
+                    isRenewal -> {
+                        val bodyJson = JSONObject().apply {
+                            put("channelName", channelName)
+                            put("uid", uidToUse)
+                        }
+                        reqBuilder
+                            .url("$backendBase/agora/token/renew")
+                            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    else -> {
+                        reqBuilder
+                            .url("$roomTokenEndpoint?channelName=$channelName&uid=$uidToUse")
+                            .get()
+                            .build()
+                    }
                 }
-                else -> {
-                    reqBuilder
-                        .url("$tokenServerUrl?channelName=$channelName&uid=$uidToUse")
-                        .get()
-                        .build()
-                }
-            }
 
-            http.newCall(request).execute().use { resp ->
-                val latency = System.currentTimeMillis() - startTs
-                val body = resp.body?.string()
-                CallDiagnostics.log("RTC", "Token HTTP response code: ${resp.code} (${latency}ms)")
-                if (resp.isSuccessful && !body.isNullOrBlank()) {
-                    val json = JSONObject(body)
-                    val token = json.optString("token", "")
-                    val boundUid = json.optInt("uid", uidToUse)
-                    val expiresAtMs = json.optLong("expiresAt", 0L)
-                    val tokenRequired = json.optBoolean("tokenRequired", true)
-                    if (token.isNotBlank()) {
-                        CallDiagnostics.log("RTC", "Token received successfully (length=${token.length}, uid=$boundUid)")
-                        TokenFetchResult(
-                            token = token,
-                            latencyMs = latency,
-                            error = null,
-                            uid = boundUid,
-                            expiresAtMs = expiresAtMs,
-                            tokenRequired = tokenRequired
-                        )
-                    } else if (!tokenRequired) {
-                        CallDiagnostics.log("RTC", "Server authorized App-ID-only testing mode (tokenRequired=false)", LogLevel.WARN)
-                        TokenFetchResult(
-                            token = "",
-                            latencyMs = latency,
-                            error = null,
-                            uid = boundUid,
-                            expiresAtMs = expiresAtMs,
-                            tokenRequired = false
-                        )
-                    } else {
-                        TokenFetchResult(
-                            token = "",
-                            latencyMs = latency,
-                            error = "Backend returned empty token while tokenRequired=true",
-                            uid = boundUid,
-                            tokenRequired = true
-                        )
+                http.newCall(request).execute().use { resp ->
+                    val latency = System.currentTimeMillis() - startTs
+                    val body = resp.body?.string()
+                    CallDiagnostics.log("RTC", "Token HTTP response code: ${resp.code} (${latency}ms)")
+                    if (resp.isSuccessful && !body.isNullOrBlank()) {
+                        val json = JSONObject(body)
+                        val token = json.optString("token", "")
+                        val boundUid = json.optInt("uid", uidToUse)
+                        val expiresAtMs = json.optLong("expiresAt", 0L)
+                        val tokenRequired = json.optBoolean("tokenRequired", true)
+                        return@withContext if (token.isNotBlank()) {
+                            CallDiagnostics.log("RTC", "Token received successfully (length=${token.length}, uid=$boundUid)")
+                            TokenFetchResult(
+                                token = token,
+                                latencyMs = latency,
+                                error = null,
+                                uid = boundUid,
+                                expiresAtMs = expiresAtMs,
+                                tokenRequired = tokenRequired
+                            )
+                        } else if (!tokenRequired) {
+                            CallDiagnostics.log("RTC", "Server authorized App-ID-only testing mode (tokenRequired=false)", LogLevel.WARN)
+                            TokenFetchResult(
+                                token = "",
+                                latencyMs = latency,
+                                error = null,
+                                uid = boundUid,
+                                expiresAtMs = expiresAtMs,
+                                tokenRequired = false
+                            )
+                        } else {
+                            TokenFetchResult(
+                                token = "",
+                                latencyMs = latency,
+                                error = "Backend returned empty token while tokenRequired=true",
+                                uid = boundUid,
+                                tokenRequired = true
+                            )
+                        }
                     }
-                } else {
+
+                    if (resp.code == 401 && !didReauthOn401 && authTokenProvider == null) {
+                        didReauthOn401 = true
+                        CallDiagnostics.log("SIG", "Token request got HTTP 401; clearing stale session and refreshing auth...", LogLevel.WARN)
+                        val refreshed = resolveBearerAuthToken(forceRefresh = true)
+                        if (!refreshed.isNullOrBlank()) {
+                            bearer = refreshed
+                            return@use
+                        }
+                    }
+
                     val serverErr = if (!body.isNullOrBlank()) {
                         runCatching { JSONObject(body).optString("message").ifBlank { JSONObject(body).optString("error") } }.getOrNull().orEmpty()
                     } else ""
                     val msg = if (serverErr.isNotBlank()) "HTTP ${resp.code}: $serverErr" else "Backend returned HTTP ${resp.code}"
-                    TokenFetchResult("", latency, error = msg, uid = uidToUse, tokenRequired = true)
+                    return@withContext TokenFetchResult("", latency, error = msg, uid = uidToUse, tokenRequired = true)
                 }
+            } catch (e: java.net.ConnectException) {
+                val latency = System.currentTimeMillis() - startTs
+                CallDiagnostics.log("RTC", "Token server connection refused at $roomTokenEndpoint (${latency}ms)", LogLevel.WARN)
+                lastResult = TokenFetchResult("", latency, "Token backend unreachable at $roomTokenEndpoint (Connection refused)", uid = uidToUse)
+                if (attempt == 0) {
+                    kotlinx.coroutines.delay(300)
+                    continue
+                }
+                return@withContext lastResult
+            } catch (e: java.net.SocketTimeoutException) {
+                val latency = System.currentTimeMillis() - startTs
+                CallDiagnostics.log("RTC", "Token server timed out at $roomTokenEndpoint", LogLevel.WARN)
+                lastResult = TokenFetchResult("", latency, "Token backend timed out at $roomTokenEndpoint", uid = uidToUse)
+                if (attempt == 0) {
+                    kotlinx.coroutines.delay(300)
+                    continue
+                }
+                return@withContext lastResult
+            } catch (e: SecurityException) {
+                val latency = System.currentTimeMillis() - startTs
+                CallDiagnostics.log("RTC", "Cleartext HTTP blocked by network security policy", LogLevel.WARN)
+                return@withContext TokenFetchResult("", latency, "Cleartext HTTP traffic blocked by Android security policy", uid = uidToUse)
+            } catch (e: Exception) {
+                val latency = System.currentTimeMillis() - startTs
+                CallDiagnostics.log("RTC", "Token request exception: ${e.message}", LogLevel.WARN)
+                return@withContext TokenFetchResult("", latency, e.message ?: "Token request failed", uid = uidToUse)
             }
-        } catch (e: java.net.ConnectException) {
-            val latency = System.currentTimeMillis() - startTs
-            CallDiagnostics.log("RTC", "Token server connection refused at $tokenServerUrl (${latency}ms)", LogLevel.WARN)
-            TokenFetchResult("", latency, "Token backend unreachable at $tokenServerUrl (Connection refused)", uid = uidToUse)
-        } catch (e: java.net.SocketTimeoutException) {
-            val latency = System.currentTimeMillis() - startTs
-            CallDiagnostics.log("RTC", "Token server timed out at $tokenServerUrl", LogLevel.WARN)
-            TokenFetchResult("", latency, "Token backend timed out at $tokenServerUrl", uid = uidToUse)
-        } catch (e: SecurityException) {
-            val latency = System.currentTimeMillis() - startTs
-            CallDiagnostics.log("RTC", "Cleartext HTTP blocked by network security policy", LogLevel.WARN)
-            TokenFetchResult("", latency, "Cleartext HTTP traffic blocked by Android security policy", uid = uidToUse)
-        } catch (e: Exception) {
-            val latency = System.currentTimeMillis() - startTs
-            CallDiagnostics.log("RTC", "Token request exception: ${e.message}", LogLevel.WARN)
-            TokenFetchResult("", latency, e.message ?: "Token request failed", uid = uidToUse)
         }
+        lastResult
     }
 
     private suspend fun fetchAgoraToken(channelName: String): String = fetchAgoraTokenDetailed(channelName).token

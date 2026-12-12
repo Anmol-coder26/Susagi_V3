@@ -38,8 +38,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,10 +56,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -175,6 +180,73 @@ private fun RoomCodeScreen(
     val myCode = remember { RoomCode.generate() }
     var enteredCode by remember { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var healthStatus by remember {
+        mutableStateOf<com.susagi.call.BackendHealthStatus?>(null)
+    }
+    var showBackendDialog by remember { mutableStateOf(false) }
+    var backendUrlDraft by remember {
+        mutableStateOf(com.susagi.call.VoipCallViewModel.resolveBackendUrl(context))
+    }
+    var callingKeyDraft by remember {
+        mutableStateOf(com.susagi.call.VoipCallViewModel.resolveCallingAppKey(context))
+    }
+
+    LaunchedEffect(Unit) {
+        healthStatus = com.susagi.call.VoipCallViewModel.checkCallingBackendHealth(context)
+    }
+
+    if (showBackendDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackendDialog = false },
+            title = { Text("Calling Backend & Session Config", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Default Android emulator host backend: http://10.0.2.2:3001. Enter Calling App Key to mint authenticated session tokens when Firebase Auth is unavailable.",
+                        fontSize = 12.sp,
+                        color = GxTextMid
+                    )
+                    OutlinedTextField(
+                        value = backendUrlDraft,
+                        onValueChange = { backendUrlDraft = it },
+                        label = { Text("Backend URL", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = callingKeyDraft,
+                        onValueChange = { callingKeyDraft = it },
+                        label = { Text("Calling App Key (x-calling-app-key)", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        com.susagi.call.VoipCallViewModel.saveBackendConfig(
+                            context = context,
+                            backendUrl = backendUrlDraft,
+                            callingAppKey = callingKeyDraft
+                        )
+                        showBackendDialog = false
+                        scope.launch {
+                            healthStatus = com.susagi.call.VoipCallViewModel.checkCallingBackendHealth(context)
+                        }
+                    }
+                ) {
+                    Text("Save & Test")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackendDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -271,17 +343,59 @@ private fun RoomCodeScreen(
                             )
                         }
 
+                        val isCallReady = healthStatus?.let {
+                            it.reachable && it.agoraAppIdOnDevice && it.serverAppIdConfigured &&
+                                (it.serverCertificateConfigured || it.mode == "app_id_only_testing")
+                        } ?: false
+                        val badgeColor = when {
+                            healthStatus == null -> GxWarning
+                            isCallReady && (healthStatus?.sessionAuthenticated == true) -> GxSafe
+                            healthStatus?.reachable == true -> GxWarning
+                            else -> GxDanger
+                        }
+                        val badgeLabel = when {
+                            healthStatus == null -> "CHECKING"
+                            isCallReady && (healthStatus?.sessionAuthenticated == true) -> "READY"
+                            healthStatus?.agoraAppIdOnDevice == false -> "APP ID MISSING"
+                            healthStatus?.reachable == false -> "BACKEND OFFLINE"
+                            else -> "SETUP NEEDED"
+                        }
                         Surface(
-                            color = GxSafeSoft,
+                            color = badgeColor.copy(alpha = 0.14f),
                             shape = GxShapePill,
-                            border = BorderStroke(0.5.dp, GxSafe)
+                            border = BorderStroke(0.5.dp, badgeColor),
+                            modifier = Modifier.clickable { showBackendDialog = true }
                         ) {
                             Text(
-                                "READY",
-                                color = GxSafe,
+                                badgeLabel,
+                                color = badgeColor,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    healthStatus?.let { st ->
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showBackendDialog = true },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = st.summary,
+                                color = if (st.reachable && st.agoraAppIdOnDevice) GxTextMid else GxDanger,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "Backend Settings",
+                                tint = GxPrimary,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

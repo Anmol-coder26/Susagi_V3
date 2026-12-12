@@ -73,6 +73,8 @@ class OutgoingCallActivity : ComponentActivity() {
     private var callId: String = ""
     private var channelName: String = ""
     private var rtcToken: String = ""
+    private var rtcUid: Int = 0
+    private var tokenExpiresAtMs: Long = 0L
 
     private var callState by mutableStateOf("Dialing...")
     private val scope = CoroutineScope(Dispatchers.Main)
@@ -153,14 +155,11 @@ class OutgoingCallActivity : ComponentActivity() {
     private fun initiateCall() {
         scope.launch(Dispatchers.IO) {
             CallDiagnostics.log("SIG", "Initiating call to $calleeName (uid=$calleeUid)")
-            val user = FirebaseAvailability.getAuthOrNull(this@OutgoingCallActivity)?.currentUser
-            val idToken = try {
-                user?.getIdToken(true)?.await()?.token
-            } catch (e: Exception) {
-                null
-            }
+            val participantId = com.susagi.call.VoipCallViewModel.resolveOrCreateParticipantId(this@OutgoingCallActivity)
+            val bearer = com.susagi.call.VoipCallViewModel.resolveAuthBearerForActivity(this@OutgoingCallActivity, participantId)
+            val backendBase = com.susagi.call.VoipCallViewModel.resolveBackendUrl(this@OutgoingCallActivity)
 
-            val url = "${BuildConfig.BACKEND_URL}/calls"
+            val url = "$backendBase/calls"
             val payload = JSONObject().apply {
                 put("calleeUid", calleeUid)
             }
@@ -168,9 +167,10 @@ class OutgoingCallActivity : ComponentActivity() {
             try {
                 val reqBuilder = Request.Builder()
                     .url(url)
+                    .header("x-participant-uid", participantId)
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
 
-                if (idToken != null) reqBuilder.header("Authorization", "Bearer $idToken")
+                if (!bearer.isNullOrBlank()) reqBuilder.header("Authorization", "Bearer $bearer")
 
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     val body = resp.body?.string() ?: ""
@@ -179,15 +179,17 @@ class OutgoingCallActivity : ComponentActivity() {
                         callId = json.optString("callId")
                         channelName = json.optString("channel")
                         rtcToken = json.optString("rtcToken")
+                        rtcUid = json.optInt("uid", 0)
+                        tokenExpiresAtMs = json.optLong("tokenExpiresAt", 0L)
 
-                        CallDiagnostics.log("SIG", "Call initiated: callId=$callId, channel=$channelName")
+                        CallDiagnostics.log("SIG", "Call initiated: callId=$callId, channel=$channelName, uid=$rtcUid")
                         withContext(Dispatchers.Main) {
                             callState = "Ringing..."
                         }
                     } else {
                         CallDiagnostics.log("SIG", "Call initiation failed: HTTP ${resp.code}", LogLevel.ERROR)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(this@OutgoingCallActivity, "This contact isn't reachable right now.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@OutgoingCallActivity, "Call initiation failed (HTTP ${resp.code}).", Toast.LENGTH_LONG).show()
                             finish()
                         }
                     }
@@ -207,15 +209,17 @@ class OutgoingCallActivity : ComponentActivity() {
         if (callId.isNotBlank()) {
             scope.launch(Dispatchers.IO) {
                 try {
-                    val user = FirebaseAvailability.getAuthOrNull(this@OutgoingCallActivity)?.currentUser
-                    val token = user?.getIdToken(true)?.await()?.token ?: ""
-                    val url = "${BuildConfig.BACKEND_URL}/calls/$callId/cancel"
+                    val participantId = com.susagi.call.VoipCallViewModel.resolveOrCreateParticipantId(this@OutgoingCallActivity)
+                    val token = com.susagi.call.VoipCallViewModel.resolveAuthBearerForActivity(this@OutgoingCallActivity, participantId).orEmpty()
+                    val backendBase = com.susagi.call.VoipCallViewModel.resolveBackendUrl(this@OutgoingCallActivity)
+                    val url = "$backendBase/calls/$callId/cancel"
                     val request = Request.Builder()
                         .url(url)
+                        .header("x-participant-uid", participantId)
                         .post(okhttp3.RequestBody.create(null, ByteArray(0)))
-                        .header("Authorization", "Bearer $token")
+                        .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
                         .build()
-                    client.newCall(request).execute()
+                    client.newCall(request).execute().close()
                 } catch (e: Exception) {
                     CallDiagnostics.log("SIG", "Cancel request error: ${e.message}", LogLevel.WARN)
                 }
@@ -229,6 +233,8 @@ class OutgoingCallActivity : ComponentActivity() {
             putExtra("channel_name", channelName)
             putExtra("callId", callId)
             putExtra("rtcToken", rtcToken)
+            putExtra("rtc_uid", rtcUid)
+            putExtra("expires_at_ms", tokenExpiresAtMs)
             putExtra("peerName", calleeName)
             putExtra("peerNumber", calleePhone)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
