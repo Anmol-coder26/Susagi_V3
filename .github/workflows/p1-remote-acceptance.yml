@@ -63,10 +63,15 @@ jobs:
           fi
           echo "CI_GRADLE_JVMARGS=$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
 
-      - name: Run JVM P1 test + assembleDebug + assembleDebugAndroidTest
+      - name: Run JVM P1 test (isolated Gradle JVM)
+        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+
+      - name: Assemble Debug APK (isolated Gradle JVM)
+        run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+
+      - name: Assemble Debug AndroidTest APK & audit manifest (isolated Gradle JVM)
         run: |
-          ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
-          ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+          ./gradlew assembleDebugAndroidTest --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
           python tools/ci/audit_android_security.py --repo-root . --apk app/build/outputs/apk/debug/app-debug.apk --merged-manifest app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml
 
       - name: Upload P1 Remote Lab APKs
