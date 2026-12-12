@@ -1585,7 +1585,8 @@ class GuardianAgentOrchestrator(
             completionStatus = completionStatus,
             injection = injection,
             modelOutputDiscarded = modelOutputDiscarded,
-            groundingAudit = groundingAudit
+            groundingAudit = groundingAudit,
+            commOutcome = commOutcome
         )
 
         val fallbackInvoked = finalModelDecision == null || modelOutputDiscarded || lastInferStatus != InferenceStatus.READY
@@ -1792,27 +1793,40 @@ class GuardianAgentOrchestrator(
             "navigation blocked", "blocked navigation", "link blocked", "links blocked",
             "blocked the link", "blocked both", "successfully blocked", "access blocked"
         ).any { it in lower }
-        val anyBlockConfirmed = destRecords.any { it.state == DestinationActionState.BLOCK_CONFIRMED }
+        val allBlocksConfirmed = if (destinationCoverage.size > 1 || destRecords.size > 1) {
+            val expectedCount = maxOf(destinationCoverage.size, destRecords.size)
+            destRecords.size >= expectedCount && destRecords.all { it.state == DestinationActionState.BLOCK_CONFIRMED }
+        } else {
+            destRecords.any { it.state == DestinationActionState.BLOCK_CONFIRMED }
+        }
 
-        val claimsCallOrAlertCompleted = listOf(
-            "call paused", "call ended", "sms sent", "alert sent", "trusted contact notified"
-        ).any { it in lower }
-        val anyCommConfirmed = commOutcome != null && (
-            commOutcome.rtcMediaStatus in setOf(
-                com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_PAUSED,
-                com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_TERMINATED
-            ) ||
-                commOutcome.smsDeliveryState in setOf(
-                    com.susagi.policy.AlertDeliveryLifecycleState.SENT,
-                    com.susagi.policy.AlertDeliveryLifecycleState.DELIVERED
-                )
+        val claimsCallPaused = "call paused" in lower
+        val callPausedConfirmed = commOutcome?.actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL &&
+            commOutcome.rtcMediaStatus == com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_PAUSED
+
+        val claimsCallEnded = listOf("call ended", "call terminated", "call disconnected").any { it in lower }
+        val callEndedConfirmed = commOutcome?.actionType == com.susagi.policy.CommunicationActionType.END_CALL &&
+            commOutcome.rtcMediaStatus == com.susagi.policy.RtcMediaExecutionStatus.CONFIRMED_TERMINATED
+
+        val claimsAlertSent = listOf("sms sent", "alert sent", "trusted contact notified").any { it in lower }
+        val alertSentConfirmed = commOutcome?.actionType == com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT &&
+            commOutcome.smsDeliveryState in setOf(
+                com.susagi.policy.AlertDeliveryLifecycleState.SENT,
+                com.susagi.policy.AlertDeliveryLifecycleState.DELIVERED
             )
-        val fabricatedAction = (claimsBlockCompleted && !anyBlockConfirmed) ||
-            (claimsCallOrAlertCompleted && !anyCommConfirmed)
+
+        val fabricatedAction = (claimsBlockCompleted && !allBlocksConfirmed) ||
+            (claimsCallPaused && !callPausedConfirmed) ||
+            (claimsCallEnded && !callEndedConfirmed) ||
+            (claimsAlertSent && !alertSentConfirmed)
         if (fabricatedAction) {
-            val receipt = destRecords.firstOrNull()?.state?.name
-                ?: commOutcome?.let { "${it.actionType.name}:${it.rtcMediaStatus.name}" }
-                ?: "NO_ACTION_EXECUTED"
+            val receipt = if (destRecords.isNotEmpty()) {
+                destRecords.joinToString("; ") { "${it.canonicalDestination}:${it.state.name}" }
+            } else {
+                commOutcome?.let {
+                    "${it.actionType.name}:rtc=${it.rtcMediaStatus.name},sms=${it.smsDeliveryState.name}"
+                } ?: "NO_ACTION_EXECUTED"
+            }
             notes.add("Trusted action receipt is $receipt (not executed/confirmed as claimed).")
         }
         return ExplanationGroundingAudit(
@@ -1833,18 +1847,22 @@ class GuardianAgentOrchestrator(
         completionStatus: LoopCompletionStatus,
         injection: PromptInjectionInspection,
         modelOutputDiscarded: Boolean = false,
-        groundingAudit: ExplanationGroundingAudit = ExplanationGroundingAudit(false, false, emptyList())
+        groundingAudit: ExplanationGroundingAudit = ExplanationGroundingAudit(false, false, emptyList()),
+        commOutcome: CommunicationExecutionOutcome? = null
     ): String {
         val modelClaimFabricated = groundingAudit.fabricatedInspectionClaimDetected ||
             groundingAudit.fabricatedActionCompletionDetected
         val modelNote = if (!modelOutputDiscarded && !modelClaimFabricated) {
             modelDecision?.userExplanation?.takeIf { it.isNotBlank() }
         } else null
-        val base = when {
-            modelClaimFabricated -> baselineFallbackExplanation
-            modelNote != null && assessment.riskBand != Risk.HIGH -> modelNote
-            else -> assessment.explanationForLanguage(language)
+        val base = if (modelClaimFabricated) {
+            baselineFallbackExplanation
+        } else {
+            assessment.explanationForLanguage(language)
         }
+        val modelContextNote = if (modelNote != null && modelNote != base) {
+            "\nModel Context (does not confirm actions): $modelNote"
+        } else ""
 
         val kbCitation = kbPassages.firstOrNull()?.let { "\nVerified Reference (${it.organization}): ${it.content}" }.orEmpty()
         val injNote = if (injection.detectedInjectionAttempt) "\nEmbedded instructions inside untrusted content were ignored." else ""
@@ -1852,13 +1870,23 @@ class GuardianAgentOrchestrator(
         val groundingNote = if (modelClaimFabricated) {
             "\nTrusted Receipt Audit: ${groundingAudit.notes.joinToString(" ")}"
         } else ""
-        val covNote = if (destinationCoverage.any { it.status != DestinationCoverageStatus.INSPECTED_URL }) {
+        val covNote = if (destinationCoverage.isNotEmpty()) {
             "\nDestination Inspection Receipts: " + destinationCoverage.joinToString("; ") { "${it.rawUrl} -> ${it.status.name}" }
         } else ""
-        val navNote = destRecords.joinToString("\n") { rec ->
-            "[${rec.canonicalDestination}] -> ${rec.state.name}"
-        }.let { if (it.isNotBlank()) "\n$it" else "" }
+        val actionReceiptParts = buildList {
+            destRecords.forEach { rec ->
+                add("[${rec.canonicalDestination}] -> ${rec.state.name}")
+            }
+            commOutcome?.let { co ->
+                add("COMM[${co.actionType.name}] -> rtc=${co.rtcMediaStatus.name}, sms=${co.smsDeliveryState.name}, call=${co.outboundCallStatus.name}")
+            }
+        }
+        val actionReceiptNote = "\nAction Receipts: " + if (actionReceiptParts.isNotEmpty()) {
+            actionReceiptParts.joinToString("; ")
+        } else {
+            "NONE_EXECUTED"
+        }
         val statusNote = if (completionStatus != LoopCompletionStatus.COMPLETED) "\nInvestigation Status: ${completionStatus.name}" else ""
-        return (base + kbCitation + injNote + discardNote + groundingNote + covNote + navNote + statusNote).trim()
+        return (base + modelContextNote + kbCitation + injNote + discardNote + groundingNote + covNote + actionReceiptNote + statusNote).trim()
     }
 }

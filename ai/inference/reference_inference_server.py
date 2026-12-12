@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -144,10 +145,26 @@ def is_balanced_json_complete(text: str) -> bool:
     return False
 
 
+def compute_adapter_sha256(adapter_dir: Path) -> str:
+    """Compute SHA-256 of PEFT adapter weights (adapter_model.safetensors or adapter_model.bin)."""
+    for fname in ("adapter_model.safetensors", "adapter_model.bin"):
+        candidate = adapter_dir / fname
+        if candidate.is_file():
+            h = hashlib.sha256()
+            with candidate.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+    raise SystemExit(
+        f"Refusing --adapter-dir '{adapter_dir}': neither adapter_model.safetensors nor adapter_model.bin found."
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="SuSagi Authenticated HTTPS Reference Inference Server")
     parser.add_argument("--model-id", default="Qwen/Qwen2.5-1.5B-Instruct")
     parser.add_argument("--adapter-dir", default="", help="Optional PEFT LoRA adapter directory (e.g., qwen2.5-1.5b-qlora-v33-dir011)")
+    parser.add_argument("--expected-adapter-sha256", default="", help="Optional expected SHA-256 of adapter weights; fails closed on mismatch")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--bearer-token-env", default="SUSAGI_EPHEMERAL_REF_TOKEN")
@@ -195,11 +212,21 @@ def main() -> None:
         low_cpu_mem_usage=True,
     ).to(device)
     adapter_dir = str(args.adapter_dir or "").strip()
+    expected_adapter_sha256 = str(args.expected_adapter_sha256 or "").strip().lower()
+    adapter_sha256: str | None = None
     is_specialized = False
     if adapter_dir:
+        adapter_path = Path(adapter_dir)
+        adapter_sha256 = compute_adapter_sha256(adapter_path)
+        if expected_adapter_sha256 and adapter_sha256.lower() != expected_adapter_sha256:
+            raise SystemExit(
+                f"Adapter SHA-256 mismatch: expected {expected_adapter_sha256}, got {adapter_sha256}"
+            )
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter_dir).to(device)
         is_specialized = True
+    elif expected_adapter_sha256:
+        raise SystemExit("--expected-adapter-sha256 requires --adapter-dir.")
     model.eval()
     load_sec = round(time.time() - load_t0, 2)
 
@@ -244,6 +271,8 @@ def main() -> None:
         payload = {
             "model_id": args.model_id,
             "model_revision": model_revision,
+            "adapter_sha256": adapter_sha256,
+            "is_specialized": is_specialized,
             "device": device,
             "dtype": str(dtype),
             "model_load_seconds": load_sec,
@@ -286,7 +315,7 @@ def main() -> None:
                         "status": "ready",
                         "model_id": args.model_id,
                         "model_revision": model_revision,
-                        "adapter_dir": adapter_dir or None,
+                        "adapter_sha256": adapter_sha256,
                         "is_specialized": is_specialized,
                         "device": device,
                         "dtype": str(dtype),
@@ -368,6 +397,8 @@ def main() -> None:
                         "object": "chat.completion",
                         "model": args.model_id,
                         "model_revision": model_revision,
+                        "adapter_sha256": adapter_sha256,
+                        "is_specialized": is_specialized,
                         "choices": [
                             {
                                 "index": 0,
@@ -399,6 +430,8 @@ def main() -> None:
                     "health": f"https://{args.host}:{args.port}/v1/health",
                     "model_id": args.model_id,
                     "model_revision": model_revision,
+                    "adapter_sha256": adapter_sha256,
+                    "is_specialized": is_specialized,
                     "load_seconds": load_sec,
                 },
                 indent=2,

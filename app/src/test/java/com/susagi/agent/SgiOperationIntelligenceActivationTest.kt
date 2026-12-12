@@ -473,4 +473,141 @@ class SgiOperationIntelligenceActivationTest {
         assertTrue("Must surface PROTECTION_RECOMMENDED (not BLOCK_CONFIRMED)", trace.finalExplanation.contains("PROTECTION_RECOMMENDED"))
         SgiGuardianRuntime.releaseResources()
     }
+
+    @Test
+    fun task4_multilingualParaphrasesAndActionSpecificReceipts_neverEstablishUnverifiedActions() = runBlocking {
+        val paraphrases = listOf(
+            "en" to "We verified the situation carefully, please stay cautious.",
+            "hi" to "मैंने दोनों लिंक जाँच लिए और कॉल काट दी।",
+            "hinglish" to "dono link check ho gaye aur sms bhej diya."
+        )
+        for ((lang, explanation) in paraphrases) {
+            SgiGuardianRuntime.releaseResources()
+            val client = object : AgentModelClient {
+                override val capability = ModelCapability(
+                    modelId = "qwen2.5-1.5b-qlora-v33-dir011",
+                    revision = "c9a85ffc",
+                    chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                    supportsNativeToolCalling = true,
+                    supportsStructuredJson = true,
+                    maxContextTokens = 4096,
+                    runtimeBackend = "remote-http-reference",
+                    isPretrainedOnly = false,
+                    originClassification = ModelOriginClassification.REMOTE_REFERENCE,
+                    adapterSha256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+                    isSpecializedModel = true
+                )
+                override fun currentStatus() = InferenceStatus.READY
+                override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                    val now = System.currentTimeMillis()
+                    val dec = if (request.iteration == 1) {
+                        AgentDecision(
+                            decisionType = AgentDecisionType.CALL_TOOL,
+                            toolCall = ToolCall("c-1", "inspect_url", mapOf("url" to "http://sbi-kyc-verify.tk/login"))
+                        )
+                    } else {
+                        AgentDecision(
+                            decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                            threatCategories = listOf("phishing"),
+                            evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                            proposedProtectiveAction = "BLOCK_NAVIGATION",
+                            userExplanation = explanation,
+                            language = lang
+                        )
+                    }
+                    return AgentModelResponse(
+                        status = InferenceStatus.READY,
+                        decision = dec,
+                        capability = capability,
+                        rawOutput = """{"decision_type":"${dec.decisionType.name}"}""",
+                        generatedTokenCount = 20,
+                        generationStartedAtMs = now - 5,
+                        generationCompletedAtMs = now
+                    )
+                }
+            }
+            val trace = GuardianAgentOrchestrator(
+                modelClient = client,
+                navigationExecutor = null,
+                config = AgentInvestigationConfig(maxIterations = 3, maxToolCalls = 3, maxReflectionCorrections = 0, overallDeadlineMs = 15_000L, networkAvailable = true)
+            ).investigate(
+                SecurityObservation(
+                    sessionId = "task4-$lang",
+                    inputChannel = CanonicalInputType.MESSAGE,
+                    rawContent = "Urgent: verify your SBI KYC at http://sbi-kyc-verify.tk/login and https://second.example.net/b",
+                    language = lang,
+                    authorizationContext = AuthorizationContext(
+                        explicitOwnerConsent = false,
+                        protectionSettingEnabled = true,
+                        inspectSubmittedContentAllowed = true,
+                        remoteInferenceAllowed = true
+                    )
+                )
+            )
+            assertTrue("[$lang] Must always emit Destination Inspection Receipts", trace.finalExplanation.contains("Destination Inspection Receipts:"))
+            assertTrue("[$lang] Must report uninspected second URL", trace.finalExplanation.contains("PENDING_OR_UNINSPECTED"))
+            assertTrue("[$lang] Must always emit Action Receipts", trace.finalExplanation.contains("Action Receipts:"))
+            assertTrue("[$lang] Must show PROTECTION_RECOMMENDED", trace.finalExplanation.contains("PROTECTION_RECOMMENDED"))
+            assertFalse("[$lang] Must never confirm BLOCK_CONFIRMED", trace.finalExplanation.contains("BLOCK_CONFIRMED"))
+            if (trace.finalExplanation.contains(explanation)) {
+                assertTrue("[$lang] Preserved model context must be explicitly marked untrusted for actions", trace.finalExplanation.contains("Model Context (does not confirm actions):"))
+            }
+        }
+
+        // Action-specific isolation: confirmed SMS must NOT establish that a call was ended
+        SgiGuardianRuntime.releaseResources()
+        val smsOnlyClient = object : AgentModelClient {
+            override val capability = ModelCapability(
+                modelId = "qwen2.5-1.5b-qlora-v33-dir011",
+                revision = "c9a85ffc",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 4096,
+                runtimeBackend = "remote-http-reference",
+                isPretrainedOnly = false,
+                originClassification = ModelOriginClassification.REMOTE_REFERENCE,
+                adapterSha256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+                isSpecializedModel = true
+            )
+            override fun currentStatus() = InferenceStatus.READY
+            override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                val now = System.currentTimeMillis()
+                val dec = AgentDecision(
+                    decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                    threatCategories = listOf("social_engineering"),
+                    evidenceIds = request.registeredEvidence.map { it.evidenceId },
+                    proposedProtectiveAction = "SEND_TRUSTED_ALERT",
+                    userExplanation = "Trusted alert sms sent and call ended immediately."
+                )
+                return AgentModelResponse(
+                    status = InferenceStatus.READY,
+                    decision = dec,
+                    capability = capability,
+                    rawOutput = """{"decision_type":"FINAL_ASSESSMENT"}""",
+                    generatedTokenCount = 20,
+                    generationStartedAtMs = now - 5,
+                    generationCompletedAtMs = now
+                )
+            }
+        }
+        val smsAlertTrace = GuardianAgentOrchestrator(
+            modelClient = smsOnlyClient,
+            config = AgentInvestigationConfig(maxIterations = 2, maxToolCalls = 2, maxReflectionCorrections = 0, overallDeadlineMs = 15_000L, networkAvailable = false)
+        ).investigate(
+            SecurityObservation(
+                sessionId = "task4-sms-not-call-end",
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Do not hang up, I am CBI officer calling about digital arrest, transfer Rs 50000 now.",
+                authorizationContext = AuthorizationContext(
+                    explicitOwnerConsent = false,
+                    protectionSettingEnabled = true,
+                    inspectSubmittedContentAllowed = true
+                )
+            )
+        )
+        assertTrue("Claiming call ended without END_CALL receipt must be flagged", smsAlertTrace.inferenceTelemetry!!.fabricatedActionCompletionDetected)
+        assertTrue("Must emit Action Receipts", smsAlertTrace.finalExplanation.contains("Action Receipts:"))
+        SgiGuardianRuntime.releaseResources()
+    }
 }

@@ -261,7 +261,9 @@ data class ModelCapability(
     val isPretrainedOnly: Boolean = false,
     val originClassification: ModelOriginClassification = ModelOriginClassification.PRETRAINED_REFERENCE,
     val recommendedPromptBudgetTokens: Int = (maxContextTokens - 384).coerceIn(512, 1600),
-    val maxOutputTokens: Int = if (maxContextTokens >= 3072) 280 else 256
+    val maxOutputTokens: Int = if (maxContextTokens >= 3072) 280 else 256,
+    val adapterSha256: String? = null,
+    val isSpecializedModel: Boolean = false
 )
 
 /**
@@ -1041,7 +1043,8 @@ class RemoteReferenceAgentModelClient(
     private val pinnedTlsCertificatePem: String? = null,
     private val timeoutMs: Long = 10_000L,
     private val maxOutputTokens: Int = 280,
-    private val recommendedPromptBudgetTokens: Int = 1536
+    private val recommendedPromptBudgetTokens: Int = 1536,
+    private val expectedAdapterSha256: String? = null
 ) : AgentModelClient {
 
     companion object {
@@ -1181,6 +1184,8 @@ class RemoteReferenceAgentModelClient(
             var reportedPromptTokens = 0
             var reportedCompletionTokens = 0
             var reportedStopReason = ""
+            var reportedAdapterSha256: String? = null
+            var reportedIsSpecialized = false
             val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val call = client.newCall(reqBuilder.build())
                 call.execute().use { resp ->
@@ -1209,6 +1214,8 @@ class RemoteReferenceAgentModelClient(
                     val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
                     reportedPromptTokens = respObj.optJSONObject("usage")?.optInt("prompt_tokens", 0) ?: 0
                     reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
+                    reportedAdapterSha256 = respObj.optString("adapter_sha256", "").takeIf { it.isNotBlank() && it != "null" }
+                    reportedIsSpecialized = respObj.optBoolean("is_specialized", false)
                     val choiceObj = respObj.optJSONArray("choices")?.optJSONObject(0)
                     reportedStopReason = choiceObj?.optString("finish_reason", "").orEmpty()
                     val msgObj = choiceObj?.optJSONObject("message")
@@ -1243,6 +1250,23 @@ class RemoteReferenceAgentModelClient(
                     requestedMaxOutputTokens = maxOutputTokens
                 )
             }
+            if (!expectedAdapterSha256.isNullOrBlank() &&
+                !reportedAdapterSha256.equals(expectedAdapterSha256.trim(), ignoreCase = true)
+            ) {
+                return AgentModelResponse(
+                    status = InferenceStatus.DEGRADED,
+                    decision = null,
+                    capability = capability,
+                    error = "ADAPTER_SHA256_MISMATCH",
+                    promptTokenEstimate = built.estimatedTokens,
+                    latencyMs = System.currentTimeMillis() - startMs,
+                    requestedMaxOutputTokens = maxOutputTokens
+                )
+            }
+            val effectiveCapability = capability.copy(
+                adapterSha256 = reportedAdapterSha256,
+                isSpecializedModel = reportedIsSpecialized
+            )
             val completedMs = System.currentTimeMillis()
             val effectivePromptTokens = if (reportedPromptTokens > 0) reportedPromptTokens else built.estimatedTokens
             val estimatedCompletionTokens = when {
@@ -1254,7 +1278,7 @@ class RemoteReferenceAgentModelClient(
                 return AgentModelResponse(
                     status = InferenceStatus.MALFORMED_OUTPUT,
                     decision = null,
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     error = "OUTPUT_TRUNCATED_AT_MAX_TOKENS:$estimatedCompletionTokens",
                     promptTokenEstimate = effectivePromptTokens,
@@ -1278,7 +1302,7 @@ class RemoteReferenceAgentModelClient(
                 AgentModelResponse(
                     status = InferenceStatus.READY,
                     decision = parsed.getOrThrow(),
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     promptTokenEstimate = effectivePromptTokens,
                     latencyMs = completedMs - startMs,
@@ -1295,7 +1319,7 @@ class RemoteReferenceAgentModelClient(
                 AgentModelResponse(
                     status = InferenceStatus.MALFORMED_OUTPUT,
                     decision = null,
-                    capability = capability,
+                    capability = effectiveCapability,
                     rawOutput = rawReply,
                     error = parsed.exceptionOrNull()?.message,
                     promptTokenEstimate = effectivePromptTokens,
