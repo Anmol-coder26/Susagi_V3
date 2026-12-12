@@ -287,7 +287,7 @@ class VoipP1CallIntelligenceTest {
                 while (System.currentTimeMillis() < deadline) {
                     val traces = SgiGuardianRuntime.recentTraces.value
                     val hasTurn = traces.count { it.observation.sessionId == sess } > uIdx
-                    if (hasTurn && vm.uiState.value.sgiExplanation != null) break
+                    if (hasTurn && vm.uiState.value.sgiExplanation != null && vm.uiState.value.transcriptLines.isNotEmpty()) break
                     delay(50)
                 }
             }

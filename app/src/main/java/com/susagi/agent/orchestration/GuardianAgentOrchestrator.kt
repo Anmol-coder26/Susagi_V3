@@ -1202,6 +1202,42 @@ class GuardianAgentOrchestrator(
                             )
                             continue
                         }
+                        val callInvestigationDone = callsExecuted.any {
+                            it.toolId in setOf(
+                                "extract_requested_action",
+                                "retrieve_transcript_evidence",
+                                "retrieve_security_guidance",
+                                "retrieve_related_incidents"
+                            )
+                        }
+                        val decClaimsThreat = dec.proposedProtectiveAction != null ||
+                            dec.threatCategories.any { rawCat ->
+                                val c = rawCat.trim().lowercase(Locale.ROOT)
+                                c.isNotBlank() && !c.startsWith("benign") && !c.startsWith("safe") &&
+                                    !c.startsWith("legitimate") && c !in setOf("none", "unknown", "uncertain")
+                            }
+                        val needsCallTranscriptToolDeferral = observation.inputChannel == CanonicalInputType.CALL_TRANSCRIPT &&
+                            !callInvestigationDone &&
+                            decClaimsThreat &&
+                            observation.rawContent.trim().split(Regex("""\s+""")).count { it.isNotBlank() } >= 6 &&
+                            !com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(observation.rawContent)
+                        if (modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE &&
+                            needsCallTranscriptToolDeferral &&
+                            reflectionRetries < config.maxReflectionCorrections &&
+                            iteration < config.maxIterations
+                        ) {
+                            reflectionRetries++
+                            val safeTxt = com.susagi.agent.contracts.AgentPromptConstructor.sanitizeUntrustedEnvelopeText(observation.rawContent).replace("\"", "'").take(220)
+                            retryFeedback = "Call transcript actions have not been extracted yet. Return CALL_TOOL with tool_id=\"extract_requested_action\" and arguments={\"text\":\"$safeTxt\"} before FINAL_ASSESSMENT (prefer PAUSE_CALL or WARN_USER for call protection)."
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                proposedAction = dec.proposedProtectiveAction,
+                                note = "DEFERRED_FOR_CALL_TOOL_EXTRACTION"
+                            )
+                            continue
+                        }
                         val claimedRisk = ReceiptGroundedExplanationBuilder.inferClaimedRisk(dec)
                         val detail = evidenceRegistry.validateReferencesDetailed(
                             incidentId = incidentId,
