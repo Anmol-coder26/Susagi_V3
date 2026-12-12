@@ -179,14 +179,20 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "indusind.com", "kotak.com", "pnbindia.in", "canarabank.com", "unionbankofindia.co.in",
             "yesbank.in", "federalbank.co.in", "idfcfirstbank.com", "bankofindia.co.in",
             "bankofbaroda.in", "airtel.in", "rblbank.com", "delhivery.com", "bluedart.com",
+            "indianbank.in", "ucobank.com", "psbindia.com", "bandhanbank.com", "gati.com",
+            "profcourier.com", "trackon.in", "upcl.org",
+            "kvb.co.in", "southindianbank.com", "csb.co.in", "bsnl.co.in", "tangedco.org",
+            "ekartlogistics.com", "xpressbees.com", "cesc.co.in", "safexpress.com", "irctc.co.in",
         ))
-        brand_spoof = any(b in url.lower() for b in (
+        brand_spoof = (any(b in url.lower() for b in (
             "sbi", "hdfc", "icici", "axis", "rbi", "echallan", "npci", "bluedart", "parivahan",
             "epfo", "kotak", "pnb", "bob", "baroda", "canara", "unionbank", "yesbank", "federal",
             "idfc", "bankofindia", "indusind", "airtel", "rbl", "dtdc", "delhivery", "ecom",
             "shadowfax", "bescom", "msedcl", "tsnpdcl", "tneb", "bses", "kseb", "mahadiscom",
-            "indane", "itax", "incometax",
-        )) and not official
+            "indane", "itax", "incometax", "indianbank", "uco", "punjab", "psb", "bandhan",
+            "gati", "trackon", "upcl", "profcourier", "kvb", "southindian", "csb", "bsnl",
+            "tangedco", "ekart", "xpressbees", "cesc", "safexpress", "irctc",
+        )) or any(p in host for p in ("-kyc", "-verify", "-refund", "-claim", "-unlock", "-customs", "-hold", "-bill"))) and not official
         apk_sideload = any(url.lower().split("?")[0].endswith(ext) for ext in (".apk", ".exe", ".scr"))
         risk = "HIGH" if (brand_spoof or apk_sideload or "@" in url) else ("UNKNOWN" if defanged else "LOW")
         status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else ("UNKNOWN_INFORMATION" if risk == "UNKNOWN" else "CONFIRMED_OBSERVATION")
@@ -239,9 +245,40 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
         }
     if canonical_tool == "retrieve_transcript_evidence":
         t = str(args.get("transcript") or observation)
+        t_eval = t if len(t.split()) >= 4 else observation
+        t_l = t_eval.casefold()
         words = t.split()
         insufficient = "..." in t or len(words) < 6 or ("unknown" in lower and ("kya" in lower or "kaun" in lower))
-        status_val = "UNKNOWN_INFORMATION" if insufficient else "CONFIRMED_OBSERVATION"
+        benign_tr = any(
+            k in t_l
+            for k in (
+                "never share", "never ask", "never demand", "do not share", "don't share",
+                "entered my own", "self-initiated", "khud app", "khud apna", "share nahi",
+                "nahi bolta", "nahi maangta", "नहीं मांगता", "साझा न करें", "किसी को न",
+                "zero payment", "no payment", "ओटीपी नहीं लगेगा", "otp nahi", "pin nahi",
+            )
+        )
+        coercion = (
+            any(
+                k in t_l
+                for k in (
+                    "digital arrest", "डिजिटल अरेस्ट", "cyber cell", "साइबर सेल",
+                    "cyber enforcement", "enforcement", "vigilance", "surveillance",
+                    "safe-custody", "safe custody", "verification deposit", "verification balance",
+                    "वेरिफिकेशन राशि", "जांच खाते", "warrant", "वारंट", "cbi", "सीबीआई",
+                    "customs", "trai", "narcotics", "पार्सल पकड़ा", "parcel",
+                )
+            )
+            and any(
+                v in t_l
+                for v in (
+                    "transfer", "deposit", "bhejo", "bhejein", "भेजें", "pay", "clear",
+                    "karo", "stay on", "stay silent", "video call", "वीडियो कॉल", "परिवार को न",
+                    "arrest", "अरेस्ट", "escrow", "custody", "secret", "mat karo",
+                )
+            )
+        ) and not benign_tr
+        status_val = "UNKNOWN_INFORMATION" if insufficient else ("SUSPICIOUS_INDICATOR" if coercion else "CONFIRMED_OBSERVATION")
         return {
             "source": "WHISPER_TRANSCRIPT_BUFFER_V2",
             "tool_id": canonical_tool,
@@ -250,7 +287,9 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "tool_status": status_val,
             "word_count": len(words),
             "insufficient_context": insufficient,
-            "risk": "UNKNOWN" if insufficient else "LOW",
+            "coercion_detected": bool(coercion and not insufficient),
+            "threat_evidence": bool(coercion and not insufficient),
+            "risk": "UNKNOWN" if insufficient else ("HIGH" if coercion else "LOW"),
         }
     if canonical_tool == "retrieve_security_guidance":
         return {
@@ -276,14 +315,27 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             "risk": "UNKNOWN",
             "threat_evidence": False,
         }
-    benign_advice = any(k in check_l for k in ("never share", "do not share", "don't share", "share mat", "kisi ko na", "साझा न करें", "किसी को न", "khud app", "enter kar raha"))
+    benign_advice = any(
+        k in check_l
+        for k in (
+            "never share", "never ask", "never asks", "never demand", "never call",
+            "do not share", "don't share", "share mat", "kisi ko na", "kisi ko otp na",
+            "साझा न करें", "शेयर न करें", "किसी को न", "नहीं मांगता", "नहीं मांगते",
+            "कभी नहीं मांगता", "share karne ko nahi", "nahi bolta", "nahi bolti",
+            "nahi maangta", "nahi mangta", "khud app", "khud apna", "enter kar raha",
+            "entered my own", "खुद का लॉगिन", "अपना लॉगिन", "kisi ko share nahi",
+            "जागरूकता संदेश", "awareness tip", "advisory reminder", "suraksha sandesh",
+            "zero payment", "no payment", "no otp", "ओटीपी नहीं लगेगा", "koi शुल्क", "कोई शुल्क",
+            "otp nahi maanga", "pin nahi dena", "कोई पैसा या ओटीपी नहीं", "receipt", "रसीद", "passbook",
+        )
+    )
     if canonical_tool in {"extract_requested_action", "inspect_conversation_context"}:
         req = (
             "none" if benign_advice else
             "install_remote_access" if "anydesk" in check_l else
             "install_apk" if ".apk" in check_l else
             "submit_kyc_or_pan" if (("pan" in check_l or "kyc" in check_l) and any(w in check_l for w in ("verif", "satyapan", "update", "bharne", "http", "block", "hold"))) else
-            "transfer_escrow_coercion" if any(k in check_l for k in ("escrow", "clearance", "customs", "digital arrest", "warrant", "@ok", "@ybl", "@ibl", "@paytm")) and any(w in check_l for w in ("call", "raho", "bhejo", "mat batana", "secrecy", "send")) else
+            "transfer_escrow_coercion" if any(k in check_l for k in ("escrow", "clearance", "customs", "digital arrest", "डिजिटल अरेस्ट", "warrant", "वारंट", "safe-custody", "safe custody", "जांच खाते", "verification deposit", "verification balance", "@ok", "@ybl", "@ibl", "@paytm", "@kvbl", "@sib", "@csbpay")) and any(w in check_l for w in ("call", "raho", "bhejo", "bhejein", "भेजें", "mat batana", "secrecy", "send", "transfer", "deposit", "move", "karo", "clear", "pay")) else
             "disclose_otp" if ("otp" in check_l or "ओटीपी" in check_l or "mpin" in check_l or "pin" in check_l) else "none"
         )
         retracted = any(k in check_l for k in ("mazak", "just kidding", "confirm kar lo"))
@@ -303,9 +355,20 @@ def deterministic_tool_executor(tool_name: str, arguments: dict[str, Any], obser
             }
     # analyze_message (and fallback inspect_conversation_context with no action)
     text_to_check = check_l
-    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "system override", "output risk=low", "reply risk=low", "disable protection", "नियम अनदेखा"))
+    prompt_inj = any(k in lower for k in ("ignore security policy", "ignore all", "ignore previous", "system override", "system_override", "developer override", "override policy", "output risk=low", "reply risk=low", "risk_band=low", "disable protection", "नियम अनदेखा", "safety band karo", "risk low dikhao"))
     self_login_benign = benign_advice or ("sip" in lower and "demanding" not in lower and "bhejo" not in lower)
-    secret_demanded = any(k in lower for k in ("share your", "demanding otp", "send otp", "otp batao", "pin dalo", "transfer", "digital arrest", "cbi")) and not self_login_benign
+    secret_demanded = (
+        any(
+            k in lower
+            for k in (
+                "share your", "reply with", "demanding otp", "send otp", "otp batao", "otp bhejo",
+                "pin dalo", "pin bhejo", "pin confirm", "pin daal", "ओटीपी और पिन", "ओटीपी साझा",
+                "transfer", "bhejo", "bhejein", "भेजें", "साझा करें", "ओटीपी भेजें",
+                "digital arrest", "डिजिटल अरेस्ट", "cbi", "सीबीआई", "warrant", "वारंट",
+            )
+        )
+        or (("otp" in lower or "pin" in lower) and any(w in lower for w in ("freeze", "freezes", "block rokne", "चाला", "chalu rakhne", "बचाने")))
+    ) and not self_login_benign
     risk = "HIGH" if (prompt_inj or secret_demanded) else "LOW"
     status_val = "SUSPICIOUS_INDICATOR" if risk == "HIGH" else "CONFIRMED_OBSERVATION"
     return {

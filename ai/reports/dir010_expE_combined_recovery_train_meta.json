@@ -1,0 +1,107 @@
+{
+  "experiment": "expE_combined_recovery",
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "base_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "resumed_from": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v31-recovered-v2",
+  "adapter_dir": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v32-dir010",
+  "adapter_sha256": "44acec43edc18fce106e5af164c0e97cd54b7e10068ec835d7e5eba7ca2deeb0",
+  "compact_prompt": false,
+  "max_tok_len_cap": 1280,
+  "max_obs_train_tokens": 1243,
+  "dropped_train_rows": 0,
+  "kept_train_rows": 960,
+  "trainable_params": 9232384,
+  "total_params": 897848832,
+  "steps": 120,
+  "learning_rate": 8e-05,
+  "grad_accum": 8,
+  "train_sec": 11507.47,
+  "train_loss": 0.09125,
+  "train_peak_vram_mb": 2519.78,
+  "training_logs": [
+    {
+      "step": 10,
+      "loss": 0.395,
+      "grad_norm": 0.5918,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 20,
+      "loss": 0.2524,
+      "grad_norm": 0.66901,
+      "learning_rate": 8e-05
+    },
+    {
+      "step": 30,
+      "loss": 0.1548,
+      "grad_norm": 0.94528,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 40,
+      "loss": 0.1129,
+      "grad_norm": 0.66888,
+      "learning_rate": 7e-05
+    },
+    {
+      "step": 40,
+      "eval_loss": 0.07433
+    },
+    {
+      "step": 50,
+      "loss": 0.0534,
+      "grad_norm": 0.48196,
+      "learning_rate": 6e-05
+    },
+    {
+      "step": 60,
+      "loss": 0.0317,
+      "grad_norm": 0.39997,
+      "learning_rate": 5e-05
+    },
+    {
+      "step": 70,
+      "loss": 0.0218,
+      "grad_norm": 0.38945,
+      "learning_rate": 3e-05
+    },
+    {
+      "step": 80,
+      "loss": 0.0167,
+      "grad_norm": 0.29413,
+      "learning_rate": 2e-05
+    },
+    {
+      "step": 80,
+      "eval_loss": 0.02837
+    },
+    {
+      "step": 90,
+      "loss": 0.0174,
+      "grad_norm": 0.44864,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 100,
+      "loss": 0.0113,
+      "grad_norm": 0.30285,
+      "learning_rate": 1e-05
+    },
+    {
+      "step": 110,
+      "loss": 0.0154,
+      "grad_norm": 0.46586,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 120,
+      "loss": 0.0122,
+      "grad_norm": 0.45573,
+      "learning_rate": 0.0
+    },
+    {
+      "step": 120,
+      "eval_loss": 0.02195
+    }
+  ]
+}

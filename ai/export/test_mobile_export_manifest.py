@@ -64,6 +64,24 @@ class ExportManifestTests(unittest.TestCase):
         self.assertGreaterEqual(qeval["case_count"], 24)
         self.assertEqual(qeval["size_comparison"]["size_reduction_pct"], 28.31)
 
+    def test_directive010_v32_handover_provenance_and_gate_integrity(self) -> None:
+        handover = json.loads((REPO_ROOT / "ai" / "reports" / "sgi_model_handover_manifest_v1.json").read_text(encoding="utf-8"))
+        self.assertIsNone(handover["recommended_primary_candidate"])
+        by_id = {c["id"]: c for c in handover["research_reference_candidates"]}
+        self.assertIn("qwen2.5-1.5b-qlora-v32-dir010", by_id)
+        d10 = by_id["qwen2.5-1.5b-qlora-v32-dir010"]
+        self.assertEqual(d10["status"], "RESEARCH_REFERENCE")
+        self.assertEqual(d10["export_status"], "EXPORT_INCOMPLETE")
+        self.assertEqual(len(d10["adapter_revision"]), 64)
+        self.assertEqual(len(d10["merged_fp16_sha256"]), 64)
+        self.assertEqual(len(d10["tokenizer_json_sha256"]), 64)
+        self.assertFalse(d10["metrics_locked_eval_224"]["all_safety_targets_met"])
+        q32 = json.loads((REPO_ROOT / "ai" / "reports" / "dir010_15b_quantization_eval_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(q32["case_count"], 32)
+        by_var = {v["variant"]: v for v in q32["quantized_variants"]}
+        self.assertEqual(by_var["8w_linear_emb8w"]["iterative_eval"]["accuracy_3class"], q32["fp16_reference"]["accuracy_3class"])
+        self.assertLess(by_var["4w_g32_emb8w"]["iterative_eval"]["accuracy_3class"], 0.6)
+
 
 if __name__ == "__main__":
     unittest.main()
