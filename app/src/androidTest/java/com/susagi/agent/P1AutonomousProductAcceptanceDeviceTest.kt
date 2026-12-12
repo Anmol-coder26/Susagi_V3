@@ -331,31 +331,67 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             val unseenAssistantObs = "Urgent Enforcement notice: verify PAN at https://ecell-verify-demo.example.top/pan now or face arrest."
             val initialTraceCount = SgiGuardianRuntime.recentTraces.value.size
             var uiSubmitted = false
-            val uiSetupDeadline = System.currentTimeMillis() + 12_000L
+            var lastUiDiag = "unstarted"
+            val uiSetupDeadline = System.currentTimeMillis() + 18_000L
             while (System.currentTimeMillis() < uiSetupDeadline) {
                 val root = instrumentation.uiAutomation.rootInActiveWindow
-                val editNode = findFirstNode(root) { it.isEditable }
+                val editNode = findFirstNode(root) {
+                    it.isEditable || it.className?.toString()?.contains("EditText") == true
+                }
                 if (editNode != null) {
-                    editNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     editNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val okText = editNode.performAction(
+                    var okText = editNode.performAction(
                         AccessibilityNodeInfo.ACTION_SET_TEXT,
                         Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, unseenAssistantObs) }
                     )
-                    delay(400)
+                    if (!okText) {
+                        editNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        delay(350)
+                        val editFresh = findFirstNode(instrumentation.uiAutomation.rootInActiveWindow) {
+                            it.isEditable || it.className?.toString()?.contains("EditText") == true
+                        }
+                        okText = editFresh?.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_TEXT,
+                            Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, unseenAssistantObs) }
+                        ) == true
+                    }
+                    delay(500)
                     val refreshedRoot = instrumentation.uiAutomation.rootInActiveWindow
                     val sendNode = findFirstNode(refreshedRoot) {
-                        it.contentDescription?.toString()?.equals("Send", ignoreCase = true) == true ||
+                        it.contentDescription?.toString()?.contains("Send", ignoreCase = true) == true ||
                             it.text?.toString()?.equals("Send", ignoreCase = true) == true
                     }
-                    if (okText && sendNode != null && clickClickableAncestorOrSelf(sendNode)) {
+                    var clickOk = if (okText && sendNode != null) clickClickableAncestorOrSelf(sendNode) else false
+                    if (!clickOk && okText && sendNode != null) {
+                        val rect = android.graphics.Rect()
+                        sendNode.getBoundsInScreen(rect)
+                        if (rect.width() > 0 && rect.height() > 0) {
+                            val downTime = android.os.SystemClock.uptimeMillis()
+                            val downEv = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, rect.centerX().toFloat(), rect.centerY().toFloat(), 0)
+                            val upEv = android.view.MotionEvent.obtain(downTime, downTime + 40L, android.view.MotionEvent.ACTION_UP, rect.centerX().toFloat(), rect.centerY().toFloat(), 0)
+                            clickOk = instrumentation.uiAutomation.injectInputEvent(downEv, true) &&
+                                instrumentation.uiAutomation.injectInputEvent(upEv, true)
+                            downEv.recycle()
+                            upEv.recycle()
+                        }
+                    }
+                    lastUiDiag = "editFound=true okText=$okText sendFound=${sendNode != null} sendEnabled=${sendNode?.isEnabled} clickOk=$clickOk"
+                    if (okText && sendNode != null && clickOk) {
                         uiSubmitted = true
                         break
                     }
+                } else {
+                    lastUiDiag = "editFound=false"
                 }
                 delay(400)
             }
-            assertTrue("Must enter unseen observation and click Send button via real Assistant UI (tree='${uiScreenTextBlob().take(300)}')", uiSubmitted)
+            if (!uiSubmitted) {
+                captureScreenshot(ctx, "01_assistant_genuine_qwen_ui.png")
+            }
+            assertTrue(
+                "Must enter unseen observation and click Send button via real Assistant UI ($lastUiDiag, tail='${uiScreenTextBlob().takeLast(350)}')",
+                uiSubmitted
+            )
 
             val asstDeadline = System.currentTimeMillis() + 300_000L
             var assistantTrace: com.susagi.agent.orchestration.AgentExecutionTrace? = null
