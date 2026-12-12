@@ -219,9 +219,12 @@ jobs:
           [ "$BOOTED" -eq 1 ] || { echo "::error::EMULATOR_BOOT_TIMEOUT"; exit 1; }
 
           timeout 15 adb shell input keyevent 82 2>/dev/null || true
+          timeout 15 adb shell wm dismiss-keyguard 2>/dev/null || true
+          timeout 15 adb shell settings put global hide_error_dialogs 1 2>/dev/null || true
           timeout 15 adb shell settings put global window_animation_scale 0.0 2>/dev/null || true
           timeout 15 adb shell settings put global transition_animation_scale 0.0 2>/dev/null || true
           timeout 15 adb shell settings put global animator_duration_scale 0.0 2>/dev/null || true
+          timeout 15 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS 2>/dev/null || true
 
           # Wait for all 3 host services
           for i in $(seq 1 180); do

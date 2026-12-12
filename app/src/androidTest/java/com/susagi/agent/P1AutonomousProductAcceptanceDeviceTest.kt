@@ -122,6 +122,22 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
         return texts.joinToString(" | ")
     }
 
+    private fun dismissSystemDialogsIfPresent(expectedPackage: String) {
+        val root = runCatching { instrumentation.uiAutomation.rootInActiveWindow }.getOrNull() ?: return
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg == expectedPackage) return
+        val texts = mutableListOf<String>()
+        collectUiTexts(root, texts)
+        val joined = texts.joinToString(" | ")
+        if (pkg == "android" || pkg == "com.android.systemui" || "isn't responding" in joined || "Close app" in joined) {
+            val btn = findFirstNode(root) { n ->
+                val t = n.text?.toString()?.trim()
+                t.equals("Close app", ignoreCase = true) || t.equals("Wait", ignoreCase = true) || t.equals("OK", ignoreCase = true)
+            }
+            clickClickableAncestorOrSelf(btn)
+        }
+    }
+
     private fun readWavPcm16(wavFile: File): ByteArray {
         val raw = wavFile.readBytes()
         if (raw.size > 44 && raw[0] == 'R'.code.toByte() && raw[1] == 'I'.code.toByte() && raw[8] == 'W'.code.toByte()) {
@@ -334,7 +350,19 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             var lastUiDiag = "unstarted"
             val uiSetupDeadline = System.currentTimeMillis() + 18_000L
             while (System.currentTimeMillis() < uiSetupDeadline) {
+                dismissSystemDialogsIfPresent(ctx.packageName)
                 val root = instrumentation.uiAutomation.rootInActiveWindow
+                if (root != null && root.packageName?.toString() != ctx.packageName) {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(ctx, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
+                    }
+                    delay(500)
+                    continue
+                }
                 val editNode = findFirstNode(root) {
                     it.isEditable || it.className?.toString()?.contains("EditText") == true
                 }
@@ -451,6 +479,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             val immediateDeadlineA = System.currentTimeMillis() + 45_000L
             var voipUiEarlyA = ""
             while (System.currentTimeMillis() < immediateDeadlineA) {
+                dismissSystemDialogsIfPresent(ctx.packageName)
                 voipUiEarlyA = uiScreenTextBlob()
                 if (voipActA!!.viewModel.uiState.value.transcriptLines.isNotEmpty() &&
                     "GUARDIAN CALL INTELLIGENCE" in voipUiEarlyA
@@ -490,6 +519,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             captureScreenshot(ctx, "03_voip_conv_a_qwen_assessment_ui.png")
 
             // Click the real rendered "Pause Call" button via Accessibility UIAutomation
+            dismissSystemDialogsIfPresent(ctx.packageName)
             val pauseBtnNode = findFirstNode(instrumentation.uiAutomation.rootInActiveWindow) {
                 it.text?.toString()?.equals("Pause Call", ignoreCase = true) == true
             }
