@@ -382,7 +382,7 @@ class SgiMemorySystem(
     }
 
     private fun redactSensitive(text: String): String =
-        text.replace(Regex("""\b\d{4,8}\b"""), "[CODE_REDACTED]")
+        text.replace(Regex("""(?<!SGI-)\b\d{4,8}\b"""), "[CODE_REDACTED]")
             .replace(Regex("""(?:\+?91[- ]?)?[6-9]\d{9}"""), "[PHONE_REDACTED]")
             .replace(Regex("""\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\b"""), "[VPA_REDACTED]")
 

@@ -442,7 +442,7 @@ class SgiDirective26FunctionalAcceptanceMatrixTest {
 
     @Test
     fun scenario16_endCallSessionDoesNotInvalidateUnrelatedInvestigations() = runBlocking {
-        SgiGuardianRuntime.releaseResources()
+        SgiGuardianRuntime.releaseResourcesAndAwait()
         SgiGuardianRuntime.restoreOwnerConsentDefaultsForTestOrSettings()
         SgiGuardianRuntime.getOrchestrator(null)
 

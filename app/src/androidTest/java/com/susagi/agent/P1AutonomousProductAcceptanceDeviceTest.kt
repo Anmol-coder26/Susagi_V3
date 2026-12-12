@@ -319,6 +319,8 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
             // =========================================================================
             // 3. REAL ASSISTANT UI INTERACTION (ENTER TEXT + CLICK SEND -> GENUINE QWEN -> VISIBLE ASSESSMENT)
             // =========================================================================
+            com.guardian.app.SessionManager.saveSession(ctx, "P1 Guardian User", "p1@guardian.defense")
+            com.guardian.app.SessionManager.setOnboardingComplete(ctx, true)
             SgiGuardianRuntime.setAssistantAutoOpenForUi(true)
             mainAct = instrumentation.startActivitySync(
                 Intent(ctx, MainActivity::class.java).apply {
@@ -334,6 +336,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 val root = instrumentation.uiAutomation.rootInActiveWindow
                 val editNode = findFirstNode(root) { it.isEditable }
                 if (editNode != null) {
+                    editNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     editNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                     val okText = editNode.performAction(
                         AccessibilityNodeInfo.ACTION_SET_TEXT,

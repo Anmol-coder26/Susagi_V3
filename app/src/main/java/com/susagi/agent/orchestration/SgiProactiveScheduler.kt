@@ -146,6 +146,7 @@ class SgiProactiveScheduler(
 
     private var workerScope: CoroutineScope? = null
     private var workerJob: Job? = null
+    private var lastLaunchedWorkerJob: Job? = null
     private var wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
@@ -285,17 +286,21 @@ class SgiProactiveScheduler(
     ) {
         val localSignal = Channel<Unit>(Channel.CONFLATED)
         synchronized(lock) {
+            val prev = lastLaunchedWorkerJob
             workerJob?.cancel()
             wakeSignal = localSignal
             workerScope = scope
             onTraceCompleted = onCompleted
-            workerJob = scope.launch {
+            val newJob = scope.launch {
+                prev?.let { runCatching { it.cancelAndJoin() } }
                 while (isActive) {
                     val nextTask = pollNextExecutableOrWait(localSignal)
                     if (nextTask == null) continue
                     executeTask(orchestrator, nextTask)
                 }
             }
+            workerJob = newJob
+            lastLaunchedWorkerJob = newJob
         }
         localSignal.trySend(Unit)
     }
@@ -454,8 +459,9 @@ class SgiProactiveScheduler(
 
     suspend fun stopWorkerAndAwait() {
         val jobToJoin = synchronized(lock) {
-            val prev = workerJob
+            val prev = workerJob ?: lastLaunchedWorkerJob
             workerJob = null
+            lastLaunchedWorkerJob = null
             while (queue.isNotEmpty()) {
                 val leftover = queue.removeAt(0)
                 markTerminalLocked(leftover.copy(status = ScheduledTaskStatus.CANCELLED), null)
