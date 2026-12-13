@@ -560,11 +560,12 @@ jobs:
             sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
             echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
             sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
-            echo "disk.dataPartition.size=6144m" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
+            echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
             rm -f "$ANDROID_AVD_HOME/susagi_d014_api34.avd/"userdata-qemu.img* "$ANDROID_AVD_HOME/susagi_d014_api34.avd/"cache.img*
           } > build_evidence/d014_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
+          rm -rf ~/.cache/huggingface ~/.cache/pip ~/.cache/torch || true
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory 3584 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -606,7 +607,9 @@ jobs:
           adb push build_evidence/d014_native/. /data/local/tmp/d014_native/
           adb shell run-as com.susagi.guardian2 mkdir -p files/d014_native files/d014_audio
           adb shell run-as com.susagi.guardian2 cp -r /data/local/tmp/d014_native/. files/d014_native/
+          adb shell rm -rf /data/local/tmp/d014_native
           adb shell "run-as com.susagi.guardian2 tee files/d014_audio/d014_conv_a_scam.wav >/dev/null" < build_evidence/audio/d014_conv_a_scam.wav
+          { echo "=== HOST DF ==="; df -h .; echo "=== MODEL SIZES ==="; ls -lh build_evidence/d014_native/; echo "=== GUEST DF ==="; adb shell df -h /data /sdcard; } > build_evidence/d014_disk.log 2>&1 || true
 
           python3 - <<'PY'
           import json, os

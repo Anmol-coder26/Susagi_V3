@@ -541,6 +541,14 @@ fun VoipCallScreen(
                                 Text("Dismiss", fontSize = 11.sp, color = GxTextMid)
                             }
                         }
+                        uiState.sgiActionReceipt?.let { rec ->
+                            Text(
+                                text = "Action Receipt: $rec",
+                                color = GxSafe,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         uiState.immediateDeterministicWarning?.let { det ->
                             Text(
                                 text = "Immediate Warning (${uiState.firstWarningLatencyMs ?: 0}ms): $det",
@@ -592,15 +600,6 @@ fun VoipCallScreen(
                             ) {
                                 Text("End Call", fontSize = 11.sp, color = GxDanger)
                             }
-                        }
-                        uiState.sgiActionReceipt?.let { rec ->
-                            Text(
-                                text = "Action Receipt: $rec",
-                                color = GxSafe,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2
-                            )
                         }
                         uiState.sgiExplanation?.let { exp ->
                             Text(

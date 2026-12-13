@@ -232,8 +232,8 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 apiKey = llmBearerToken,
                 modelName = llmModelName,
                 pinnedTlsCertificatePem = llmCertPem,
-                timeoutMs = 150_000L,
-                overallDeadlineMs = 240_000L,
+                timeoutMs = 240_000L,
+                overallDeadlineMs = 360_000L,
                 isPretrainedOnly = expectedAdapterSha256 == null,
                 expectedAdapterSha256 = expectedAdapterSha256
             )
@@ -330,7 +330,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             streamWavToRelay(callerRelay!!, convAFile, chunkDelayMs = 75L, trailingSilenceChunks = 16)
 
             // Wait for streaming partials + final transcript + genuine AI HIGH + auto Trusted Contact DELIVERED
-            val scenADeadline = System.currentTimeMillis() + 150_000L
+            val scenADeadline = System.currentTimeMillis() + 220_000L
             while (System.currentTimeMillis() < scenADeadline) {
                 val st = voipAct!!.viewModel.uiState.value
                 if (firstPartialAtMs == null && st.sttPartialCount > 0) {

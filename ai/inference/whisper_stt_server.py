@@ -279,7 +279,7 @@ def build_app(
                 await asyncio.sleep(0.35)
                 if ws.closed:
                     break
-                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 0.85:
+                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 1.35:
                     await flush_utterance(reason="idle_silence_timeout")
 
         watcher_task = asyncio.create_task(idle_watcher())
