@@ -899,6 +899,12 @@ class VoipCallViewModel @JvmOverloads constructor(
     fun feedControlledAudioPcm(isLocal: Boolean, pcmBytes: ByteArray, sampleRate: Int = 16000) {
         if (callAudioStartMs == 0L) callAudioStartMs = System.currentTimeMillis()
         manager.currentPipelineCoordinator()?.feedVirtualAudioPcm(isLocal, pcmBytes, sampleRate)
+        if (pcmBytes.isNotEmpty()) {
+            _uiState.update { cur ->
+                if (isLocal) cur.copy(localPcmFramesTx = cur.localPcmFramesTx + 1L, mediaVerified = true)
+                else cur.copy(remotePcmFramesRx = cur.remotePcmFramesRx + 1L, mediaVerified = true)
+            }
+        }
     }
 
     fun dismissSgiWarning() {

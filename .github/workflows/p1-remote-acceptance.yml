@@ -204,7 +204,7 @@ jobs:
             rm -f "$ANDROID_AVD_HOME/susagi_p1_api34.avd/"userdata-qemu.img* "$ANDROID_AVD_HOME/susagi_p1_api34.avd/"cache.img*
           } > build_evidence/emulator_setup.log 2>&1
 
-          emulator -avd susagi_p1_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/emulator_boot.log 2>&1 &
+          emulator -avd susagi_p1_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 6144 -partition-size 6144 > build_evidence/emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -355,7 +355,7 @@ jobs:
               raw = open("build_evidence/raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiP1Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiP1Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "Fatal signal", "Abort message", "F/libc", "F/DEBUG", "tombstone", "lowmemorykiller", "OutOfMemory", "Killing", "com.susagi.guardian2", "ExecuTorch", "Whisper", "Llama", "ANR in", "TestRunner"))]
               open("build_evidence/logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/raw_logcat.txt")
 
@@ -411,7 +411,7 @@ jobs:
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
                   if fname == "logcat_sanitized.txt":
                       lines = txt.splitlines()
-                      idx = next((i for i, l in enumerate(lines) if "FATAL EXCEPTION" in l), -1)
+                      idx = next((i for i, l in enumerate(lines) if any(k in l for k in ("FATAL EXCEPTION", "Fatal signal", "Abort message", "OutOfMemory", "lowmemorykiller", "Killing"))), -1)
                       if idx >= 0:
                           print(f"::notice::P1_FATAL_BLOCK " + " | ".join(lines[max(0, idx - 2):idx + 25])[:2800])
                   tail = txt[-2800:].replace("\n", " | ")
@@ -565,7 +565,7 @@ jobs:
           } > build_evidence/d014_emulator_setup.log 2>&1
 
           rm -rf ~/.cache/huggingface ~/.cache/pip ~/.cache/torch || true
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory 3584 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory 6144 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -656,7 +656,7 @@ jobs:
               raw = open("build_evidence/d014_raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD014Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD014Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "Fatal signal", "Abort message", "F/libc", "F/DEBUG", "tombstone", "lowmemorykiller", "OutOfMemory", "Killing", "com.susagi.guardian2", "ExecuTorch", "Whisper", "Llama", "ANR in", "TestRunner"))]
               open("build_evidence/d014_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/d014_raw_logcat.txt")
           inst = open("build_evidence/d014_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d014_instrument.log") else ""
@@ -682,7 +682,7 @@ jobs:
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
                   if fname == "d014_logcat_sanitized.txt":
                       lines = txt.splitlines()
-                      idx = next((i for i, l in enumerate(lines) if "FATAL EXCEPTION" in l), -1)
+                      idx = next((i for i, l in enumerate(lines) if any(k in l for k in ("FATAL EXCEPTION", "Fatal signal", "Abort message", "OutOfMemory", "lowmemorykiller", "Killing"))), -1)
                       if idx >= 0:
                           print(f"::notice::D014_FATAL_BLOCK " + " | ".join(lines[max(0, idx - 2):idx + 25])[:2800])
                   tail = txt[-2800:].replace("\n", " | ")
@@ -895,7 +895,7 @@ jobs:
             rm -f "$ANDROID_AVD_HOME/susagi_d015_api34.avd/"userdata-qemu.img* "$ANDROID_AVD_HOME/susagi_d015_api34.avd/"cache.img*
           } > build_evidence/d015_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/d015_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 6144 -partition-size 6144 > build_evidence/d015_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -999,7 +999,7 @@ jobs:
               raw = open("build_evidence/d015_raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD015Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD015Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "Fatal signal", "Abort message", "F/libc", "F/DEBUG", "tombstone", "lowmemorykiller", "OutOfMemory", "Killing", "com.susagi.guardian2", "ExecuTorch", "Whisper", "Llama", "ANR in", "TestRunner"))]
               open("build_evidence/d015_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/d015_raw_logcat.txt")
           inst = open("build_evidence/d015_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d015_instrument.log") else ""
@@ -1029,7 +1029,7 @@ jobs:
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
                   if fname == "d015_logcat_sanitized.txt":
                       lines = txt.splitlines()
-                      idx = next((i for i, l in enumerate(lines) if "FATAL EXCEPTION" in l), -1)
+                      idx = next((i for i, l in enumerate(lines) if any(k in l for k in ("FATAL EXCEPTION", "Fatal signal", "Abort message", "OutOfMemory", "lowmemorykiller", "Killing"))), -1)
                       if idx >= 0:
                           print(f"::notice::D015_FATAL_BLOCK " + " | ".join(lines[max(0, idx - 2):idx + 25])[:2800])
                   tail = txt[-2800:].replace("\n", " | ")
