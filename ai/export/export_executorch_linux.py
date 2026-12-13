@@ -132,16 +132,28 @@ def main() -> None:
 
             tok = AutoTokenizer.from_pretrained(model_arg)
             fwd = prog.load_method("forward")
-            turn1 = tok.apply_chat_template(
+            raw_turn1 = tok.apply_chat_template(
                 [{"role": "user", "content": "Verify https://sbi-kyc.example.net"}],
                 tokenize=True,
                 add_generation_prompt=True,
-            )[:16]
+            )
+            if isinstance(raw_turn1, dict) or hasattr(raw_turn1, "get"):
+                ids1 = raw_turn1.get("input_ids") or []
+            elif hasattr(raw_turn1, "input_ids"):
+                ids1 = raw_turn1.input_ids
+            else:
+                ids1 = raw_turn1
+            if ids1 and isinstance(ids1[0], (list, tuple)):
+                ids1 = ids1[0]
+            turn1 = [int(x) for x in list(ids1)[:16]]
             pos1 = torch.arange(len(turn1), dtype=torch.long)
             out1 = fwd.execute([torch.tensor([turn1], dtype=torch.long), pos1])
             next_tok1 = int(out1[0][:, -1, :].argmax(dim=-1).item()) if out1 else -1
 
-            turn2_cont = [tok.eos_token_id or next_tok1] + tok.encode("TOOL_RESPONSE: SUSPICIOUS_INDICATOR")[:12]
+            raw_cont = tok.encode("TOOL_RESPONSE: SUSPICIOUS_INDICATOR")
+            if isinstance(raw_cont, dict) or hasattr(raw_cont, "get"):
+                raw_cont = raw_cont.get("input_ids") or []
+            turn2_cont = [int(tok.eos_token_id or next_tok1)] + [int(x) for x in list(raw_cont)[:12]]
             pos2 = torch.arange(len(turn1), len(turn1) + len(turn2_cont), dtype=torch.long)
             out2 = fwd.execute([torch.tensor([turn2_cont], dtype=torch.long), pos2])
             next_tok2 = int(out2[0][:, -1, :].argmax(dim=-1).item()) if out2 else -1
@@ -156,6 +168,7 @@ def main() -> None:
                 "turn2_next_token": tok.decode([next_tok2]) if next_tok2 >= 0 else None,
             }
         except Exception as probe_exc:
+            print(f"[export_executorch_linux] multiturn_probe failed: {type(probe_exc).__name__}: {probe_exc}", flush=True)
             multiturn_probe = {"executed": False, "error": f"{type(probe_exc).__name__}: {probe_exc}"}
 
     tok_file = out_dir / "tokenizer.json"

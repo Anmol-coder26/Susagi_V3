@@ -145,6 +145,12 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     private val _uiState = MutableStateFlow(VoipUiState())
     val uiState: StateFlow<VoipUiState> = _uiState.asStateFlow()
+    @Volatile private var callAudioStartMs: Long = 0L
+    @Volatile private var lastRenderedSgiDigest: String = ""
+    @Volatile private var devRelayClient: DevRelayAudioClient? = null
+    @Volatile private var devRelayChannelName: String = ""
+    @Volatile private var devRelayRemoteSubscribed: Boolean = true
+    private val partialLinesBySpeaker = java.util.concurrent.ConcurrentHashMap<Speaker, TranscriptLine>()
 
     fun setPeerInfo(number: String) {
         if (number.isNotBlank()) {
@@ -752,13 +758,6 @@ class VoipCallViewModel @JvmOverloads constructor(
             }
         }
     }
-
-    @Volatile private var callAudioStartMs: Long = 0L
-    @Volatile private var lastRenderedSgiDigest: String = ""
-    @Volatile private var devRelayClient: DevRelayAudioClient? = null
-    @Volatile private var devRelayChannelName: String = ""
-    @Volatile private var devRelayRemoteSubscribed: Boolean = true
-    private val partialLinesBySpeaker = java.util.concurrent.ConcurrentHashMap<Speaker, TranscriptLine>()
 
     private inner class DevRelayRtcMediaBackend : com.susagi.rtc.RtcSdkMediaBackend {
         override fun currentLocalMuted(): Boolean = _uiState.value.isMuted
