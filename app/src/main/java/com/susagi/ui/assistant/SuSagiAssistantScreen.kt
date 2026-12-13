@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -358,6 +360,7 @@ fun SuSagiAssistantScreen(
     var refRequireV33Adapter by remember { mutableStateOf(false) }
     var refExpectedAdapterShaInput by remember { mutableStateOf(com.susagi.agent.orchestration.SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256) }
     var refConsentChecked by remember { mutableStateOf(false) }
+    var refHealthBanner by remember { mutableStateOf<String?>(null) }
     val renderedIncidentIds = remember { mutableSetOf<String>() }
 
     LaunchedEffect(recentRuntimeTraces) {
@@ -884,7 +887,12 @@ fun SuSagiAssistantScreen(
                 onDismissRequest = { showReferenceServerDialog = false },
                 title = { Text("Hosted Research Reference Runtime (TLS)", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
                         Text(
                             "Connect an authenticated HTTPS reference server (e.g. Qwen2.5-1.5B-Instruct). " +
                                 "Explicitly runs in Research Mode with sensitive auto-actions disabled; never classified as on-device AI.",
@@ -896,35 +904,36 @@ fun SuSagiAssistantScreen(
                             onValueChange = { refEndpointInput = it },
                             label = { Text("HTTPS Endpoint URL", fontSize = 12.sp) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Endpoint URL Input" }
                         )
                         OutlinedTextField(
                             value = refHostInput,
                             onValueChange = { refHostInput = it },
                             label = { Text("Approved Hostname (auto if blank)", fontSize = 12.sp) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Approved Host Input" }
                         )
                         OutlinedTextField(
                             value = refModelIdInput,
                             onValueChange = { refModelIdInput = it },
                             label = { Text("Model ID", fontSize = 12.sp) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Model ID Input" }
                         )
                         OutlinedTextField(
                             value = refTokenInput,
                             onValueChange = { refTokenInput = it },
                             label = { Text("Bearer Token (Session Only)", fontSize = 12.sp) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Bearer Token Input" }
                         )
                         OutlinedTextField(
                             value = refPinnedCertInput,
                             onValueChange = { refPinnedCertInput = it },
                             label = { Text("Pinned X.509 Cert PEM (Optional)", fontSize = 12.sp) },
                             maxLines = 3,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Pinned Cert Input" }
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
@@ -934,7 +943,8 @@ fun SuSagiAssistantScreen(
                                     if (checked && refExpectedAdapterShaInput.isBlank()) {
                                         refExpectedAdapterShaInput = com.susagi.agent.orchestration.SgiGuardianRuntime.APPROVED_V33_ADAPTER_SHA256
                                     }
-                                }
+                                },
+                                modifier = Modifier.semantics { contentDescription = "Require V3.3 Adapter Checkbox" }
                             )
                             Text(
                                 "Require Harsh V3.3 Specialized Adapter (SHA-256 verified)",
@@ -948,11 +958,15 @@ fun SuSagiAssistantScreen(
                                 onValueChange = { refExpectedAdapterShaInput = it },
                                 label = { Text("Expected Adapter SHA-256 (64 hex)", fontSize = 12.sp) },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "TLS Expected SHA Input" }
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = refConsentChecked, onCheckedChange = { refConsentChecked = it })
+                            Checkbox(
+                                checked = refConsentChecked,
+                                onCheckedChange = { refConsentChecked = it },
+                                modifier = Modifier.semantics { contentDescription = "Authorize Research TLS Checkbox" }
+                            )
                             Text(
                                 "Authorize synthetic research TLS queries (sensitive auto-actions disabled)",
                                 fontSize = 11.sp,
@@ -996,6 +1010,21 @@ fun SuSagiAssistantScreen(
                                 expectedAdapterSha256 = resolvedExpectedSha
                             )
                             showReferenceServerDialog = false
+                            refHealthBanner = "Verifying /v1/health on $resolvedHost..."
+                            coroutineScope.launch {
+                                val clientSnap = com.susagi.agent.orchestration.SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()
+                                val healthRes = clientSnap?.fetchServerHealth()
+                                refHealthBanner = healthRes?.fold(
+                                    onSuccess = { h ->
+                                        val sha = h.optString("adapter_sha256", "").take(12).ifBlank { "base" }
+                                        val spec = h.optBoolean("is_specialized_model", false)
+                                        if (spec) "Verified Hosted V3.3 TLS (sha256=$sha...)" else "Verified Hosted Base Qwen TLS (Research)"
+                                    },
+                                    onFailure = { err ->
+                                        "Fail-closed TLS/health error: ${err.message ?: "UNREACHABLE"}"
+                                    }
+                                )
+                            }
                             Toast.makeText(
                                 ctx,
                                 if (refRequireV33Adapter) "Hosted V3.3 Specialized TLS Runtime configured (SHA-256 pinned)."
@@ -1012,6 +1041,7 @@ fun SuSagiAssistantScreen(
                         TextButton(
                             onClick = {
                                 com.susagi.agent.orchestration.SgiGuardianRuntime.disconnectRemoteReferenceModel()
+                                refHealthBanner = null
                                 showReferenceServerDialog = false
                                 Toast.makeText(ctx, "Disconnected hosted reference runtime.", Toast.LENGTH_SHORT).show()
                             }
@@ -1044,7 +1074,10 @@ fun SuSagiAssistantScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
@@ -1097,6 +1130,14 @@ fun SuSagiAssistantScreen(
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            if (!refHealthBanner.isNullOrBlank()) {
+                                Text(
+                                    refHealthBanner!!,
+                                    color = if (refHealthBanner!!.startsWith("Verified")) GxSafe else GxWarning,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
 
@@ -1120,7 +1161,9 @@ fun SuSagiAssistantScreen(
                         }
                         IconButton(
                             onClick = { showReferenceServerDialog = true },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier
+                                .size(36.dp)
+                                .semantics { contentDescription = "Configure Research TLS Reference Runtime" }
                         ) {
                             Icon(
                                 Icons.Default.Security,
@@ -1225,11 +1268,14 @@ fun SuSagiAssistantScreen(
 
                 Surface(
                     color = badgeColor,
-                    shape = GxShapePill,
-                    border = BorderStroke(1.dp, badgeBorderColor)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, badgeBorderColor),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
@@ -1242,15 +1288,18 @@ fun SuSagiAssistantScreen(
                             text = badgeText,
                             color = if (capState.isLlamaVerified) GxSafe else GxTextHi,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (badgeActionText.isNotBlank()) {
-                            Spacer(Modifier.width(6.dp))
+                        if (badgeActionText.isNotBlank() && !isHostedRefActive) {
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = badgeActionText,
                                 color = if (capState.isLlamaVerified) GxSafe else GxPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.clickable {
                                     if (llamaEngine.isReady && !capState.isLlamaVerified) {
                                         capabilityController.verifyAndActivateLlama()
@@ -1497,7 +1546,8 @@ fun SuSagiAssistantScreen(
                     placeholder = { Text(inputPlaceholder, color = GxTextLo, fontSize = 12.sp) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(52.dp)
+                        .semantics { contentDescription = "Assistant Message Input" },
                     shape = GxShapeMd,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = GxSurfaceAlt,
@@ -1538,7 +1588,9 @@ fun SuSagiAssistantScreen(
                             containerColor = if (activeToolMode != ToolMode.CHAT) GxWarning else GxPrimary
                         ),
                         shape = CircleShape,
-                        modifier = Modifier.size(46.dp).semantics { contentDescription = "Send" },
+                        modifier = Modifier
+                            .size(46.dp)
+                            .semantics { contentDescription = "Send" },
                         contentPadding = PaddingValues(0.dp),
                         enabled = inputText.isNotBlank()
                     ) {

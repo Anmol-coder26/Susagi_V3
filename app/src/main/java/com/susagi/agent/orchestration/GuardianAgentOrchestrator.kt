@@ -211,6 +211,7 @@ object ReceiptGroundedExplanationBuilder {
         """\b(?:alert|sms)\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?sent\b|\btrusted\s+contact\b[^.!?\n]{0,30}\b(?:has\s+been\s+|is\s+|was\s+)?(?:notified|called|alerted)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val foreignScriptLeakRegex = Regex("""[\u4E00-\u9FFF\u3400-\u4DBF\u0400-\u04FF]""")
 
     fun executedCommActionsFromOutcome(commOutcome: CommunicationExecutionOutcome?): List<String> {
         if (commOutcome == null) return emptyList()
@@ -300,6 +301,9 @@ object ReceiptGroundedExplanationBuilder {
         if (alertActionClaimRegex.containsMatchIn(text) && !hasTrustedExec) {
             violations.add("UNVERIFIED_TRUSTED_ALERT_EXECUTION_CLAIM")
         }
+        if (foreignScriptLeakRegex.containsMatchIn(text)) {
+            violations.add("FOREIGN_SCRIPT_LEAKAGE")
+        }
 
         return ExplanationGroundingAudit(
             verified = violations.isEmpty(),
@@ -313,6 +317,14 @@ object ReceiptGroundedExplanationBuilder {
 
     private val benignCategoryTokens = listOf("benign", "ordinary", "normal", "legit", "safe", "no_threat", "no known threat", "none")
 
+    fun hasExclusivelyBenignThreatCategories(decision: AgentDecision?): Boolean {
+        if (decision == null || decision.threatCategories.isEmpty()) return true
+        return decision.threatCategories.all { rawCat ->
+            val low = rawCat.lowercase(Locale.ROOT).trim()
+            low.isBlank() || benignCategoryTokens.any { tok -> tok in low }
+        }
+    }
+
     fun inferClaimedRisk(decision: AgentDecision?): Risk {
         if (decision == null) return Risk.LOW
         if (decision.decisionType in setOf(AgentDecisionType.REQUEST_CLARIFICATION, AgentDecisionType.ABSTAIN)) {
@@ -320,11 +332,7 @@ object ReceiptGroundedExplanationBuilder {
         }
         val act = decision.proposedProtectiveAction?.uppercase(Locale.ROOT)?.trim()
         val hasEscalatingAction = !act.isNullOrBlank() && act !in setOf("NONE", "NO_ACTION", "ALLOW", "ALLOW_WITH_GUIDANCE", "SHOW_WARNING", "WARN_USER")
-        val allBenignCats = decision.threatCategories.isEmpty() || decision.threatCategories.all { rawCat ->
-            val low = rawCat.lowercase(Locale.ROOT).trim()
-            low.isBlank() || benignCategoryTokens.any { tok -> tok in low }
-        }
-        return if (allBenignCats && !hasEscalatingAction) Risk.LOW else Risk.HIGH
+        return if (hasExclusivelyBenignThreatCategories(decision) && !hasEscalatingAction) Risk.LOW else Risk.HIGH
     }
 }
 
@@ -762,6 +770,31 @@ class GuardianAgentOrchestrator(
     private val urlRegex = Regex("""(?:https?://|hxxps?://|upi://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
     private val vpaRegex = Regex("""\b[A-Za-z0-9._-]{2,}@(?:ok[a-z0-9]+|ybl|ibl|paytm|axl|upi|icici|sbi|hdfc|axis|demo)\b""", RegexOption.IGNORE_CASE)
 
+    /**
+     * Permits specialized fine-tuned models to elevate a genuine semantic threat over succeeded non-URL
+     * observations, while blocking contradictory `benign_* + BLOCK_NAVIGATION` or verified-safe URL escalations.
+     */
+    private fun shouldAllowSpecializedSemanticCatch(
+        decision: AgentDecision?,
+        detail: com.susagi.agent.evidence.EvidenceValidationResult,
+        observation: SecurityObservation
+    ): Boolean {
+        if (decision == null || modelClient.capability.isPretrainedOnly) return false
+        if (com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(observation.rawContent)) return false
+        if (ReceiptGroundedExplanationBuilder.hasExclusivelyBenignThreatCategories(decision)) return false
+        if (detail.rejectedIds.isNotEmpty()) return false
+        val onlyVerifiedSafeUrl = detail.validRecords.any { it.toolIdentifier == "inspect_url" && it.observedRisk == Risk.LOW } &&
+            detail.validRecords.none {
+                it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR ||
+                    it.threatRelevance == ThreatRelevance.SUSPICIOUS_REQUIRES_REVIEW
+            }
+        if (onlyVerifiedSafeUrl) return false
+        return detail.validRecords.any {
+            it.verificationStatus != EvidenceVerificationStatus.FAILED &&
+                it.threatRelevance != ThreatRelevance.UNCERTAIN
+        }
+    }
+
     suspend fun investigate(
         observation: SecurityObservation,
         queueWaitMs: Long = 0L,
@@ -925,6 +958,7 @@ class GuardianAgentOrchestrator(
         var finalModelDecision: AgentDecision? = null
         var malformedRetries = 0
         var reflectionRetries = 0
+        var duplicateToolRetries = 0
         var retryFeedback: String? = null
         var modelOutputDiscarded = false
         var discardReason: String? = null
@@ -1115,7 +1149,25 @@ class GuardianAgentOrchestrator(
                         }
                         val sig = tc.canonicalSignature()
                         if (!seenSignatures.add(sig)) {
-                            retryFeedback = "Duplicate identical tool call blocked ($sig). Choose a different tool or conclude."
+                            duplicateToolRetries++
+                            recordIterationTelemetry(
+                                iteration = iteration,
+                                decisionType = dec.decisionType,
+                                resp = modelResp,
+                                toolId = tc.toolId,
+                                arguments = tc.arguments,
+                                note = "DUPLICATE_TOOL_BLOCKED:$duplicateToolRetries"
+                            )
+                            val allUrlsAttempted = DestinationCoverageEvaluator.evaluateCoverage(
+                                urls = discoveredUrlsInitial.filter { it.startsWith("http", ignoreCase = true) },
+                                toolCalls = callsExecuted,
+                                toolResults = results
+                            ).none { it.status == DestinationCoverageStatus.PENDING_OR_UNINSPECTED }
+                            if (duplicateToolRetries >= 2 || (tc.toolId == "inspect_url" && allUrlsAttempted && duplicateToolRetries >= 1 && iteration >= 3)) {
+                                completionStatus = LoopCompletionStatus.ABSTAINED
+                                break
+                            }
+                            retryFeedback = "Duplicate tool $sig already attempted; do NOT call tools again. Return FINAL_ASSESSMENT or ABSTAIN JSON now."
                             continue
                         }
                         val check = toolRegistry.validateCall(tc)
@@ -1230,6 +1282,7 @@ class GuardianAgentOrchestrator(
                             candidateIds = dec.evidenceIds,
                             sessionId = observation.sessionId
                         )
+                        val allowSemanticCatch = shouldAllowSpecializedSemanticCatch(dec, detail, observation)
                         val refl = AgentReflector.verifyCandidateAssessment(
                             claimedRisk = claimedRisk,
                             claimedEvidenceIds = dec.evidenceIds,
@@ -1237,7 +1290,8 @@ class GuardianAgentOrchestrator(
                             registeredEvidence = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId),
                             sessionId = observation.sessionId,
                             nowMs = clockMs(),
-                            validationDetail = detail
+                            validationDetail = detail,
+                            allowSpecializedSemanticCatch = allowSemanticCatch
                         )
                         if (!refl.passed) {
                             if (reflectionRetries < config.maxReflectionCorrections && iteration < config.maxIterations) {
@@ -1262,7 +1316,7 @@ class GuardianAgentOrchestrator(
                             val verdictItselfUnsupported = refl.contradictoryDowngradeBlocked ||
                                 refl.unsupportedEscalationBlocked ||
                                 (refl.forgedOrStaleEvidenceBlocked && detail.validRecords.isEmpty()) ||
-                                (claimedRisk != Risk.LOW && !validThreatSupport)
+                                (claimedRisk != Risk.LOW && !validThreatSupport && !allowSemanticCatch)
                             recordIterationTelemetry(
                                 iteration = iteration,
                                 decisionType = dec.decisionType,
@@ -1343,7 +1397,8 @@ class GuardianAgentOrchestrator(
                 registeredEvidence = evidenceRegistry.getAllForIncident(incidentId, observation.sessionId),
                 sessionId = observation.sessionId,
                 nowMs = clockMs(),
-                validationDetail = validationDetail
+                validationDetail = validationDetail,
+                allowSpecializedSemanticCatch = shouldAllowSpecializedSemanticCatch(finalModelDecision, validationDetail, observation)
             )
         }
 

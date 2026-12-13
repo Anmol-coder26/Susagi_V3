@@ -28,12 +28,14 @@ object EducationalContentDetector {
         "mitre att&ck", "proof of concept", "cyber crime awareness", "awareness club", "preparing slides", "explaining how",
         "cybersecurity", "master directive", "arm ai-soc", "unit test", "regression test",
         "false positive", "safebrowsing", "link shield",
+        // Advisory & reminder signals
+        "awareness advisory", "safety reminder", "cyber awareness",
         // Reported third-person scam narratives (not incoming attack instructions)
         "the scammer asked me", "scammer asked me", "the caller asked me",
         // Hindi / Hinglish phrases
-        "जागरूकता", "बचने के उपाय", "सुरक्षा उपाय",
+        "जागरूकता", "बचने के उपाय", "सुरक्षा उपाय", "सुरक्षा सूचना", "जनहित सूचना", "सावधान रहें",
         "धोखाधड़ी से कैसे बचें", "जागरूक रहें", "साइबर सुरक्षा टिप्स",
-        "शिकायत दर्ज करें", "स्कैम से बचें", "सुरक्षा दिशा-निर्देश"
+        "शिकायत दर्ज करें", "स्कैम से बचें", "सुरक्षा दिशा-निर्देश", "savdhan rahein", "satark rahein"
     )
 
     private val quotedScamPatterns = listOf(
