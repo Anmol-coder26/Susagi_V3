@@ -30,8 +30,10 @@ class ModelManager(
 
         // Candidate model filenames supported by ExecuTorch runtime
         val CANDIDATE_MODEL_NAMES = listOf(
+            "qwen2_5_1_5b_v33_8w_emb8w_xnnpack.pte",
             "qwen2_5_1_5b_sgi_xnnpack.pte",
             "qwen2.5-1.5b-sgi.pte",
+            "model.pte",
             "llama_3_2_1b_xnnpack_spinquant.pte",
             "llama3_2-1B.pte",
             "llama3_2_1b_instruct_q4.pte",
@@ -44,6 +46,21 @@ class ModelManager(
             "tokenizer.model",
             "tokenizer.bin"
         )
+    }
+
+    /**
+     * Explicit 9-state user-facing local model lifecycle (Directive 014 Phase 1.H).
+     */
+    enum class ModelLifecycleState(val label: String) {
+        NOT_INSTALLED("Model not installed"),
+        DOWNLOADING("Downloading"),
+        VERIFYING("Verifying"),
+        INSTALLING("Installing"),
+        READY("Ready"),
+        LOADING("Loading"),
+        RUNNING("Running"),
+        FAILED("Failed"),
+        UPDATE_AVAILABLE("Update available")
     }
 
     enum class ModelState {
@@ -84,12 +101,103 @@ class ModelManager(
     var downloadControlState: DownloadControlState = DownloadControlState.IDLE
         private set
 
+    @Volatile
+    private var transientLifecyclePhase: ModelLifecycleState? = null
+
+    @Volatile
+    var lastLifecycleError: String? = null
+        private set
+
+    @Volatile
+    var availableUpdateManifest: com.susagi.agent.contracts.ModelHandoverManifest? = null
+        private set
+
+    @Volatile
+    private var lastVerifiedFingerprint: String? = null
+
+    private fun computeFingerprintKey(file: File, hash: String): String =
+        "${file.absolutePath}|${file.length()}|${file.lastModified()}|$hash"
+
+    private fun readVerifiedShaFromSidecar(file: File): String? {
+        val sidecar = File(modelsDir, ".integrity_cache")
+        if (!sidecar.exists()) return null
+        val parts = runCatching { sidecar.readText().trim().split("|") }.getOrNull() ?: return null
+        if (parts.size != 4) return null
+        return if (parts[0] == file.absolutePath &&
+            parts[1].toLongOrNull() == file.length() &&
+            parts[2].toLongOrNull() == file.lastModified()
+        ) {
+            parts[3].takeIf { it.length == 64 }
+        } else {
+            null
+        }
+    }
+
+    private fun writeVerifiedShaSidecar(file: File, sha256: String) {
+        if (sha256.length != 64) return
+        lastVerifiedFingerprint = computeFingerprintKey(file, sha256)
+        runCatching {
+            File(modelsDir, ".integrity_cache").writeText(computeFingerprintKey(file, sha256))
+        }
+    }
+
+    private fun clearVerifiedShaSidecar() {
+        lastVerifiedFingerprint = null
+        runCatching { File(modelsDir, ".integrity_cache").delete() }
+    }
+
+    fun getLifecycleState(
+        isEngineLoading: Boolean = false,
+        isEngineRunning: Boolean = false
+    ): ModelLifecycleState {
+        transientLifecyclePhase?.let { return it }
+        if (lastLifecycleError != null) return ModelLifecycleState.FAILED
+        if (downloadControlState == DownloadControlState.ACTIVE) return ModelLifecycleState.DOWNLOADING
+        if (isEngineRunning) return ModelLifecycleState.RUNNING
+        if (isEngineLoading) return ModelLifecycleState.LOADING
+
+        return when (getModelState()) {
+            ModelState.NOT_PROVISIONED -> ModelLifecycleState.NOT_INSTALLED
+            ModelState.PROVISIONING -> ModelLifecycleState.DOWNLOADING
+            ModelState.MODEL_INVALID,
+            ModelState.MODEL_INCOMPATIBLE,
+            ModelState.TOKENIZER_MISMATCH,
+            ModelState.ERROR -> ModelLifecycleState.FAILED
+            ModelState.READY, ModelState.UNVERIFIED -> {
+                if (availableUpdateManifest != null) ModelLifecycleState.UPDATE_AVAILABLE else ModelLifecycleState.READY
+            }
+        }
+    }
+
+    fun checkForManifestUpdate(candidateManifestJson: String): ModelLifecycleState {
+        val parsed = ModelHandoverVerifier.parseManifestJson(candidateManifestJson).getOrNull()
+        val m = modelFile
+        if (parsed != null && parsed.sha256.length == 64 && parsed.artifactSizeBytes > 0L && m.exists()) {
+            val currentSha = readVerifiedShaFromSidecar(m) ?: computeSha256(m)
+            if (!currentSha.equals(parsed.sha256, ignoreCase = true) &&
+                !parsed.deploymentStatus.contains("REJECTED", ignoreCase = true) &&
+                !parsed.deploymentStatus.contains("EXPORT_INCOMPLETE", ignoreCase = true)
+            ) {
+                availableUpdateManifest = parsed
+                return ModelLifecycleState.UPDATE_AVAILABLE
+            }
+        }
+        return getLifecycleState()
+    }
+
+    fun clearLifecycleError() {
+        lastLifecycleError = null
+        transientLifecyclePhase = null
+    }
+
     fun pauseDownload() {
         downloadControlState = DownloadControlState.PAUSED
+        transientLifecyclePhase = null
     }
 
     fun cancelDownload() {
         downloadControlState = DownloadControlState.CANCELLED
+        transientLifecyclePhase = null
         runCatching {
             modelsDir.listFiles { _, name -> name.endsWith(".part") }?.forEach { it.delete() }
         }
@@ -110,6 +218,10 @@ class ModelManager(
             if (modelFile.exists() && modelFile.delete()) deleted = true
             if (tokenizerFile.exists() && tokenizerFile.delete()) deleted = true
             File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).takeIf { it.exists() }?.delete()
+            clearVerifiedShaSidecar()
+            lastLifecycleError = null
+            transientLifecyclePhase = null
+            availableUpdateManifest = null
             modelsDir.listFiles { _, name -> name.endsWith(".part") }?.forEach { it.delete() }
             downloadControlState = DownloadControlState.IDLE
             deleted || !modelFile.exists()
@@ -325,16 +437,30 @@ class ModelManager(
         } else null
         if (activeManifest != null &&
             activeManifest.artifactSizeBytes > 0L &&
-            activeManifest.sha256.length == 64 &&
-            size == activeManifest.artifactSizeBytes
+            activeManifest.sha256.length == 64
         ) {
-            if (verifySha256) {
+            if (size != activeManifest.artifactSizeBytes) {
+                clearVerifiedShaSidecar()
+                lastLifecycleError = "Size mismatch for ${activeManifest.modelIdentifier}: expected ${activeManifest.artifactSizeBytes} bytes, got $size"
+                return ModelValidationResult.Truncated(
+                    actualBytes = size,
+                    expectedBytes = activeManifest.artifactSizeBytes,
+                    profileName = activeManifest.modelIdentifier
+                )
+            }
+            val cachedSha = if (!verifySha256) readVerifiedShaFromSidecar(file) else null
+            if (verifySha256 || cachedSha == null) {
                 val actualHash = computeSha256(file)
                 if (!actualHash.equals(activeManifest.sha256, ignoreCase = true)) {
-                    return ModelValidationResult.Incompatible(
-                        "Cryptographic SHA-256 mismatch for ${activeManifest.modelIdentifier}: expected ${activeManifest.sha256}, got $actualHash"
-                    )
+                    clearVerifiedShaSidecar()
+                    lastLifecycleError = "Cryptographic SHA-256 mismatch for ${activeManifest.modelIdentifier}: expected ${activeManifest.sha256}, got $actualHash"
+                    return ModelValidationResult.Incompatible(lastLifecycleError!!)
                 }
+                writeVerifiedShaSidecar(file, actualHash)
+            } else if (!cachedSha.equals(activeManifest.sha256, ignoreCase = true)) {
+                clearVerifiedShaSidecar()
+                lastLifecycleError = "Cached SHA-256 mismatch for ${activeManifest.modelIdentifier}"
+                return ModelValidationResult.Incompatible(lastLifecycleError!!)
             }
             val manifestSpec = ModelManifest.LlamaAssetSpec(
                 profileId = activeManifest.modelIdentifier,
@@ -394,14 +520,17 @@ class ModelManager(
 
         val matchedProfile = if (isSpinQuantSize) ModelManifest.LLAMA_3_2_1B_SPINQUANT else ModelManifest.LLAMA_3_2_1B_COMMUNITY
 
-        // 3. Cryptographic SHA-256 verification when requested
-        if (verifySha256) {
+        // 3. Cryptographic SHA-256 verification when requested (e.g. pre-activation in ExecuTorchLlamaEngine),
+        // or tamper check if a cached SHA sidecar disagrees with the pinned profile.
+        val cachedSha = readVerifiedShaFromSidecar(file)
+        if (verifySha256 || (cachedSha != null && !cachedSha.equals(matchedProfile.modelSha256, ignoreCase = true))) {
             val hash = computeSha256(file)
             if (!hash.equals(matchedProfile.modelSha256, ignoreCase = true)) {
-                return ModelValidationResult.Incompatible(
-                    "Cryptographic SHA-256 mismatch for ${matchedProfile.displayName}: expected ${matchedProfile.modelSha256}, got $hash"
-                )
+                clearVerifiedShaSidecar()
+                lastLifecycleError = "Cryptographic SHA-256 mismatch for ${matchedProfile.displayName}: expected ${matchedProfile.modelSha256}, got $hash"
+                return ModelValidationResult.Incompatible(lastLifecycleError!!)
             }
+            writeVerifiedShaSidecar(file, hash)
         }
 
         return ModelValidationResult.Valid(
@@ -523,7 +652,7 @@ class ModelManager(
                 actManager.getMemoryInfo(memInfo)
                 memInfo.availMem
             } else {
-                Runtime.getRuntime().freeMemory()
+                -1L
             }
         } catch (e: Exception) {
             -1L
@@ -588,9 +717,13 @@ class ModelManager(
         onProgress: (DownloadProgress) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         downloadControlState = DownloadControlState.ACTIVE
+        transientLifecyclePhase = ModelLifecycleState.DOWNLOADING
+        lastLifecycleError = null
         val freeSpace = getAvailableStorageBytes()
         val minRequiredSpace = (expectedModelSizeBytes + 250_000_000L).coerceAtLeast(128_000_000L)
         if (freeSpace in 0 until minRequiredSpace) {
+            transientLifecyclePhase = null
+            lastLifecycleError = "Insufficient storage: ${freeSpace / (1024 * 1024)}MB available, ${minRequiredSpace / (1024 * 1024)}MB required"
             onProgress(
                 DownloadProgress(
                     bytesDownloaded = 0,
@@ -598,7 +731,7 @@ class ModelManager(
                     percent = 0f,
                     currentFileName = modelDestName,
                     speedMbPerSec = 0f,
-                    error = "Insufficient storage: ${freeSpace / (1024 * 1024)}MB available, ${minRequiredSpace / (1024 * 1024)}MB required"
+                    error = lastLifecycleError
                 )
             )
             return@withContext false
@@ -618,7 +751,9 @@ class ModelManager(
                 onProgress(DownloadProgress(bytes, total, pct, tokenizerDestName, speed))
             }
             if (!tokSuccess || validateTokenizerAsset(tokenizerDest) !is TokenizerValidationResult.Valid) {
-                onProgress(DownloadProgress(0, 0, 0f, tokenizerDestName, 0f, error = "Failed to download valid tokenizer (checksum or format invalid)"))
+                transientLifecyclePhase = null
+                lastLifecycleError = "Failed to download valid tokenizer (checksum or format invalid)"
+                onProgress(DownloadProgress(0, 0, 0f, tokenizerDestName, 0f, error = lastLifecycleError))
                 return@withContext false
             }
         }
@@ -643,11 +778,27 @@ class ModelManager(
                     DownloadControlState.CANCELLED -> "Download cancelled"
                     else -> "Failed to download valid model weights (checksum or transport error)"
                 }
+                transientLifecyclePhase = null
+                if (downloadControlState != DownloadControlState.PAUSED && downloadControlState != DownloadControlState.CANCELLED) {
+                    lastLifecycleError = errMsg
+                }
                 onProgress(DownloadProgress(0, 0, 0f, modelDestName, 0f, error = errMsg))
                 return@withContext false
             }
         }
 
+        transientLifecyclePhase = ModelLifecycleState.VERIFYING
+        if (!modelDest.exists() || modelDest.length() < 1024L) {
+            transientLifecyclePhase = null
+            lastLifecycleError = "Integrity verification failed before installation: file missing or too small"
+            onProgress(DownloadProgress(0, 0, 0f, modelDestName, 0f, error = lastLifecycleError))
+            return@withContext false
+        }
+        transientLifecyclePhase = ModelLifecycleState.INSTALLING
+        val computedModelSha = expectedModelSha256.takeIf { it.length == 64 } ?: computeSha256(modelDest)
+        writeVerifiedShaSidecar(modelDest, computedModelSha)
+        availableUpdateManifest = null
+        transientLifecyclePhase = null
         downloadControlState = DownloadControlState.IDLE
         onProgress(DownloadProgress(modelDest.length(), modelDest.length(), 100f, modelDestName, 0f, isComplete = true))
         return@withContext true
@@ -928,10 +1079,16 @@ class ModelManager(
         return report
     }
 
+    fun getActiveHandoverManifest(): com.susagi.agent.contracts.ModelHandoverManifest? {
+        val manifestFile = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
+        if (!manifestFile.exists()) return null
+        return runCatching { ModelHandoverVerifier.parseManifestJson(manifestFile.readText()).getOrNull() }.getOrNull()
+    }
+
     /**
      * Resolves the runtime [ModelCapability] dynamically from any verified staged handover manifest
-     * (e.g. Harsh's trained Qwen 2.5 1.5B `.pte` using ChatML), falling back cleanly to the pinned
-     * Llama 3.2 1B SpinQuant baseline.
+     * (e.g. Harsh's trained Qwen 2.5 1.5B `.pte` using ChatML), preserving exact specialized vs
+     * pretrained distinction, falling back cleanly to the pinned Llama 3.2 1B SpinQuant baseline.
      */
     fun resolveActiveModelCapability(): com.susagi.agent.contracts.ModelCapability {
         val manifestFile = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
@@ -947,6 +1104,8 @@ class ModelManager(
                     supportedDeviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
                     tokenizerFile = tokenizerFile.takeIf { it.exists() }
                 )
+                val specializedOk = manifest.isSpecializedModel &&
+                    !manifest.adapterRevision.startsWith("NONE", ignoreCase = true)
                 if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
                     return com.susagi.agent.contracts.ModelCapability(
                         modelId = manifest.modelIdentifier,
@@ -956,8 +1115,14 @@ class ModelManager(
                         supportsStructuredJson = manifest.structuredOutputVerified,
                         maxContextTokens = manifest.contextLimit.coerceIn(1024, 4096),
                         runtimeBackend = manifest.targetRuntime.ifBlank { ModelHandoverVerifier.SUPPORTED_RUNTIME },
-                        isPretrainedOnly = false,
-                        originClassification = com.susagi.agent.contracts.ModelOriginClassification.FINE_TUNED_VALIDATED
+                        isPretrainedOnly = !specializedOk,
+                        originClassification = if (specializedOk) {
+                            com.susagi.agent.contracts.ModelOriginClassification.FINE_TUNED_VALIDATED
+                        } else {
+                            com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
+                        },
+                        adapterSha256 = manifest.adapterRevision.takeIf { it.length == 64 },
+                        isSpecializedModel = specializedOk
                     )
                 }
             }
@@ -974,6 +1139,93 @@ class ModelManager(
             isPretrainedOnly = true,
             originClassification = com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
         )
+    }
+
+    suspend fun installFromHandoverManifestJson(
+        manifestJson: String,
+        targetFilename: String = "qwen2_5_1_5b_v33_8w_emb8w_xnnpack.pte",
+        onProgress: (DownloadProgress) -> Unit
+    ): ModelVerificationReport = withContext(Dispatchers.IO) {
+        val parsed = ModelHandoverVerifier.parseManifestJson(manifestJson)
+        if (parsed.isFailure) {
+            lastLifecycleError = parsed.exceptionOrNull()?.message ?: "INVALID_HANDOVER_MANIFEST"
+            return@withContext ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_ABI_OR_RUNTIME_INCOMPATIBLE,
+                manifest = null,
+                reasons = listOf(lastLifecycleError!!)
+            )
+        }
+        val manifest = parsed.getOrThrow()
+        if (!manifest.approvedProvisioningUrl.startsWith("https://", ignoreCase = true) &&
+            !manifest.approvedProvisioningUrl.startsWith("http://127.0.0.1", ignoreCase = true) &&
+            !manifest.approvedProvisioningUrl.startsWith("http://10.0.2.2", ignoreCase = true)
+        ) {
+            lastLifecycleError = "Insecure or unprovisioned download URL: ${manifest.approvedProvisioningUrl}"
+            return@withContext ModelVerificationReport(
+                status = ManifestActivationStatus.BLOCKED_PENDING_TRAINING_EXPORT,
+                manifest = manifest,
+                reasons = listOf(lastLifecycleError!!)
+            )
+        }
+        val tmpDir = File(modelsDir, "staging_tmp").apply { mkdirs() }
+        val tmpModel = File(tmpDir, targetFilename)
+        val tmpTok = File(tmpDir, DEFAULT_TOKENIZER_NAME)
+        transientLifecyclePhase = ModelLifecycleState.DOWNLOADING
+        lastLifecycleError = null
+        try {
+            if (manifest.approvedTokenizerUrl.isNotBlank()) {
+                val tokOk = downloadFileWithFallback(
+                    urls = listOf(manifest.approvedTokenizerUrl),
+                    dest = tmpTok,
+                    expectedSha256 = manifest.tokenizerSha256.takeIf { it.length == 64 }
+                ) { bytes, total, pct, speed ->
+                    onProgress(DownloadProgress(bytes, total, pct, DEFAULT_TOKENIZER_NAME, speed))
+                }
+                if (!tokOk) {
+                    lastLifecycleError = "Tokenizer download or checksum verification failed"
+                    return@withContext ModelVerificationReport(
+                        status = ManifestActivationStatus.BLOCKED_CHECKSUM_MISMATCH,
+                        manifest = manifest,
+                        reasons = listOf(lastLifecycleError!!)
+                    )
+                }
+            }
+            val modelOk = downloadFileWithFallback(
+                urls = listOf(manifest.approvedProvisioningUrl),
+                dest = tmpModel,
+                expectedSha256 = manifest.sha256.takeIf { it.length == 64 },
+                expectedSizeBytes = manifest.artifactSizeBytes.takeIf { it > 0L }
+            ) { bytes, total, pct, speed ->
+                onProgress(DownloadProgress(bytes, total, pct, targetFilename, speed))
+            }
+            if (!modelOk) {
+                lastLifecycleError = "Model package download or SHA-256 verification failed"
+                return@withContext ModelVerificationReport(
+                    status = ManifestActivationStatus.BLOCKED_CHECKSUM_MISMATCH,
+                    manifest = manifest,
+                    reasons = listOf(lastLifecycleError!!)
+                )
+            }
+            transientLifecyclePhase = ModelLifecycleState.VERIFYING
+            val report = verifyAndStageHandoverCandidate(
+                manifestJson = manifestJson,
+                sourceArtifact = tmpModel,
+                targetFilename = targetFilename,
+                sourceTokenizer = tmpTok.takeIf { it.exists() }
+            )
+            if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+                transientLifecyclePhase = ModelLifecycleState.INSTALLING
+                writeVerifiedShaSidecar(File(modelsDir, targetFilename), manifest.sha256)
+                availableUpdateManifest = null
+                onProgress(DownloadProgress(tmpModel.length(), tmpModel.length(), 100f, targetFilename, 0f, isComplete = true))
+            } else {
+                lastLifecycleError = report.reasons.joinToString("; ")
+            }
+            report
+        } finally {
+            transientLifecyclePhase = null
+            runCatching { tmpDir.deleteRecursively() }
+        }
     }
 
     /**

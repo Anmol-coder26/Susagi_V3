@@ -136,7 +136,8 @@ class WhisperSttTransport(
                         transcribeWavSegment(wavFile, activeSession)
                     }
                 } catch (t: Throwable) {
-                    Log.e(TAG, "[$label] Audio processing error: ${t.message}", t)
+                    Log.e(TAG, "[$label] Audio processing error (recovering cleanly): ${t.message}", t)
+                    audioProcessor.reset()
                 }
             }
         }
@@ -153,6 +154,7 @@ class WhisperSttTransport(
                 listener?.onTranscript(result.text, isFinal = true)
             } else if (!result.isSuccess) {
                 CallDiagnostics.log("STT-WHISPER", "[$label] Whisper transcription error: ${result.errorMessage}", LogLevel.WARN)
+                audioProcessor.reset()
             }
         } catch (t: Throwable) {
             CallDiagnostics.log("STT-WHISPER", "[$label] Whisper execution error: ${t.message}", LogLevel.ERROR)

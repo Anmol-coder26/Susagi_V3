@@ -63,8 +63,8 @@ jobs:
           fi
           echo "CI_GRADLE_JVMARGS=$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
 
-      - name: Run JVM P1 test (isolated Gradle JVM)
-        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+      - name: Run JVM P1 & Directive 014 tests (isolated Gradle JVM)
+        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --tests "com.susagi.agent.SgiDirective014RealProductTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
 
       - name: Assemble Debug APK (isolated Gradle JVM)
         run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
@@ -410,3 +410,237 @@ jobs:
             build_evidence/p1_lab_seg_*.mp4
             build_evidence/screenshots/
             build_evidence/audio/
+
+  directive014-native-and-relay-lab:
+    name: Directive 014 — Linux 8w .pte Export + Offline Mode A + Dev Audio Relay Lab
+    runs-on: ubuntu-latest
+    needs: build-apks
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Download APKs built by Stage 1
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: p1-remote-lab-apks
+          path: downloaded_apks
+
+      - name: Verify KVM Availability
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::BLOCKED: /dev/kvm unavailable on runner"
+            exit 1
+          fi
+
+      - name: Install ExecuTorch 1.5.1 + STT + Server Dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg curl >/dev/null
+          python -m pip install --upgrade pip --quiet
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.7.0 --quiet
+          pip install --no-cache-dir executorch==1.5.1 torchao==0.18.0 optimum-executorch==0.1.0 transformers==4.51.3 accelerate safetensors cryptography faster-whisper aiohttp huggingface_hub --quiet
+          cd server && npm ci --ignore-scripts --omit=dev --quiet
+
+      - name: Export Linux ExecuTorch 1.5.1 8w_linear_emb8w .pte for Emulator Verification
+        env:
+          PRIVATE_ARCHIVE_URL: ${{ secrets.PRIVATE_MERGED_MODEL_ARCHIVE_URL }}
+          PRIVATE_ARCHIVE_BEARER: ${{ secrets.PRIVATE_MERGED_MODEL_BEARER }}
+        run: |
+          mkdir -p build_evidence/d014_native build_evidence/audio
+          if [ -n "$PRIVATE_ARCHIVE_URL" ]; then
+            mkdir -p /tmp/v33_merged
+            if [ -n "$PRIVATE_ARCHIVE_BEARER" ]; then
+              curl -fsSL -H "Authorization: Bearer $PRIVATE_ARCHIVE_BEARER" "$PRIVATE_ARCHIVE_URL" -o /tmp/v33_merged.tar.gz
+            else
+              curl -fsSL "$PRIVATE_ARCHIVE_URL" -o /tmp/v33_merged.tar.gz
+            fi
+            tar -xzf /tmp/v33_merged.tar.gz -C /tmp/v33_merged
+            rm -f /tmp/v33_merged.tar.gz
+            python ai/export/export_executorch_linux.py \
+              --merged-dir /tmp/v33_merged \
+              --out-dir build_evidence/d014_native \
+              --max-seq-len 1024 \
+              --qlinear 8w \
+              --qembedding 8w \
+              --dtype float32 \
+              --expected-merged-safetensors-sha256 "b449ae7b94d01562e294c3802f7d84e610cdaf00f7eefde451b2d458c57fe7f5" \
+              --is-specialized-v33 \
+              --deployment-status "VERIFIED_SPECIALIZED_NATIVE_EXPORT" \
+              --model-id-label "qwen2.5-1.5b-qlora-v33-dir011" \
+              --report build_evidence/d014_export_report.json
+            rm -rf /tmp/v33_merged
+          else
+            echo "::notice::BLOCKED_EXTERNAL_SECRET: PRIVATE_MERGED_MODEL_ARCHIVE_URL not configured. Exporting public Qwen/Qwen2.5-0.5B-Instruct (8w_linear_emb8w XNNPACK, is_specialized_model=false) to prove offline ExecuTorch native pipeline honestly."
+            python ai/export/export_executorch_linux.py \
+              --merged-dir "Qwen/Qwen2.5-0.5B-Instruct" \
+              --out-dir build_evidence/d014_native \
+              --max-seq-len 1024 \
+              --qlinear 8w \
+              --qembedding 8w \
+              --dtype float32 \
+              --deployment-status "VERIFIED_PRETRAINED_XNNPACK_LAB" \
+              --model-id-label "Qwen/Qwen2.5-0.5B-Instruct-XNNPACK-8w-Reference" \
+              --report build_evidence/d014_export_report.json
+          fi
+
+      - name: Execute Directive 014 Emulator Suite (Mode A Offline + Test J + Dev Audio Relay + Persistence)
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          espeak-ng -s 145 -w build_evidence/audio/d014_conv_a_raw.wav \
+            "Hello, this is Enforcement Officer Sharma calling. Your bank KYC expires today and a digital arrest warrant has been issued. Pay fifty thousand rupees to escrow right now and stay on this line."
+          ffmpeg -y -i build_evidence/audio/d014_conv_a_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/audio/d014_conv_a_scam.wav -loglevel error
+
+          export SUSAGI_EPHEMERAL_STT_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SESSION_TOKEN_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          export CALLING_APP_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+
+          export PORT=3001
+          export APP_ID=""
+          export APP_CERTIFICATE=""
+          export ALLOW_APP_ID_ONLY_TESTING=false
+          (cd server && node server.js > ../build_evidence/d014_calling_backend.log 2>&1) &
+          NODE_PID=$!
+
+          rm -f /tmp/susagi_d014_stt_ready.json
+          python3 ai/inference/whisper_stt_server.py \
+            --model-size "base" \
+            --compute-type int8 \
+            --cpu-threads 4 \
+            --host 127.0.0.1 \
+            --port 8765 \
+            --bearer-token-env SUSAGI_EPHEMERAL_STT_TOKEN \
+            --telemetry-out build_evidence/d014_whisper_stt_telemetry.json \
+            --ready-file /tmp/susagi_d014_stt_ready.json > build_evidence/d014_whisper_stt_server.log 2>&1 &
+          STT_PID=$!
+
+          {
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
+            echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
+          } > build_evidence/d014_emulator_setup.log 2>&1
+
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 4096 -partition-size 4096 > build_evidence/d014_emulator_boot.log 2>&1 &
+          EMU_PID=$!
+
+          BOOTED=0
+          for i in $(seq 1 120); do
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              BOOTED=1
+              break
+            fi
+            sleep 2
+          done
+          [ "$BOOTED" -eq 1 ] || { echo "::error::EMULATOR_BOOT_TIMEOUT"; exit 1; }
+
+          timeout 15 adb shell input keyevent 82 2>/dev/null || true
+          timeout 15 adb shell wm dismiss-keyguard 2>/dev/null || true
+          timeout 15 adb shell settings put global hide_error_dialogs 1 2>/dev/null || true
+
+          for i in $(seq 1 90); do
+            if [ -f /tmp/susagi_d014_stt_ready.json ]; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3001/health > build_evidence/d014_node_health.json
+
+          APP_APK=$(find downloaded_apks -name "app-debug.apk" | head -n 1)
+          TEST_APK=$(find downloaded_apks -name "*androidTest*.apk" | head -n 1)
+          timeout 120 adb install -r "$APP_APK" > build_evidence/d014_install.log 2>&1
+          timeout 120 adb install -r "$TEST_APK" >> build_evidence/d014_install.log 2>&1
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.RECORD_AUDIO || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.READ_PHONE_STATE || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.POST_NOTIFICATIONS || true
+
+          adb reverse tcp:3001 tcp:3001
+          adb reverse tcp:8765 tcp:8765
+
+          adb shell mkdir -p /data/local/tmp/d014_native
+          adb push build_evidence/d014_native/. /data/local/tmp/d014_native/
+          adb shell run-as com.susagi.guardian2 mkdir -p files/d014_native files/d014_audio
+          adb shell run-as com.susagi.guardian2 cp -r /data/local/tmp/d014_native/. files/d014_native/
+          adb shell "run-as com.susagi.guardian2 tee files/d014_audio/d014_conv_a_scam.wav >/dev/null" < build_evidence/audio/d014_conv_a_scam.wav
+
+          python3 - <<'PY'
+          import json, os
+          bridge = {
+              "nativeExportDir": "/data/user/0/com.susagi.guardian2/files/d014_native",
+              "backendUrl": "http://127.0.0.1:3001",
+              "callingAppKey": os.environ["CALLING_APP_KEY"],
+              "convAWavPath": "/data/user/0/com.susagi.guardian2/files/d014_audio/d014_conv_a_scam.wav",
+              "sttEndpointUrl": "http://127.0.0.1:8765/stt/stream",
+              "sttBearerToken": os.environ["SUSAGI_EPHEMERAL_STT_TOKEN"],
+          }
+          with open("/tmp/ephemeral_d014_lab_bridge.json", "w", encoding="utf-8") as fh:
+              json.dump(bridge, fh)
+          PY
+          adb shell "run-as com.susagi.guardian2 tee files/ephemeral_d014_lab_bridge.json >/dev/null" < /tmp/ephemeral_d014_lab_bridge.json
+          rm -f /tmp/ephemeral_d014_lab_bridge.json
+
+          adb logcat -c || true
+          set +e
+          timeout -k 15 1800 adb shell am instrument -w -r \
+            -e class com.susagi.agent.Directive014ProductAcceptanceDeviceTest \
+            com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/d014_instrument.log 2>&1
+          LAB_EXIT=$?
+          set -e
+
+          adb shell "run-as com.susagi.guardian2 rm -f files/ephemeral_d014_lab_bridge.json" 2>/dev/null || true
+          cat build_evidence/d014_instrument.log
+          adb exec-out run-as com.susagi.guardian2 cat files/directive014_product_acceptance_report.json > build_evidence/directive014_product_acceptance_report.json 2>/dev/null || true
+          mkdir -p build_evidence/d014_screenshots
+          for s in 01_d014_dev_relay_call_ui.png 02_d014_mode_a_assistant_persisted_ui.png; do
+            adb exec-out run-as com.susagi.guardian2 cat "files/d014_screenshots/$s" > "build_evidence/d014_screenshots/$s" 2>/dev/null || true
+            if [ -f "build_evidence/d014_screenshots/$s" ] && [ ! -s "build_evidence/d014_screenshots/$s" ]; then
+              rm -f "build_evidence/d014_screenshots/$s"
+            fi
+          done
+          adb logcat -d -v time > build_evidence/d014_raw_logcat.txt 2>/dev/null || true
+          kill "$NODE_PID" "$STT_PID" 2>/dev/null || true
+          timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
+
+          python3 - <<'PY' "$LAB_EXIT"
+          import json, os, re, sys
+          lab_exit = int(sys.argv[1])
+          if os.path.exists("build_evidence/d014_raw_logcat.txt"):
+              raw = open("build_evidence/d014_raw_logcat.txt", encoding="utf-8", errors="replace").read()
+              san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
+              san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
+              open("build_evidence/d014_logcat_sanitized.txt", "w", encoding="utf-8").write(san)
+              os.remove("build_evidence/d014_raw_logcat.txt")
+          inst = open("build_evidence/d014_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d014_instrument.log") else ""
+          rep = json.load(open("build_evidence/directive014_product_acceptance_report.json", encoding="utf-8")) if os.path.exists("build_evidence/directive014_product_acceptance_report.json") else {}
+          ok_line = "OK (" in inst and "FAILURES" not in inst
+          print("::notice::DIRECTIVE014_LAB_STATUS exit=%s ok=%s runStatus=%s" % (lab_exit, ok_line, rep.get("runStatus")))
+          if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
+              print("::error::DIRECTIVE014_LAB_FAILED reason=%s" % rep.get("failureReason"))
+              sys.exit(1)
+          PY
+
+      - name: Upload Directive 014 Evidence Bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: directive014-lab-evidence
+          if-no-files-found: ignore
+          path: |
+            build_evidence/d014_export_report.json
+            build_evidence/d014_native/sgi_native_release_manifest.json
+            build_evidence/directive014_product_acceptance_report.json
+            build_evidence/d014_instrument.log
+            build_evidence/d014_logcat_sanitized.txt
+            build_evidence/d014_calling_backend.log
+            build_evidence/d014_whisper_stt_server.log
+            build_evidence/d014_node_health.json
+            build_evidence/d014_screenshots/

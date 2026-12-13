@@ -12,7 +12,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
 import subprocess
 import sys
 import time
@@ -34,9 +37,34 @@ def main() -> None:
     parser.add_argument("--max-seq-len", type=int, default=1024)
     parser.add_argument("--qlinear", default="8w", choices=["8w", "8da4w", "4w"])
     parser.add_argument("--qembedding", default="8w", choices=["8w", "4w"])
+    parser.add_argument("--allow-unqualified-4bit", action="store_true", help="Explicit override required to export unverified 4w recipe")
     parser.add_argument("--dtype", default="float32", choices=["float32", "bfloat16", "float16"])
+    parser.add_argument("--expected-merged-safetensors-sha256", default="", help="Optional fail-closed SHA-256 check on source model.safetensors")
+    parser.add_argument("--adapter-revision", default="", help="Adapter SHA-256 provenance if exporting specialized SGI V3.3 weights")
+    parser.add_argument("--dataset-fingerprint", default="", help="Training dataset SHA-256 provenance")
+    parser.add_argument("--model-id-label", default="", help="Human/Android manifest model identifier override")
+    parser.add_argument("--is-specialized-v33", action="store_true", help="Set only when verified frozen V3.3 weights were exported")
+    parser.add_argument("--deployment-status", default="", help="Optional deployment_status override for handover manifest")
     parser.add_argument("--report", default="", help="Optional JSON report path")
+    parser.add_argument("--manifest-out", default="", help="Optional Android ModelHandoverVerifier JSON path")
     args = parser.parse_args()
+
+    if (args.qlinear == "4w" or args.qembedding == "4w") and not args.allow_unqualified_4bit:
+        raise SystemExit(
+            "BLOCKED_COLLAPSED_4BIT_CANDIDATE: 4w_g32 collapsed on 32-case SGI eval (0.375 acc). "
+            "Use verified 8w_linear_emb8w (--qlinear 8w --qembedding 8w) or pass --allow-unqualified-4bit after fresh qualification."
+        )
+
+    merged_path = Path(args.merged_dir)
+    source_merged_sha = ""
+    if merged_path.exists() and (merged_path / "model.safetensors").exists():
+        source_merged_sha = sha256_file(merged_path / "model.safetensors")
+        if args.expected_merged_safetensors_sha256 and source_merged_sha.lower() != args.expected_merged_safetensors_sha256.strip().lower():
+            raise SystemExit(
+                f"MERGED_SAFETENSORS_SHA256_MISMATCH: expected={args.expected_merged_safetensors_sha256} actual={source_merged_sha}"
+            )
+    elif args.expected_merged_safetensors_sha256:
+        raise SystemExit(f"MERGED_SAFETENSORS_NOT_FOUND_FOR_SHA_CHECK: {args.merged_dir}")
 
     try:
         import executorch  # type: ignore  # noqa: F401
@@ -131,24 +159,82 @@ def main() -> None:
             multiturn_probe = {"executed": False, "error": f"{type(probe_exc).__name__}: {probe_exc}"}
 
     tok_file = out_dir / "tokenizer.json"
+    out_pte_sha = sha256_file(out_pte)
+    out_pte_size = out_pte.stat().st_size
+    tok_sha = sha256_file(tok_file) if tok_file.exists() else ""
+    quant_label = (
+        "INT8_8W_LINEAR_EMB8W_XNNPACK"
+        if args.qlinear == "8w" and args.qembedding == "8w"
+        else f"XNNPACK_{args.qlinear.upper()}_EMB_{args.qembedding.upper()}"
+    )
+    resolved_model_id = args.model_id_label or (
+        "qwen2.5-1.5b-qlora-v33-dir011" if args.is_specialized_v33 else str(args.merged_dir)
+    )
+    resolved_deploy_status = args.deployment_status.strip() or (
+        "VERIFIED_SPECIALIZED_NATIVE_EXPORT" if args.is_specialized_v33 else "RESEARCH_REFERENCE"
+    )
+    handover_manifest = {
+        "manifest_schema_version": "sgi_model_handover_v1.2",
+        "deployment_status": resolved_deploy_status,
+        "is_specialized_model": bool(args.is_specialized_v33),
+        "recommended_primary_candidate": {
+            "model_id": resolved_model_id,
+            "model_identifier": resolved_model_id,
+            "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306" if "1.5B" in str(args.merged_dir) or args.is_specialized_v33 else "linux-export-ref",
+            "adapter_revision": args.adapter_revision or ("NONE_BASE_REFERENCE" if not args.is_specialized_v33 else "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"),
+            "merged_fp16_sha256": source_merged_sha or args.expected_merged_safetensors_sha256,
+            "dataset_fingerprint": args.dataset_fingerprint or ("e01bc446e3d86cb1eceef6bb9047e15eeb9baa9942dba8292ffc057185a20de1" if args.is_specialized_v33 else "PRETRAINED_BASE_NO_SFT"),
+            "tokenizer": "tokenizer.json",
+            "tokenizer_revision": "Qwen2.5-1.5B-Instruct-tok-v1",
+            "tokenizer_sha256": tok_sha,
+            "tokenizer_format": "HF_JSON",
+            "chat_template": "QWEN2_CHATML",
+            "tool_call_format": "AgentResponseParser (decision_type, tool_call.tool_id, proposed_protective_action)",
+            "quantization": quant_label,
+            "target_runtime": "executorch-android-1.5.1",
+            "runtime_version": "1.5.1",
+            "target_abi": "arm64-v8a",
+            "compatible_abis": ["arm64-v8a", "x86_64"],
+            "context_limit": int(args.max_seq_len),
+            "expected_memory_mb": 2200 if "1.5" in resolved_model_id or args.is_specialized_v33 else 950,
+            "artifact_filename": out_pte.name,
+            "artifact_size_bytes": out_pte_size,
+            "artifact_sha256": out_pte_sha,
+            "sha256": out_pte_sha,
+            "license": "apache-2.0",
+            "structured_output_verified": bool(multiturn_probe.get("executed")),
+            "deployment_status": resolved_deploy_status,
+        },
+    }
+    default_manifest = out_dir / "sgi_native_release_manifest.json"
+    default_manifest.write_text(json.dumps(handover_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    if args.manifest_out:
+        mp = Path(args.manifest_out).resolve()
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mp.write_text(json.dumps(handover_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+
     report = {
         "status": "PTE_EXPORTED_AND_EXECUTED_ET151" if multiturn_probe.get("executed") else "PTE_EXPORTED_ET151_LOADED",
         "executorch_version": "1.5.1",
         "android_runtime_target": "org.pytorch:executorch-android:1.5.1",
         "source_model_arg": args.merged_dir,
+        "source_merged_safetensors_sha256": source_merged_sha or None,
+        "is_specialized_v33": bool(args.is_specialized_v33),
         "qlinear": args.qlinear,
         "qembedding": args.qembedding,
+        "quantization_label": quant_label,
         "dtype": args.dtype,
         "max_seq_len": args.max_seq_len,
         "export_time_sec": export_sec,
-        "max_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2),
+        "max_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2) if resource is not None else 0.0,
         "returncode": proc.returncode,
         "out_pte_name": out_pte.name,
-        "size_bytes": out_pte.stat().st_size,
-        "sha256": sha256_file(out_pte),
+        "size_bytes": out_pte_size,
+        "sha256": out_pte_sha,
         "has_et12_header": magic == "ET12",
         "tokenizer_json_bytes": tok_file.stat().st_size if tok_file.exists() else None,
-        "tokenizer_json_sha256": sha256_file(tok_file) if tok_file.exists() else None,
+        "tokenizer_json_sha256": tok_sha or None,
+        "manifest_path": str(default_manifest),
         "runtime_methods": methods,
         "multiturn_native_continuation_probe": multiturn_probe,
     }

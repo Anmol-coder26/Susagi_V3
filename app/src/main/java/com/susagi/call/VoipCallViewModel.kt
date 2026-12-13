@@ -54,6 +54,7 @@ data class VoipUiState(
     val callState: CallConnectionState = CallConnectionState.IDLE,
     val diagnosticReason: String? = null,
     val isSimulatedCall: Boolean = false,
+    val isDevRelayCall: Boolean = false,
     val isTranscriptionActive: Boolean = false,
     val sgiRiskBand: String? = null,
     val sgiModelIdentity: String? = null,
@@ -587,11 +588,15 @@ class VoipCallViewModel @JvmOverloads constructor(
         vmScope.launch(start = CoroutineStart.UNDISPATCHED) {
             manager.transcriptsFlow.collect { line ->
                 if (line.isFinal) {
+                    partialLinesBySpeaker.remove(line.speaker)
                     if (_uiState.value.audioToTranscriptLatencyMs == null && callAudioStartMs > 0L) {
                         val elapsed = (line.timestampMs - callAudioStartMs).coerceAtLeast(0L)
                         _uiState.update { it.copy(audioToTranscriptLatencyMs = elapsed) }
                     }
                     rawTranscriptLines.add(line)
+                    rebuildTranscriptUi()
+                } else if (line.text.isNotBlank()) {
+                    partialLinesBySpeaker[line.speaker] = line
                     rebuildTranscriptUi()
                 }
             }
@@ -712,6 +717,70 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     @Volatile private var callAudioStartMs: Long = 0L
     @Volatile private var lastRenderedSgiDigest: String = ""
+    @Volatile private var devRelayClient: DevRelayAudioClient? = null
+    @Volatile private var devRelayChannelName: String = ""
+    private val partialLinesBySpeaker = java.util.concurrent.ConcurrentHashMap<Speaker, TranscriptLine>()
+
+    fun startDevRelayCall(
+        channelName: String,
+        bearerToken: String,
+        backendBaseOverride: String? = null,
+        participantConsentGranted: Boolean = true
+    ): String? {
+        val backendBase = backendBaseOverride?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
+            ?: resolveBackendBaseUrl()
+        val sess = startControlledAudioSession(channelName = channelName, participantConsentGranted = participantConsentGranted)
+            ?: return null
+        devRelayChannelName = channelName
+        devRelayClient?.close()
+        val relay = DevRelayAudioClient(
+            backendBaseUrl = backendBase,
+            bearerToken = bearerToken,
+            onRemotePcmBytes = { bytes ->
+                if (!_uiState.value.isMuted && _uiState.value.callState != CallConnectionState.ENDED) {
+                    feedControlledAudioPcm(isLocal = false, pcmBytes = bytes, sampleRate = 16000)
+                }
+            },
+            onControlEvent = { ev ->
+                val t = ev.optString("type", "")
+                CallDiagnostics.log("DEV-RELAY", "Event $t (${ev.optString("provider", DEV_PROVIDER_LABEL)})")
+                if (t == "PEER_JOINED" || t == "PEER_PRESENT") {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isConnected = true,
+                            isDevRelayCall = true,
+                            callState = CallConnectionState.AUDIO_ACTIVE,
+                            connectionBanner = "DEV AUDIO RELAY ACTIVE (Non-Agora Development Fallback)"
+                        )
+                    }
+                } else if (t == "CALL_PAUSE") {
+                    _uiState.update { it.copy(connectionBanner = "DEV AUDIO RELAY PAUSED (${ev.optString("actorId")})") }
+                } else if (t == "CALL_END") {
+                    _uiState.update { it.copy(connectionBanner = "DEV AUDIO RELAY ENDED BY PEER") }
+                }
+            },
+            onClosedOrFailed = { reason ->
+                _uiState.update { it.copy(connectionBanner = reason) }
+            }
+        )
+        devRelayClient = relay
+        relay.connectWebSocket(channelName)
+        _uiState.update {
+            it.copy(
+                isConnected = true,
+                connectionBanner = "DEV AUDIO RELAY (Non-Agora Development Fallback)"
+            )
+        }
+        return sess
+    }
+
+    fun sendDevRelayLocalPcm(pcmBytes: ByteArray): Boolean {
+        if (callAudioStartMs == 0L) callAudioStartMs = System.currentTimeMillis()
+        feedControlledAudioPcm(isLocal = true, pcmBytes = pcmBytes, sampleRate = 16000)
+        return devRelayClient?.sendLocalPcmBytes(pcmBytes) ?: false
+    }
+
+    fun currentDevRelayClient(): DevRelayAudioClient? = devRelayClient
 
     fun startControlledAudioSession(channelName: String = "virtual_audio_room", participantConsentGranted: Boolean = true): String? {
         callAudioStartMs = System.currentTimeMillis()
@@ -794,10 +863,22 @@ class VoipCallViewModel @JvmOverloads constructor(
                     recipientOrRoomRef = _uiState.value.channelName.ifBlank { sess }
                 )
             )
+            var relayReceiptNote = ""
+            val activeRelay = devRelayClient
+            if (activeRelay != null && devRelayChannelName.isNotBlank() &&
+                (actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL ||
+                    actionType == com.susagi.policy.CommunicationActionType.END_CALL)
+            ) {
+                val actName = if (actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL) "pause" else "end"
+                val r = activeRelay.sendAction(devRelayChannelName, actName)
+                if (r != null) {
+                    relayReceiptNote = " | relay=${r.status} (${r.provider})"
+                }
+            }
             _uiState.update { cur ->
                 cur.copy(
                     sgiActionReceipt = "${outcome.actionType.name} -> rtc=${outcome.rtcMediaStatus.name}, sms=${outcome.smsDeliveryState.name}" +
-                        (outcome.failureReason?.let { " ($it)" } ?: "")
+                        (outcome.failureReason?.let { " ($it)" } ?: "") + relayReceiptNote
                 )
             }
         }
@@ -816,15 +897,18 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     private fun rebuildTranscriptUi() {
         val risk = manager.riskState.value
-        val snapshot = synchronized(rawTranscriptLines) { rawTranscriptLines.toList() }
+        val snapshot = synchronized(rawTranscriptLines) {
+            rawTranscriptLines.toList() + partialLinesBySpeaker.values.toList()
+        }
         val uiLines = snapshot.map { line ->
             val isVictim = risk.victimRole == line.speaker
             val isScammer = risk.scammerRole == line.speaker
+            val suffix = if (line.isFinal) "" else " (streaming...)"
             val label = when {
-                isScammer -> if (line.speaker == Speaker.LOCAL) "You (flagged)" else "Scammer"
-                isVictim -> if (line.speaker == Speaker.LOCAL) "You" else "Victim"
-                line.speaker == Speaker.LOCAL -> "You"
-                else -> "Caller"
+                isScammer -> (if (line.speaker == Speaker.LOCAL) "You (flagged)" else "Scammer") + suffix
+                isVictim -> (if (line.speaker == Speaker.LOCAL) "You" else "Victim") + suffix
+                line.speaker == Speaker.LOCAL -> "You$suffix"
+                else -> "Caller$suffix"
             }
             TranscriptUiLine(line.speaker, line.text, label)
         }
@@ -958,6 +1042,10 @@ class VoipCallViewModel @JvmOverloads constructor(
         stopSimulation()
         tokenRenewalTimerJob?.cancel()
         tokenRenewalTimerJob = null
+        devRelayClient?.close()
+        devRelayClient = null
+        devRelayChannelName = ""
+        partialLinesBySpeaker.clear()
         familyAlertSent = false
         activeRtcUid = 0
         activeCallId = ""

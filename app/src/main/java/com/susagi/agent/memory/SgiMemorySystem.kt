@@ -355,6 +355,13 @@ class SgiMemorySystem(
     }
 
     @Synchronized
+    fun getAllIncidentsSnapshot(): List<IncidentMemoryEntry> {
+        val now = clockMs()
+        incidentRecords.removeAll { now > it.expiresAtMs }
+        return incidentRecords.toList()
+    }
+
+    @Synchronized
     fun deleteIncident(incidentId: String): Boolean = incidentRecords.removeAll { it.incidentId == incidentId }
 
     @Synchronized

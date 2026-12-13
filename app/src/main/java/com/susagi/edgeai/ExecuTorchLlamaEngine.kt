@@ -201,6 +201,23 @@ class ExecuTorchLlamaEngine(
 
     fun canLazyInitialize(): Boolean = isReady || (modelManager?.isReady() == true)
 
+    fun getLifecycleState(): ModelManager.ModelLifecycleState {
+        val mgr = modelManager
+        val isLoading = engineState == LlamaEngineState.LOADING
+        val isRunning = engineState == LlamaEngineState.GENERATING
+        if (engineState == LlamaEngineState.MODEL_INVALID || engineState == LlamaEngineState.ERROR) {
+            return ModelManager.ModelLifecycleState.FAILED
+        }
+        return mgr?.getLifecycleState(isEngineLoading = isLoading, isEngineRunning = isRunning)
+            ?: when (engineState) {
+                LlamaEngineState.LOADING -> ModelManager.ModelLifecycleState.LOADING
+                LlamaEngineState.GENERATING -> ModelManager.ModelLifecycleState.RUNNING
+                LlamaEngineState.LOADED, LlamaEngineState.OPERATIONAL -> ModelManager.ModelLifecycleState.READY
+                LlamaEngineState.MODEL_INVALID, LlamaEngineState.ERROR -> ModelManager.ModelLifecycleState.FAILED
+                else -> ModelManager.ModelLifecycleState.NOT_INSTALLED
+            }
+    }
+
     @Synchronized
     fun tryInitialize(): Boolean {
         if (isInitialized && nativeLlmModule != null) {
@@ -219,14 +236,33 @@ class ExecuTorchLlamaEngine(
                 return false
             }
 
+            // Pre-activation strict SHA-256 verification before passing weights to native LlmModule
+            val integrityCheck = modelManager.validateModelAsset(modelManager.modelFile, verifySha256 = true)
+            if (integrityCheck is ModelManager.ModelValidationResult.Incompatible ||
+                integrityCheck is ModelManager.ModelValidationResult.InvalidHeader ||
+                integrityCheck is ModelManager.ModelValidationResult.Truncated ||
+                integrityCheck is ModelManager.ModelValidationResult.NotFound
+            ) {
+                lastError = "Pre-activation integrity check failed (${integrityCheck.javaClass.simpleName}): ${modelManager.lastLifecycleError ?: "checksum/header invalid"}"
+                engineState = LlamaEngineState.MODEL_INVALID
+                isInitialized = false
+                nativeLlmModule = null
+                logE(lastError!!)
+                return false
+            }
+
             val modelPath = modelManager.modelFile.absolutePath
             val tokenizerPath = modelManager.tokenizerFile.absolutePath
+            val activeCap = modelManager.resolveActiveModelCapability()
 
             try {
                 val backend = backendFactory()
                 backend.load(modelPath, tokenizerPath, 0.2f)
                 nativeLlmModule = backend
-                logI("Successfully instantiated and loaded ExecuTorch native backend (realJni=${backend.isRealHardwareJni})!")
+                logI(
+                    "LOCAL_EXECUTORCH_OFFLINE_EXECUTION loaded model=${activeCap.modelId} " +
+                        "rev=${activeCap.revision} realJni=${backend.isRealHardwareJni} bearerRequired=false"
+                )
             } catch (e3: Throwable) {
                 lastError = "Native backend load notice: ${e3.message}"
                 logW(lastError!!)
@@ -702,11 +738,19 @@ class ExecuTorchLlamaEngine(
         val memSummary = modelManager?.getHardwareSummary() ?: emptyMap()
         val isArm64 = modelManager?.isArm64Supported() ?: true
         val modelSize = if (modelManager?.modelFile?.exists() == true) modelManager.modelFile.length() else 0L
+        val activeCap = modelManager?.resolveActiveModelCapability()
+        val hasStagedHandover = modelManager?.getActiveHandoverManifest() != null &&
+            modelManager.modelFile.exists()
+        val archLabel = if (hasStagedHandover && activeCap != null) {
+            "${activeCap.modelId} (${activeCap.chatTemplate.name})"
+        } else {
+            "Llama-3.2-1B-Instruct-Q4"
+        }
 
         return InferenceDiagnostics(
             engineName = name,
-            modelArchitecture = "Llama-3.2-1B-Instruct-Q4",
-            targetHardware = "${memSummary["cpu_abi"] ?: "arm64-v8a"} (${if (isArm64) "Arm64 XNNPACK" else "Generic CPU"})",
+            modelArchitecture = archLabel,
+            targetHardware = "${memSummary["cpu_abi"] ?: "arm64-v8a"} (${if (isArm64) "Arm64 XNNPACK" else "CPU XNNPACK"})",
             modelSizeBytes = modelSize,
             isModelLoaded = isReady,
             initializationLatencyMs = initLatencyMs,
@@ -781,8 +825,15 @@ class ExecuTorchLlamaEngine(
                 }
 
                 // Reset native context and pass echo = false with bounded seqLen
+                val activeCap = modelManager?.resolveActiveModelCapability()
+                val prevState = engineState
+                engineState = LlamaEngineState.GENERATING
                 try { module.resetContext() } catch (_: Throwable) {}
                 val effectiveSeqLen = maxSeqLen.coerceIn(256, 4096)
+                logI(
+                    "LOCAL_EXECUTORCH_OFFLINE_EXECUTION starting generate model=${activeCap?.modelId ?: "unknown"} " +
+                        "seqLen=$effectiveSeqLen realJni=${module.isRealHardwareJni} bearerRequired=false"
+                )
                 module.generate(prompt, effectiveSeqLen, object : org.pytorch.executorch.extension.llm.LlmCallback {
                     override fun onResult(token: String) {
                         if (earlyStopped) return
@@ -828,6 +879,11 @@ class ExecuTorchLlamaEngine(
                 val isEcho = isPromptEcho(rawOutput, prompt)
                 val isSuccess = nativeError == null && sanitized.isNotBlank() && tokenCount > 0 && !isEcho
                 val sourceTag = if (module.isRealHardwareJni) "LLAMA_EXECUTORCH" else "TEST_NATIVE_BACKEND_DOUBLE"
+                engineState = if (isSuccess) LlamaEngineState.OPERATIONAL else prevState
+                logI(
+                    "LOCAL_EXECUTORCH_OFFLINE_EXECUTION completed success=$isSuccess " +
+                        "source=$sourceTag tokens=$tokenCount latencyMs=$totalLatency bearerRequired=false"
+                )
 
                 NativeInferenceBenchmark(
                     prompt = prompt,

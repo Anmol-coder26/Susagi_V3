@@ -162,12 +162,13 @@ class RoomCodeActivity : ComponentActivity() {
         }
     }
 
-    private fun launchCall(code: String) {
+    private fun launchCall(code: String, devRelayMode: Boolean = false) {
         val cleanCode = RoomCode.sanitize(code)
         startActivity(
             Intent(this, VoipCallActivity::class.java)
                 .putExtra("channel_name", RoomCode.toChannel(cleanCode))
                 .putExtra("room_code", cleanCode)
+                .putExtra("dev_relay_mode", devRelayMode)
         )
     }
 }
@@ -453,6 +454,33 @@ private fun RoomCodeScreen(
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("START CALL AS HOST", fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 1.sp)
+                    }
+
+                    val canUseDevRelayFallback = healthStatus?.let {
+                        it.reachable && (!it.agoraAppIdOnDevice || !it.serverAppIdConfigured || (!it.serverCertificateConfigured && it.mode != "app_id_only_testing"))
+                    } == true
+                    if (canUseDevRelayFallback) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(context, VoipCallActivity::class.java)
+                                        .putExtra("channel_name", RoomCode.toChannel(myCode))
+                                        .putExtra("room_code", myCode)
+                                        .putExtra("dev_relay_mode", true)
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = GxShapeSm,
+                            border = BorderStroke(1.dp, GxWarning.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                "DEV AUDIO RELAY (Non-Agora Dev Test)",
+                                color = GxWarning,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))

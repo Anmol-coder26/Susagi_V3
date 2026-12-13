@@ -255,17 +255,43 @@ class WhisperModelManager(private val context: Context) {
     }
 
     /**
-     * Validates asset presence, minimum bounds, and ET12 magic headers before native load.
+     * Validates asset presence, minimum bounds, ET12 magic headers, and pinned SHA-256 integrity
+     * (when file size matches a known Whisper release or strict check requested) before native load.
      */
-    fun validateAssetsForNativeLoad(): Pair<Boolean, String?> {
+    fun validateAssetsForNativeLoad(verifySha256: Boolean = true): Pair<Boolean, String?> {
         if (!isReady()) {
             return false to "Whisper model assets missing (model, preprocessor, or tokenizer)"
         }
-        if (!hasValidExecuTorchMagic(modelFile)) {
-            return false to "Whisper model failed ET12 FlatBuffer header check: ${modelFile.name}"
+        val m = modelFile
+        val p = preprocessorFile
+        if (!hasValidExecuTorchMagic(m)) {
+            return false to "Whisper model failed ET12 FlatBuffer header check: ${m.name}"
         }
-        if (!hasValidExecuTorchMagic(preprocessorFile)) {
-            return false to "Whisper preprocessor failed ET12 FlatBuffer header check: ${preprocessorFile.name}"
+        if (!hasValidExecuTorchMagic(p)) {
+            return false to "Whisper preprocessor failed ET12 FlatBuffer header check: ${p.name}"
+        }
+        if (verifySha256) {
+            val matchedSpec = listOf(
+                com.susagi.edgeai.ModelManifest.WHISPER_SMALL_ARM,
+                com.susagi.edgeai.ModelManifest.WHISPER_TINY_ARM
+            ).firstOrNull { spec ->
+                m.name.equals(spec.modelFileName, ignoreCase = true) || m.length() == spec.modelSizeBytes
+            }
+            if (matchedSpec != null) {
+                if (m.length() != matchedSpec.modelSizeBytes) {
+                    return false to "Whisper model size mismatch for ${matchedSpec.profileId}: expected ${matchedSpec.modelSizeBytes}, got ${m.length()}"
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(65536)
+                m.inputStream().use { fis ->
+                    var n: Int
+                    while (fis.read(buf).also { n = it } != -1) digest.update(buf, 0, n)
+                }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha.equals(matchedSpec.modelSha256, ignoreCase = true)) {
+                    return false to "Whisper SHA-256 mismatch for ${matchedSpec.profileId}: expected ${matchedSpec.modelSha256}, got $actualSha"
+                }
+            }
         }
         return true to null
     }

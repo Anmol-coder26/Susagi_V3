@@ -294,11 +294,15 @@ data class ModelHandoverManifest(
     val tokenizerFormat: String = "HF_JSON",
     val approvedTokenizerUrl: String = "",
     val structuredOutputVerified: Boolean = true,
-    val minStructuredJsonValidity: Double = 0.85
+    val minStructuredJsonValidity: Double = 0.85,
+    val compatibleAbis: List<String> = emptyList(),
+    val isSpecializedModel: Boolean = false
 ) {
     fun supportsRuntime(runtime: String, abi: String): Boolean {
+        val abiOk = targetAbi.equals(abi, ignoreCase = true) ||
+            compatibleAbis.any { it.equals(abi, ignoreCase = true) }
         return targetRuntime.equals(runtime, ignoreCase = true) &&
-            targetAbi.equals(abi, ignoreCase = true) &&
+            abiOk &&
             sha256.length == 64 &&
             artifactSizeBytes > 0L &&
             structuredOutputVerified &&

@@ -1,4 +1,5 @@
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
@@ -8,6 +9,7 @@ const { RtcTokenBuilder, RtcRole } = require('agora-token');
 const admin = require('firebase-admin');
 const Ably = require('ably');
 const { createTrustedAlertsController, DeliveryStatus, ConsentStatus } = require('./routes/trusted_alerts');
+const { createDevAudioRelay } = require('./routes/dev_rtc_relay');
 
 const CHANNEL_NAME_REGEX = /^[A-Za-z0-9_-]{3,64}$/;
 const UID_MAX = 2147483647;
@@ -1037,7 +1039,9 @@ function createServerApp(options = {}) {
             agora: {
                 appIdConfigured: Boolean(APP_ID),
                 certificateConfigured: Boolean(APP_CERTIFICATE),
-                mode: APP_CERTIFICATE ? 'token_secured' : (ALLOW_APP_ID_ONLY_TESTING ? 'app_id_only_testing' : 'unconfigured_certificate')
+                mode: APP_CERTIFICATE ? 'token_secured' : (ALLOW_APP_ID_ONLY_TESTING ? 'app_id_only_testing' : 'unconfigured_certificate'),
+                devRelayAvailable: (!APP_ID || !APP_CERTIFICATE || String(env.ALLOW_DEV_AUDIO_RELAY ?? 'false').toLowerCase() === 'true'),
+                devRelayProvider: 'DEV_ONLY_AUDIO_RELAY_NOT_PRODUCTION_AGORA'
             },
             auth: {
                 firebaseConfigured: firebaseInitialized,
@@ -1208,6 +1212,34 @@ function createServerApp(options = {}) {
     const { mountProtectiveCallRoutes } = require('./routes/protective_calls');
     mountProtectiveCallRoutes(app, { authVerifier: verifyAuthToken });
 
+    const devRelayAllowed = () => (!APP_ID || !APP_CERTIFICATE || String(env.ALLOW_DEV_AUDIO_RELAY ?? 'false').toLowerCase() === 'true');
+    const devAudioRelay = createDevAudioRelay({
+        verifyAuthToken,
+        verifyBearerToken: (bearer, req) => {
+            if (!bearer) return null;
+            if (CALLING_API_TOKEN && constantTimeEquals(bearer, CALLING_API_TOKEN)) {
+                const hint = String(req.headers['x-participant-uid'] || '').trim();
+                if (!hint) return null;
+                return { uid: hint, rtcUid: deriveParticipantRtcUid(hint), authMethod: 'calling_api_token' };
+            }
+            if (SESSION_TOKEN_SECRET && bearer.startsWith('sgi_v3.')) {
+                const verified = verifySignedSessionToken(bearer, SESSION_TOKEN_SECRET);
+                if (verified && verified.valid) {
+                    return {
+                        uid: verified.claims.sub,
+                        rtcUid: verified.claims.rtcUid,
+                        deviceId: verified.claims.deviceId,
+                        authMethod: 'signed_session',
+                    };
+                }
+            }
+            return null;
+        },
+        validateChannelName,
+        isRelayAllowed: devRelayAllowed,
+    });
+    devAudioRelay.mountRoutes(app);
+
     app.use((err, _req, res, _next) => {
         if (err && err.message === 'CORS origin rejected') {
             return res.status(403).json({ error: 'CORS_FORBIDDEN' });
@@ -1217,6 +1249,16 @@ function createServerApp(options = {}) {
 
     app.locals.stopBackgroundTasks = () => {
         clearInterval(ringTimeoutInterval);
+        devAudioRelay.cleanup();
+    };
+    app.locals.attachWebSockets = (httpServer) => {
+        httpServer.on('upgrade', (req, socket, head) => {
+            const handled = devAudioRelay.handleUpgrade(req, socket, head);
+            if (!handled) {
+                socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+                socket.destroy();
+            }
+        });
     };
     app.locals.memoryState = { memoryUsers, memoryCalls, roomChannels, familyTokens };
     app.locals.helpers = {
@@ -1233,7 +1275,9 @@ function createServerApp(options = {}) {
 
 if (require.main === module) {
     const { app, port } = createServerApp();
-    app.listen(port, '0.0.0.0', () => {
+    const server = http.createServer(app);
+    app.locals.attachWebSockets(server);
+    server.listen(port, '0.0.0.0', () => {
         console.log(`Guardian Signaling & Call Server running on http://0.0.0.0:${port}`);
     });
 }

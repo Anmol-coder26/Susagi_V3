@@ -76,6 +76,9 @@ class VoipCallActivity : ComponentActivity() {
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (intent.getBooleanExtra("isolated_virtual_media_mode", false)) {
             CallDiagnostics.log("SIG", "VoipCallActivity started in isolated virtual-media harness mode for channel=$channelName")
+        } else if (intent.getBooleanExtra("dev_relay_mode", false)) {
+            CallDiagnostics.log("SIG", "VoipCallActivity started in DEV_ONLY_AUDIO_RELAY_NOT_PRODUCTION_AGORA mode for channel=$channelName")
+            viewModel.startControlledAudioSession(channelName = channelName, participantConsentGranted = true)
         } else if (hasMic) {
             initiateVoipCall()
         } else {

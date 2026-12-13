@@ -231,6 +231,19 @@ fun VoipCallScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                        Spacer(Modifier.height(2.dp))
+                        val providerChipText = when {
+                            uiState.isDevRelayCall -> "DEV AUDIO RELAY (Non-Agora) • STT: ${uiState.activeSttEngine}"
+                            uiState.isSimulatedCall -> "SIMULATED CALL • STT: ${uiState.activeSttEngine}"
+                            else -> "AGORA RTC • STT: ${uiState.activeSttEngine}"
+                        }
+                        Text(
+                            providerChipText,
+                            color = if (uiState.isDevRelayCall) GxWarning else GxPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace
+                        )
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {

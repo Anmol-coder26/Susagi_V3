@@ -108,6 +108,7 @@ enum class PackState(val label: String, val isOperational: Boolean) {
     LOADING("LOADING TO RAM", false),
     READY("READY & VERIFIED", true),
     FAILED("INTEGRITY FAILED", false),
+    UPDATE_AVAILABLE("UPDATE AVAILABLE", false),
     INCOMPATIBLE("ABI INCOMPATIBLE", false)
 }
 
@@ -195,7 +196,8 @@ fun ModelManagerScreen(
                 val ok = modelManager.importFromUri(uri, isTokenizer = false)
                 if (ok) {
                     pack4Ready = modelManager.isReady()
-                    val feedback = if (pack4Ready) "Llama 3.2 1B imported & verified! Ready." else "Model imported. Please also import tokenizer.json if missing."
+                    val activeModelName = modelManager.resolveActiveModelCapability().modelId
+                    val feedback = if (pack4Ready) "$activeModelName imported & verified! Ready." else "Model imported. Please also import tokenizer.json if missing."
                     Toast.makeText(ctx, feedback, Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(ctx, "Failed to import model file.", Toast.LENGTH_SHORT).show()
@@ -275,7 +277,13 @@ fun ModelManagerScreen(
                         supportedDeviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
                         tokenizerFile = modelManager.tokenizerFile.takeIf { it.exists() }
                     )
-                    handoverStatusNote = "${m.modelIdentifier} -> ${report.status.name}: ${report.reasons.joinToString("; ")}"
+                    if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+                        val installResult = modelManager.installFromHandoverManifestJson(manifestJson = jsonText) {}
+                        pack4Ready = modelManager.isReady()
+                        handoverStatusNote = "${m.modelIdentifier} -> ${installResult.status.name}: ${installResult.reasons.joinToString("; ")}"
+                    } else {
+                        handoverStatusNote = "${m.modelIdentifier} -> ${report.status.name}: ${report.reasons.joinToString("; ")}"
+                    }
                     Toast.makeText(ctx, handoverStatusNote, Toast.LENGTH_LONG).show()
                 }
             }
@@ -286,11 +294,25 @@ fun ModelManagerScreen(
     var selectedComparisonScenario by remember { mutableIntStateOf(0) }
 
     val packs = remember(pack2Installed, pack4Ready, pack4Downloading, llamaRuntimeVerified, handoverStatusNote) {
+        val mgrLifecycle = modelManager.getLifecycleState()
+        val integrity = modelManager.getModelIntegrity()
+        val activeCap = modelManager.resolveActiveModelCapability()
+        val activeStagedHandover = modelManager.getActiveHandoverManifest()
         val llamaState = when {
             pack4Downloading -> PackState.DOWNLOADING
+            mgrLifecycle == ModelManager.ModelLifecycleState.FAILED -> PackState.FAILED
+            mgrLifecycle == ModelManager.ModelLifecycleState.LOADING -> PackState.LOADING
+            mgrLifecycle == ModelManager.ModelLifecycleState.VERIFYING -> PackState.VERIFYING
+            mgrLifecycle == ModelManager.ModelLifecycleState.UPDATE_AVAILABLE -> PackState.UPDATE_AVAILABLE
             pack4Ready && llamaRuntimeVerified -> PackState.READY
             pack4Ready -> PackState.INSTALLED
             else -> PackState.NOT_INSTALLED
+        }
+        val handoverPackState = when {
+            activeStagedHandover != null && pack4Ready && llamaRuntimeVerified && activeCap.isSpecializedModel -> PackState.READY
+            activeStagedHandover != null && pack4Ready && activeCap.isSpecializedModel -> PackState.INSTALLED
+            mgrLifecycle == ModelManager.ModelLifecycleState.FAILED && activeStagedHandover != null -> PackState.FAILED
+            else -> PackState.INCOMPATIBLE
         }
         listOf(
             CapabilityPack(
@@ -310,15 +332,20 @@ fun ModelManagerScreen(
             CapabilityPack(
                 id = "pack_enhanced_llama",
                 packNumber = 2,
-                title = "Tier 2: SuSagi Local AI (Llama 3.2 1B)",
-                subtitle = "Llama 3.2 1B Instruct (SpinQuant Int4 XNNPACK)",
-                downloadSize = "1,082.48 MB",
-                installedSize = "~1.15 GB",
+                title = "Tier 2: SuSagi Local AI (${activeCap.modelId})",
+                subtitle = if (activeCap.isSpecializedModel) {
+                    "Specialized V3.3 ExecuTorch 1.5.1 XNNPACK (Offline Mode A)"
+                } else {
+                    "ExecuTorch 1.5.1 XNNPACK (${activeCap.revision})"
+                },
+                downloadSize = if (integrity != null) String.format("%.2f MB", integrity.sizeBytes / (1024.0 * 1024.0)) else "1,082.48 MB",
+                installedSize = if (integrity != null) String.format("%.2f MB", integrity.sizeBytes / (1024.0 * 1024.0)) else "~1.15 GB",
                 isBundled = false,
                 state = llamaState,
-                description = "Full Meta Llama 3.2 1B parameter reasoning model running via ExecuTorch Arm runtime for deep threat deconstruction, cyber forensics, general conversation, and incident summarization.",
-                sha256 = ModelManifest.LLAMA_3_2_1B_SPINQUANT.modelSha256,
-                requirements = "Arm64-v8a hardware, >= 3.0GB RAM, 1.8GB free storage.",
+                description = modelManager.lastLifecycleError
+                    ?: "On-device ExecuTorch reasoning model running locally with zero Bearer tokens required for offline cybersecurity investigation.",
+                sha256 = integrity?.sha256?.takeIf { it.isNotBlank() } ?: ModelManifest.LLAMA_3_2_1B_SPINQUANT.modelSha256,
+                requirements = "Arm64-v8a hardware or x86_64 emulator XNNPACK build, SHA-256 verified before load.",
                 estimatedRam = "~750 MB"
             ),
             CapabilityPack(
@@ -339,15 +366,23 @@ fun ModelManagerScreen(
                 id = "pack_harsh_qwen_handover",
                 packNumber = 4,
                 title = "Tier 4: SGI Fine-Tuned Qwen 2.5 1.5B (Handover)",
-                subtitle = "sgi_model_handover_v1.1 • EXPORT_INCOMPLETE",
-                downloadSize = "Pending Linux .pte Export",
-                installedSize = "~1.05 GB (Q4/SpinQuant Target)",
+                subtitle = if (activeStagedHandover != null) {
+                    "${activeStagedHandover.modelIdentifier} • ${if (handoverPackState == PackState.READY) "VERIFIED ACTIVE" else handoverPackState.label}"
+                } else {
+                    "sgi_model_handover_v1 • AWAITING_PRIVATE_V33_PTE"
+                },
+                downloadSize = if (activeStagedHandover != null) String.format("%.2f MB", activeStagedHandover.artifactSizeBytes / (1024.0 * 1024.0)) else "Pending Linux .pte Export",
+                installedSize = if (activeStagedHandover != null) String.format("%.2f MB", activeStagedHandover.artifactSizeBytes / (1024.0 * 1024.0)) else "~1.05 GB (8w_linear_emb8w Target)",
                 isBundled = false,
-                state = PackState.INCOMPATIBLE,
+                state = handoverPackState,
                 description = handoverStatusNote
-                    ?: "Harsh Qwen/Qwen2.5-1.5B-Instruct SGI v3.1 candidate. Manifest status is REJECTED_OR_EXPORT_INCOMPLETE_NO_CANDIDATE_APPROVED (artifact_sha256: PENDING_ACTUAL_LINUX_PTE_EXPORT). Baseline Llama 3.2 1B & Deterministic SafetyBarrier remain active.",
-                sha256 = "PENDING_ACTUAL_LINUX_PTE_EXPORT",
-                requirements = "ExecuTorch XNNPACK Arm64 Linux .pte export + SHA-256 verification.",
+                    ?: if (activeStagedHandover != null) {
+                        "Active handover manifest ${activeStagedHandover.modelIdentifier} (${activeStagedHandover.quantization}, SHA-256 ${activeStagedHandover.sha256.take(16)}...)."
+                    } else {
+                        "Harsh Qwen/Qwen2.5-1.5B-Instruct V3.3 candidate requires PRIVATE_MERGED_MODEL_ARCHIVE_URL in Linux CI to export 8w_linear_emb8w .pte. Fail-closed SHA-256 verification enforced."
+                    },
+                sha256 = activeStagedHandover?.sha256 ?: "PENDING_PRIVATE_V33_PTE_EXPORT",
+                requirements = "ExecuTorch 1.5.1 XNNPACK 8w_linear_emb8w .pte export + SHA-256 verification.",
                 estimatedRam = "~1.1 GB"
             )
         )
@@ -656,19 +691,16 @@ fun ModelManagerScreen(
                         Toast.makeText(ctx, "Download cancelled and partial file removed.", Toast.LENGTH_SHORT).show()
                     }
                 } else null,
-                onVerifyActivate = if (isLlamaPack && pack.state == PackState.INSTALLED) {
+                onVerifyActivate = if (isLlamaPack && pack.state in setOf(PackState.INSTALLED, PackState.FAILED, PackState.READY)) {
                     {
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) { llamaEngine.tryInitialize() }
-                            llamaRuntimeVerified = llamaEngine.isRealNativeJniActive
-                            val msg = if (ok && llamaRuntimeVerified) {
-                                "Native ExecuTorch Llama verified & READY!"
-                            } else if (ok) {
-                                "Asset loaded in JVM/fallback mode (hardware JNI not active on this host)."
-                            } else {
-                                "Native verification failed — deterministic protection remains active."
+                            val outcome = withContext(Dispatchers.IO) {
+                                com.susagi.agent.orchestration.SgiGuardianRuntime.activateAndVerifyNativeModel(ctx)
                             }
-                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                            pack4Ready = modelManager.isReady()
+                            llamaRuntimeVerified = llamaEngine.isRealNativeJniActive
+                            handoverStatusNote = modelManager.lastLifecycleError ?: outcome.statusMessage
+                            Toast.makeText(ctx, outcome.statusMessage, Toast.LENGTH_LONG).show()
                         }
                     }
                 } else null,

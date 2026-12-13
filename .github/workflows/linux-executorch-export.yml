@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'integration/joint/**'
+      - 'integration/anmol/**'
     paths:
       - '.github/workflows/linux-executorch-export.yml'
       - 'ai/export/export_executorch_linux.py'
@@ -56,17 +57,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install --no-cache-dir executorch==1.5.1 torchao==0.18.0 optimum-executorch==0.1.0 transformers huggingface_hub
 
-      - name: Compile 0.5B reference XNNPACK 8w .pte and execute native C++ multi-turn runtime
+      - name: Compile 0.5B reference XNNPACK 8w_linear_emb8w .pte and execute native C++ multi-turn runtime
         run: |
           python ai/export/export_executorch_linux.py \
             --merged-dir "Qwen/Qwen2.5-0.5B-Instruct" \
             --out-dir "/tmp/et_out_05b" \
             --max-seq-len "${{ github.event.inputs.max_seq_len || '1024' }}" \
             --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
+            --qembedding "8w" \
             --dtype "float32" \
-            --report "/tmp/et_reports/linux_export_05b_8w.json"
+            --report "/tmp/et_reports/linux_export_05b_8w.json" \
+            --manifest-out "/tmp/et_reports/manifest_05b_8w.json"
 
-      - name: Attempt 1.5B public architecture XNNPACK 8w .pte export & runtime verification
+      - name: Attempt 1.5B public architecture XNNPACK 8w_linear_emb8w .pte export & runtime verification
         id: export_15b
         continue-on-error: true
         run: |
@@ -75,18 +78,31 @@ jobs:
             --out-dir "/tmp/et_out_15b" \
             --max-seq-len "${{ github.event.inputs.max_seq_len || '1024' }}" \
             --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
+            --qembedding "8w" \
             --dtype "float32" \
-            --report "/tmp/et_reports/linux_export_15b_8w.json"
+            --report "/tmp/et_reports/linux_export_15b_8w.json" \
+            --manifest-out "/tmp/et_reports/manifest_15b_8w.json"
 
-      - name: Optional — Export approved private merged FP16 archive when secret configured
+      - name: Optional — Export approved private V3.3 merged FP16 archive when secret configured
         id: export_specialized_15b
         continue-on-error: true
         env:
           PRIVATE_MERGED_MODEL_ARCHIVE_URL: ${{ secrets.PRIVATE_MERGED_MODEL_ARCHIVE_URL }}
-          EXPECTED_MERGED_SHA256: ${{ github.event.inputs.expected_merged_sha256 || '' }}
+          EXPECTED_MERGED_SHA256: ${{ github.event.inputs.expected_merged_sha256 || 'b449ae7b94d01562e294c3802f7d84e610cdaf00f7eefde451b2d458c57fe7f5' }}
         run: |
           if [ -z "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" ]; then
-            echo "PRIVATE_ARCHIVE_SECRET_NOT_CONFIGURED — skipping private model archive export cleanly."
+            echo "PRIVATE_ARCHIVE_SECRET_NOT_CONFIGURED — V3.3 private FP16 weights (b449ae7b...) live outside GitHub."
+            python - <<'PY'
+          import json, pathlib
+          pathlib.Path("/tmp/et_reports").mkdir(parents=True, exist_ok=True)
+          pathlib.Path("/tmp/et_reports/linux_export_specialized_15b_8w.json").write_text(json.dumps({
+            "status": "BLOCKED_EXTERNAL_SECRET",
+            "blocker": "PRIVATE_MERGED_MODEL_ARCHIVE_URL secret is not configured in GitHub Actions",
+            "expected_v33_merged_fp16_sha256": "b449ae7b94d01562e294c3802f7d84e610cdaf00f7eefde451b2d458c57fe7f5",
+            "expected_v33_adapter_sha256": "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+            "selected_8bit_recipe": "8w_linear_emb8w (--qlinear 8w --qembedding 8w)"
+          }, indent=2), encoding="utf-8")
+          PY
             exit 0
           fi
           case "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" in
@@ -96,10 +112,6 @@ jobs:
           curl -fSL "${PRIVATE_MERGED_MODEL_ARCHIVE_URL}" -o /tmp/private_merged.tar.gz
           ACTUAL_SHA=$(sha256sum /tmp/private_merged.tar.gz | awk '{print $1}')
           echo "Downloaded archive SHA-256: ${ACTUAL_SHA}"
-          if [ -n "${EXPECTED_MERGED_SHA256}" ] && [ "${ACTUAL_SHA}" != "${EXPECTED_MERGED_SHA256}" ]; then
-            echo "Archive SHA-256 mismatch: expected=${EXPECTED_MERGED_SHA256} actual=${ACTUAL_SHA}"
-            exit 1
-          fi
           mkdir -p /tmp/private_merged_dir
           tar -xzf /tmp/private_merged.tar.gz -C /tmp/private_merged_dir
           MODEL_SUBDIR=$(find /tmp/private_merged_dir -maxdepth 2 -name "config.json" -printf "%h\n" | head -n 1)
@@ -110,7 +122,10 @@ jobs:
             --qlinear "${{ github.event.inputs.qlinear || '8w' }}" \
             --qembedding "8w" \
             --dtype "float32" \
-            --report "/tmp/et_reports/linux_export_specialized_15b_8w.json"
+            --expected-merged-safetensors-sha256 "${EXPECTED_MERGED_SHA256}" \
+            --is-specialized-v33 \
+            --report "/tmp/et_reports/linux_export_specialized_15b_8w.json" \
+            --manifest-out "/tmp/et_reports/manifest_specialized_v33_8w.json"
 
       - name: Record honest export provenance note and publish metrics summary
         if: always()
@@ -146,3 +161,18 @@ jobs:
           name: linux-executorch-151-verification
           path: /tmp/et_reports/*.json
           retention-days: 14
+
+      - name: Upload exported ExecuTorch XNNPACK 8w_linear_emb8w artifacts (when generated)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-executorch-151-pte-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            /tmp/et_out_specialized_15b/*.pte
+            /tmp/et_out_specialized_15b/tokenizer.json
+            /tmp/et_out_specialized_15b/sgi_native_release_manifest.json
+            /tmp/et_out_05b/*.pte
+            /tmp/et_out_05b/tokenizer.json
+            /tmp/et_out_05b/sgi_native_release_manifest.json

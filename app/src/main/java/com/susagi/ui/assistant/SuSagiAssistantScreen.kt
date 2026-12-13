@@ -400,6 +400,7 @@ fun SuSagiAssistantScreen(
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.susagi.agent.orchestration.SgiGuardianRuntime.restorePersistedStateIfNeeded(ctx)
             capabilityController.refreshCapabilityState()
             if (!llamaEngine.isReady && modelManager.isReady()) {
                 llamaEngine.tryInitialize()
@@ -1103,13 +1104,18 @@ fun SuSagiAssistantScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
+                            val modeTag = if (liveRuntimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE) {
+                                "MODE A: NATIVE ON-DEVICE (OFFLINE)"
+                            } else {
+                                "MODE B: HOSTED RESEARCH (TLS)"
+                            }
                             val tierSubtitle = when (liveRuntimeStatus.capabilityTierLabel) {
                                 com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_NATIVE_INFERENCE ->
-                                    "⚡ ON-DEVICE NATIVE AI (${liveRuntimeStatus.modelId})"
+                                    "⚡ $modeTag • ${liveRuntimeStatus.nativeModelIdentity} (${liveRuntimeStatus.nativeSha256Short.ifBlank { "sha-pending" }})"
                                 com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE ->
-                                    "🔬 HOSTED TLS REFERENCE (${liveRuntimeStatus.modelId} • NOT On-Device AI)"
+                                    "🔬 $modeTag • ${liveRuntimeStatus.modelId} • NOT On-Device AI"
                                 else -> if (isIntelligenceActive) {
-                                    "⚡ On-Device Llama 3.2 1B • Build D74"
+                                    "⚡ $modeTag • ${liveRuntimeStatus.nativeModelIdentity.ifBlank { liveRuntimeStatus.modelId }}"
                                 } else {
                                     "🛡️ OFFLINE DETERMINISTIC SHIELD • Native AI Unprovisioned"
                                 }
@@ -1195,7 +1201,7 @@ fun SuSagiAssistantScreen(
                                     AssistantMessage(
                                         isUser = false,
                                         text = if (isIntelligenceActive)
-                                            "Session reset. I am SuSagi AI, powered by on-device Llama 3.2 1B. Ask any question about general knowledge, coding, math, or cybersecurity."
+                                            "Session reset. I am SuSagi AI, powered by ${liveRuntimeStatus.nativeModelIdentity.ifBlank { liveRuntimeStatus.modelId }}. Ask any question about general knowledge, coding, math, or cybersecurity."
                                         else
                                             "Session reset. SuSagi is running in Core Mode with deterministic security tools. Ask any cybersecurity question or use specialized inspection tools.",
                                         suggestedActions = if (isIntelligenceActive) listOf(
@@ -1251,13 +1257,18 @@ fun SuSagiAssistantScreen(
                 }
                 val isHostedRefActive = liveRuntimeStatus.capabilityTierLabel ==
                     com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
+                val nativeLabelName = liveRuntimeStatus.nativeModelIdentity.ifBlank { "Local Model" }
                 val badgeText = when {
-                    capState.isLlamaVerified -> "⚡ On-Device Native AI Active (Llama 3.2 1B)"
-                    isHostedRefActive -> "🔬 Hosted Reference LLM (${liveRuntimeStatus.modelId} • Research Mode • NOT On-Device AI)"
-                    capState.isVerifyingLlama -> "⏳ Validating On-Device Llama Execution..."
-                    llamaEngine.isReady && !capState.isLlamaVerified && capState.lastHealthCheckError != null -> "⚠️ Llama Verification Failed"
-                    llamaEngine.isReady -> "● Llama Model Loaded (Tap to Verify)"
-                    else -> "🛡️ Offline Deterministic Shield (Native AI Unprovisioned)"
+                    liveRuntimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE && capState.isLlamaVerified ->
+                        "⚡ Mode A Native Active ($nativeLabelName • Offline)"
+                    liveRuntimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.HOSTED_RESEARCH && isHostedRefActive ->
+                        "🔬 Mode B Hosted Reference (${liveRuntimeStatus.modelId} • TLS Research • NOT On-Device)"
+                    capState.isVerifyingLlama -> "⏳ Validating On-Device Model Execution..."
+                    llamaEngine.isReady && !capState.isLlamaVerified && capState.lastHealthCheckError != null -> "⚠️ Native Verification Failed (${capState.lastHealthCheckError})"
+                    liveRuntimeStatus.nativeLifecycleState == com.susagi.edgeai.ModelManager.ModelLifecycleState.FAILED ->
+                        "⚠️ ${liveRuntimeStatus.nativeModelIdentity} (Fail-Closed)"
+                    llamaEngine.isReady -> "● Native Model Loaded ($nativeLabelName • Tap to Verify)"
+                    else -> "🛡️ Offline Deterministic Shield (Mode A Ready • Native .pte Unprovisioned)"
                 }
                 val badgeActionText = when {
                     capState.isLlamaVerified -> "• Manage"
@@ -1333,7 +1344,7 @@ fun SuSagiAssistantScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    capState.activationDescription.ifBlank { "SuSagi Intelligence is now active. Native Llama 3.2 1B reasoning is verified on Arm hardware." },
+                                    capState.activationDescription.ifBlank { "SuSagi Intelligence is now active. ${liveRuntimeStatus.nativeModelIdentity.ifBlank { "Native" }} reasoning verified." },
                                     color = Color(0xFFA7F3D0),
                                     fontSize = 10.sp
                                 )
@@ -1344,6 +1355,74 @@ fun SuSagiAssistantScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable { capabilityController.dismissActivationBanner() }.padding(horizontal = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Explicit Mode A (Native On-Device) / Mode B (Hosted Research) Switcher & Cold-Restart History
+                val persistedSummaries by com.susagi.agent.orchestration.SgiGuardianRuntime.persistedSummaries.collectAsState()
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isModeA = liveRuntimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE
+                    Surface(
+                        color = if (isModeA) GxSafeSoft else GxSurfaceAlt,
+                        shape = GxShapePill,
+                        border = BorderStroke(1.dp, if (isModeA) GxSafe else GxBorder),
+                        modifier = Modifier.clickable {
+                            com.susagi.agent.orchestration.SgiGuardianRuntime.setOperatingMode(
+                                com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE,
+                                ctx
+                            )
+                            Toast.makeText(ctx, "Switched to Mode A: Native On-Device (Offline)", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text(
+                            "Mode A: Native Offline",
+                            color = if (isModeA) GxSafe else GxTextMid,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        color = if (!isModeA) GxWarningSoft else GxSurfaceAlt,
+                        shape = GxShapePill,
+                        border = BorderStroke(1.dp, if (!isModeA) GxWarning else GxBorder),
+                        modifier = Modifier.clickable {
+                            val switched = com.susagi.agent.orchestration.SgiGuardianRuntime.setOperatingMode(
+                                com.susagi.agent.orchestration.GuardianOperatingMode.HOSTED_RESEARCH,
+                                ctx
+                            )
+                            if (!switched) {
+                                showReferenceServerDialog = true
+                            }
+                        }
+                    ) {
+                        Text(
+                            "Mode B: Hosted TLS",
+                            color = if (!isModeA) GxWarning else GxTextMid,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (persistedSummaries.isNotEmpty()) {
+                        Surface(
+                            color = GxSurfaceAlt,
+                            shape = GxShapePill,
+                            border = BorderStroke(1.dp, GxBorder)
+                        ) {
+                            Text(
+                                "Mem: ${persistedSummaries.size} saved",
+                                color = GxPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }

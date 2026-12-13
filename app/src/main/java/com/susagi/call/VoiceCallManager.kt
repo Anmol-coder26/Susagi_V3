@@ -106,10 +106,11 @@ class VoiceCallManager(
                 .getString("preferred_stt_mode", null)
                 ?.let { runCatching { SttEngineMode.valueOf(it) }.getOrNull() }
         }.getOrNull()
-        val resolvedMode = preferredSttMode ?: if (whisperProvisioned) {
-            SttEngineMode.AUTO_HYBRID
-        } else {
-            SttEngineMode.BHASHINI_ONLINE
+        val resolvedMode = preferredSttMode ?: when {
+            whisperProvisioned && bhashiniEndpointUrl.isBlank() && bhashiniAuthToken.isNullOrBlank() ->
+                SttEngineMode.WHISPER_OFFLINE
+            whisperProvisioned -> SttEngineMode.AUTO_HYBRID
+            else -> SttEngineMode.BHASHINI_ONLINE
         }
         GuardianPipelineCoordinator(
             geminiApiKey = geminiApiKey,

@@ -413,6 +413,22 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     Column {
+                        val runtimeStatus by com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.collectAsState()
+                        val homeModeLabel = when {
+                            runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.HOSTED_RESEARCH &&
+                                runtimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE ->
+                                "🔬 Mode B: Hosted Research (${runtimeStatus.modelId})"
+                            runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE &&
+                                runtimeStatus.nativeLifecycleState == com.susagi.edgeai.ModelManager.ModelLifecycleState.READY ->
+                                "⚡ Mode A: Native AI (${runtimeStatus.nativeModelIdentity})"
+                            else -> "🛡️ Offline Deterministic Shield"
+                        }
+                        val homeModeColor = when {
+                            runtimeStatus.nativeLifecycleState == com.susagi.edgeai.ModelManager.ModelLifecycleState.READY &&
+                                runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE -> GxSafe
+                            runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.HOSTED_RESEARCH -> GxWarning
+                            else -> GxPrimary
+                        }
                         Text(
                             "${state.name}'s Guardian",
                             color = GxTextHi,
@@ -420,8 +436,8 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "✓ On-Device AI Active",
-                            color = GxSafe,
+                            homeModeLabel,
+                            color = homeModeColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )

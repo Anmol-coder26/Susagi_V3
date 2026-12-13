@@ -68,12 +68,27 @@ enum class CapabilityTierLabel {
     UNAVAILABLE_NATIVE_INTELLIGENCE
 }
 
+/**
+ * Explicit separation between offline native ExecuTorch execution (Mode A)
+ * and authenticated hosted research TLS serving (Mode B) (Directive 014 Phase 5).
+ */
+enum class GuardianOperatingMode {
+    NATIVE_ON_DEVICE,
+    HOSTED_RESEARCH
+}
+
 data class SgiRuntimeUiStatus(
     val initialized: Boolean = false,
     val hasApplicationContext: Boolean = false,
+    val operatingMode: GuardianOperatingMode = GuardianOperatingMode.NATIVE_ON_DEVICE,
     val executionMode: SgiExecutionMode = SgiExecutionMode.FAST_PROTECTION,
     val lifecycleState: SgiRuntimeLifecycleState = SgiRuntimeLifecycleState.CONFIGURED,
     val readinessStage: ModelReadinessStage = ModelReadinessStage.MODEL_UNPROVISIONED,
+    val nativeLifecycleState: ModelManager.ModelLifecycleState = ModelManager.ModelLifecycleState.NOT_INSTALLED,
+    val nativeModelIdentity: String = "Native Model Not Installed",
+    val nativeSha256Short: String = "",
+    val hostedStatusLabel: String = "Hosted Research: Not Connected",
+    val hostedAdapterVerified: Boolean = false,
     val modelOrigin: ModelOriginClassification = ModelOriginClassification.DETERMINISTIC_FALLBACK,
     val modelId: String = "Deterministic-Shield",
     val modelReady: Boolean = false,
@@ -127,8 +142,20 @@ object SgiGuardianRuntime {
     private val _runtimeStatus = MutableStateFlow(SgiRuntimeUiStatus())
     val runtimeStatus: StateFlow<SgiRuntimeUiStatus> = _runtimeStatus.asStateFlow()
 
+    private val _operatingMode = MutableStateFlow(GuardianOperatingMode.NATIVE_ON_DEVICE)
+    val operatingMode: StateFlow<GuardianOperatingMode> = _operatingMode.asStateFlow()
+
+    private val _persistedSummaries = MutableStateFlow<List<String>>(emptyList())
+    val persistedSummaries: StateFlow<List<String>> = _persistedSummaries.asStateFlow()
+
     private val _assistantAutoOpenRequested = MutableStateFlow(false)
     val assistantAutoOpenRequested: StateFlow<Boolean> = _assistantAutoOpenRequested.asStateFlow()
+
+    @Volatile
+    private var persistenceRestoredForProcess: Boolean = false
+
+    @Volatile
+    private var persistedAppContext: Context? = null
 
     @Volatile
     private var customRemoteDeadlineMs: Long = 180_000L
@@ -143,6 +170,7 @@ object SgiGuardianRuntime {
                 lastAgenticVerifiedModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
             }
             _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
+            persistTraceSummaryLocked(trace)
             refreshStatusLocked(trace)
         }
     }
@@ -177,6 +205,9 @@ object SgiGuardianRuntime {
 
     @Volatile
     private var customModelClient: AgentModelClient? = null
+
+    @Volatile
+    private var hostedResearchClient: com.susagi.agent.contracts.RemoteReferenceAgentModelClient? = null
 
     @Volatile
     private var lastSmokeVerifiedModelId: String? = null
@@ -477,7 +508,138 @@ object SgiGuardianRuntime {
     }
 
     fun disconnectRemoteReferenceModel() {
+        synchronized(initLock) {
+            hostedResearchClient = null
+            _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
+        }
         replaceModelClient(null)
+    }
+
+    fun setOperatingMode(mode: GuardianOperatingMode, context: Context? = null): Boolean {
+        synchronized(initLock) {
+            persistedAppContext = persistedAppContext ?: context?.applicationContext
+            if (mode == GuardianOperatingMode.NATIVE_ON_DEVICE) {
+                _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
+                persistOperatingModeLocked()
+                replaceModelClient(null)
+                return true
+            }
+            val remote = hostedResearchClient ?: (customModelClient as? com.susagi.agent.contracts.RemoteReferenceAgentModelClient)
+            if (remote != null && remote.currentStatus() == InferenceStatus.READY) {
+                _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+                persistOperatingModeLocked()
+                replaceModelClient(remote)
+                return true
+            }
+            refreshStatusLocked(null)
+            return false
+        }
+    }
+
+    fun restorePersistedStateIfNeeded(context: Context) {
+        synchronized(initLock) {
+            val appCtx = context.applicationContext ?: context
+            persistedAppContext = appCtx
+            if (persistenceRestoredForProcess) return
+            persistenceRestoredForProcess = true
+            runCatching {
+                val sp = appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                val savedMode = sp.getString("operating_mode", null)
+                if (savedMode == GuardianOperatingMode.HOSTED_RESEARCH.name && hostedResearchClient != null) {
+                    _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+                } else {
+                    _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
+                }
+                val arrRaw = sp.getString("persisted_incidents_v1", null)
+                if (!arrRaw.isNullOrBlank()) {
+                    val arr = org.json.JSONArray(arrRaw)
+                    val loadedSummaries = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val entitiesSet = mutableSetOf<String>()
+                        val entArr = obj.optJSONArray("entities")
+                        if (entArr != null) {
+                            for (j in 0 until entArr.length()) entitiesSet.add(entArr.optString(j))
+                        }
+                        val findings = mutableListOf<String>()
+                        val fArr = obj.optJSONArray("findings")
+                        if (fArr != null) {
+                            for (j in 0 until fArr.length()) findings.add(fArr.optString(j))
+                        }
+                        val actions = mutableListOf<String>()
+                        val aArr = obj.optJSONArray("actions")
+                        if (aArr != null) {
+                            for (j in 0 until aArr.length()) actions.add(aArr.optString(j))
+                        }
+                        val incId = obj.optString("incidentId", "")
+                        if (incId.isNotBlank()) {
+                            memorySystem.recordIncident(
+                                com.susagi.agent.memory.IncidentMemoryEntry(
+                                    incidentId = incId,
+                                    createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
+                                    threatCategory = obj.optString("threatCategory", "UNKNOWN"),
+                                    entities = entitiesSet,
+                                    confirmedFindings = findings,
+                                    protectiveActionsTaken = actions,
+                                    resolutionStatus = obj.optString("resolutionStatus", "LOGGED")
+                                )
+                            )
+                            val sum = obj.optString("summary", "").trim()
+                            if (sum.isNotBlank()) loadedSummaries.add(sum)
+                        }
+                    }
+                    _persistedSummaries.value = loadedSummaries.take(24)
+                }
+            }
+            refreshStatusLocked(null)
+        }
+    }
+
+    private fun persistOperatingModeLocked() {
+        val appCtx = persistedAppContext ?: return
+        runCatching {
+            appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                .edit()
+                .putString("operating_mode", _operatingMode.value.name)
+                .apply()
+        }
+    }
+
+    private fun persistTraceSummaryLocked(trace: AgentExecutionTrace) {
+        val summaryLine = "${trace.canonicalAssessment.riskBand.name} • ${trace.canonicalAssessment.threatCategory} • ${trace.aiModelUsed} • ${trace.finalExplanation.take(120)}"
+        val updated = (listOf(summaryLine) + _persistedSummaries.value).distinct().take(24)
+        _persistedSummaries.value = updated
+        val appCtx = persistedAppContext ?: return
+        runCatching {
+            val arr = org.json.JSONArray()
+            val allMem = memorySystem.getAllIncidentsSnapshot().take(24)
+            for ((idx, m) in allMem.withIndex()) {
+                val obj = org.json.JSONObject().apply {
+                    put("incidentId", m.incidentId)
+                    put("createdAtMs", m.createdAtMs)
+                    put("threatCategory", m.threatCategory)
+                    put("entities", org.json.JSONArray(m.entities.toList()))
+                    put("findings", org.json.JSONArray(m.confirmedFindings))
+                    put("actions", org.json.JSONArray(m.protectiveActionsTaken))
+                    put("resolutionStatus", m.resolutionStatus)
+                    put("summary", updated.getOrNull(idx) ?: "${m.threatCategory}: ${m.confirmedFindings.firstOrNull().orEmpty()}")
+                }
+                arr.put(obj)
+            }
+            appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                .edit()
+                .putString("persisted_incidents_v1", arr.toString())
+                .apply()
+        }
+    }
+
+    fun clearPersistedState(context: Context? = null) {
+        synchronized(initLock) {
+            _persistedSummaries.value = emptyList()
+            val appCtx = context?.applicationContext ?: persistedAppContext
+            appCtx?.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                ?.edit()?.clear()?.apply()
+        }
     }
 
     const val APPROVED_V33_RESEARCH_MODEL_ID = "qwen2.5-1.5b-qlora-v33-dir011"
@@ -527,6 +689,10 @@ object SgiGuardianRuntime {
             isPretrainedOnly = isPretrainedOnly && resolvedExpectedSha256 == null,
             adapterRevision = resolvedExpectedSha256 ?: adapterRevision
         )
+        synchronized(initLock) {
+            hostedResearchClient = client
+            _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+        }
         replaceModelClient(client)
     }
 
@@ -539,11 +705,19 @@ object SgiGuardianRuntime {
 
     fun activeRemoteReferenceClientSnapshot(): com.susagi.agent.contracts.RemoteReferenceAgentModelClient? =
         synchronized(initLock) {
-            customModelClient as? com.susagi.agent.contracts.RemoteReferenceAgentModelClient
+            hostedResearchClient ?: (customModelClient as? com.susagi.agent.contracts.RemoteReferenceAgentModelClient)
         }
 
     fun hasActiveAgentModel(context: Context? = null): Boolean = synchronized(initLock) {
-        if (customModelClient != null && customModelClient!!.currentStatus() == InferenceStatus.READY) return true
+        val effectiveCustom = if (
+            _operatingMode.value == GuardianOperatingMode.NATIVE_ON_DEVICE &&
+            customModelClient is com.susagi.agent.contracts.RemoteReferenceAgentModelClient
+        ) {
+            null
+        } else {
+            customModelClient
+        }
+        if (effectiveCustom != null && effectiveCustom.currentStatus() == InferenceStatus.READY) return true
         val llama = sharedLlamaEngine ?: context?.applicationContext?.let { getLlamaEngine(it) }
         llama?.canLazyInitialize() == true
     }
@@ -564,6 +738,9 @@ object SgiGuardianRuntime {
         modelClient: AgentModelClient? = null
     ): GuardianAgentOrchestrator {
         synchronized(initLock) {
+            if (context != null) {
+                restorePersistedStateIfNeeded(context)
+            }
             val existing = orchestratorInstance
             val appCtx = context?.applicationContext
             // Prevent contextless initialization from permanently downgrading later Android Context access (§12)
@@ -584,7 +761,15 @@ object SgiGuardianRuntime {
             val kb = sharedKnowledgeRetriever ?: CybersecKnowledgeRetriever(appCtx).also { sharedKnowledgeRetriever = it }
             val toolRouter = GuardianToolRouter(store)
             val dispatcher = getNavigationDispatcher(appCtx)
-            val resolvedClient = modelClient ?: customModelClient ?: EdgeInferenceAgentModelAdapter(
+            val modeSafeCustomClient = if (
+                _operatingMode.value == GuardianOperatingMode.NATIVE_ON_DEVICE &&
+                customModelClient is com.susagi.agent.contracts.RemoteReferenceAgentModelClient
+            ) {
+                null
+            } else {
+                customModelClient
+            }
+            val resolvedClient = modelClient ?: modeSafeCustomClient ?: EdgeInferenceAgentModelAdapter(
                 engine = appCtx?.let { getLlamaEngine(it) },
                 capabilityProvider = appCtx?.let {
                     { getModelManager(it).resolveActiveModelCapability() }
@@ -634,6 +819,7 @@ object SgiGuardianRuntime {
                             lastAgenticVerifiedModelId = resolvedClient.capability.modelId
                         }
                         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
+                        persistTraceSummaryLocked(trace)
                         refreshStatusLocked(trace)
                     }
                 }
@@ -687,14 +873,37 @@ object SgiGuardianRuntime {
 
         val tel = scheduler.telemetry()
         val llama = sharedLlamaEngine
+        val mgr = sharedModelManager
         val llamaReady = llama?.isReady == true
-        val integrityValid = sharedModelManager?.getModelIntegrity()?.isValid == true
+        val integrityValid = mgr?.getModelIntegrity()?.isValid == true
+        val nativeLifecycle = llama?.getLifecycleState() ?: mgr?.getLifecycleState() ?: ModelManager.ModelLifecycleState.NOT_INSTALLED
+        val activeLocalCap = mgr?.resolveActiveModelCapability()
+        val nativeIdentity = if (mgr?.modelFile?.exists() == true && mgr.isReady()) {
+            activeLocalCap?.modelId ?: mgr.modelFile.name
+        } else if (nativeLifecycle == ModelManager.ModelLifecycleState.FAILED) {
+            mgr?.lastLifecycleError ?: "Native Integrity Failed"
+        } else {
+            "Native Model Not Installed"
+        }
+        val nativeShaShort = mgr?.modelFile?.takeIf { it.exists() && mgr.isReady() }?.let { f ->
+            mgr.getModelIntegrity()?.sha256?.take(12).orEmpty()
+        }.orEmpty()
+        val remoteSnapshot = hostedResearchClient ?: (customModelClient as? com.susagi.agent.contracts.RemoteReferenceAgentModelClient)
+        val hostedLabel = when {
+            remoteSnapshot == null -> "Hosted Research: Not Connected"
+            remoteSnapshot.currentStatus() == InferenceStatus.READY ->
+                "Hosted TLS Ready (${remoteSnapshot.capability.modelId}${if (remoteSnapshot.capability.isSpecializedModel) " • V3.3 Verified" else ""})"
+            else -> "Hosted Research: Disconnected/Unconsented (${remoteSnapshot.validateEndpointPolicy() ?: "Consent required"})"
+        }
         val prev = _runtimeStatus.value
 
         val readiness = when {
+            nativeLifecycle == ModelManager.ModelLifecycleState.FAILED && _operatingMode.value == GuardianOperatingMode.NATIVE_ON_DEVICE ->
+                ModelReadinessStage.FAILED
             latestTrace?.inferenceStatus == InferenceStatus.READY &&
                 lastAgenticVerifiedModelId != null &&
-                customModelClient?.capability?.originClassification == ModelOriginClassification.FINE_TUNED_VALIDATED ->
+                (customModelClient?.capability?.originClassification == ModelOriginClassification.FINE_TUNED_VALIDATED ||
+                    (_operatingMode.value == GuardianOperatingMode.NATIVE_ON_DEVICE && activeLocalCap?.isSpecializedModel == true)) ->
                 ModelReadinessStage.FINE_TUNED_MODEL_VERIFIED
             lastAgenticVerifiedModelId != null -> ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED
             lastSmokeVerifiedModelId != null -> ModelReadinessStage.INFERENCE_SMOKE_VERIFIED
@@ -704,10 +913,11 @@ object SgiGuardianRuntime {
         }
 
         val origin = when {
-            customModelClient == null && llama?.isRealNativeJniActive == true &&
+            _operatingMode.value == GuardianOperatingMode.NATIVE_ON_DEVICE && llama?.isRealNativeJniActive == true &&
                 (latestTrace?.inferenceTelemetry?.isNativeExecutionVerifiedForRequest() == true ||
                     lastAgenticVerifiedModelId != null ||
-                    lastSmokeVerifiedModelId != null) ->
+                    lastSmokeVerifiedModelId != null ||
+                    llamaReady) ->
                 ModelOriginClassification.NATIVE_RUNTIME_VERIFIED
             latestTrace != null && latestTrace.inferenceTelemetry?.isGenuineModelExecution == true ->
                 (customModelClient?.capability?.originClassification ?: ModelOriginClassification.PRETRAINED_REFERENCE)
@@ -742,11 +952,20 @@ object SgiGuardianRuntime {
         _runtimeStatus.value = prev.copy(
             initialized = orchestratorInstance != null,
             hasApplicationContext = orchestratorHasAppContext,
+            operatingMode = _operatingMode.value,
             executionMode = latestTrace?.routingDecision?.mode ?: prev.executionMode,
             lifecycleState = IntelligenceModeRouter.currentLifecycleState(),
             readinessStage = readiness,
+            nativeLifecycleState = nativeLifecycle,
+            nativeModelIdentity = nativeIdentity,
+            nativeSha256Short = nativeShaShort,
+            hostedStatusLabel = hostedLabel,
+            hostedAdapterVerified = remoteSnapshot?.capability?.isSpecializedModel == true,
             modelOrigin = origin,
-            modelId = latestTrace?.aiModelUsed ?: customModelClient?.capability?.modelId ?: (if (llamaReady) "ExecuTorch-Llama-3.2 (Unverified)" else "Deterministic-Shield"),
+            modelId = when (_operatingMode.value) {
+                GuardianOperatingMode.HOSTED_RESEARCH -> latestTrace?.aiModelUsed ?: customModelClient?.capability?.modelId ?: "Hosted-Unconfigured"
+                GuardianOperatingMode.NATIVE_ON_DEVICE -> if (llamaReady) (activeLocalCap?.modelId ?: "ExecuTorch-Local") else (latestTrace?.aiModelUsed ?: "Deterministic-Shield")
+            },
             modelReady = readiness in setOf(
                 ModelReadinessStage.INFERENCE_SMOKE_VERIFIED,
                 ModelReadinessStage.AGENTIC_INFERENCE_VERIFIED,

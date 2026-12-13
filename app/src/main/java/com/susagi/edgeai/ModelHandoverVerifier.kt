@@ -70,6 +70,24 @@ object ModelHandoverVerifier {
         } else {
             root.optString("deployment_status", obj.optString("status", "PENDING_EVALUATION"))
         }
+        val compatibleAbisList = mutableListOf<String>()
+        val abisJson = obj.optJSONArray("compatible_abis")
+        if (abisJson != null) {
+            for (i in 0 until abisJson.length()) {
+                val item = abisJson.optString(i, "").trim()
+                if (item.isNotBlank()) compatibleAbisList.add(item)
+            }
+        }
+        val adapterRev = obj.optString("adapter_revision", "")
+        val modelIdStr = obj.optString("model_id", obj.optString("model_identifier", ""))
+        val specializedFlag = when {
+            obj.has("is_specialized_model") -> obj.optBoolean("is_specialized_model", false)
+            root.has("is_specialized_model") -> root.optBoolean("is_specialized_model", false)
+            else -> (adapterRev.isNotBlank() &&
+                !adapterRev.startsWith("NONE", ignoreCase = true) &&
+                !modelIdStr.contains("pretrained", ignoreCase = true)) ||
+                modelIdStr.contains("v33", ignoreCase = true)
+        }
         Result.success(
             ModelHandoverManifest(
                 modelIdentifier = obj.optString("model_id", obj.optString("model_identifier", "")),
@@ -101,7 +119,9 @@ object ModelHandoverVerifier {
                     obj.optString("approved_tokenizer_url", "")
                 ),
                 structuredOutputVerified = obj.optBoolean("structured_output_verified", true),
-                minStructuredJsonValidity = obj.optDouble("min_structured_json_validity", 0.85)
+                minStructuredJsonValidity = obj.optDouble("min_structured_json_validity", 0.85),
+                compatibleAbis = compatibleAbisList,
+                isSpecializedModel = specializedFlag
             )
         )
         }
@@ -171,8 +191,11 @@ object ModelHandoverVerifier {
         ) {
             reasons.add("Unsupported runtime '${manifest.targetRuntime}' (expected '$SUPPORTED_RUNTIME').")
         }
-        if (supportedDeviceAbis.none { it.equals(manifest.targetAbi, ignoreCase = true) }) {
-            reasons.add("ABI mismatch: manifest=${manifest.targetAbi}, device=${supportedDeviceAbis.joinToString()}.")
+        val allowedAbis = (listOf(manifest.targetAbi) + manifest.compatibleAbis)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (supportedDeviceAbis.none { devAbi -> allowedAbis.any { it.equals(devAbi, ignoreCase = true) } }) {
+            reasons.add("ABI mismatch: manifest=${allowedAbis.joinToString()}, device=${supportedDeviceAbis.joinToString()}.")
         }
         if (quantLower.contains(".pt2") || recognizedQuantTokens.none { it in quantLower }) {
             reasons.add("Unsupported or uncompiled quantization configuration '${manifest.quantization}'.")
