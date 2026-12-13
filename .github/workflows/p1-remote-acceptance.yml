@@ -334,7 +334,9 @@ jobs:
           cat build_evidence/p1_instrument.log
           adb exec-out run-as com.susagi.guardian2 cat files/p1_autonomous_acceptance_report.json > build_evidence/p1_autonomous_acceptance_report.json 2>/dev/null || true
           for s in 01_assistant_genuine_qwen_ui.png 02_voip_conv_a_immediate_warning_ui.png 03_voip_conv_a_qwen_assessment_ui.png 04_voip_conv_a_paused_receipt_ui.png 05_voip_conv_b_benign_ui.png 06_voip_conv_c_ambiguous_ui.png; do
-            adb exec-out run-as com.susagi.guardian2 cat "files/p1_screenshots/$s" > "build_evidence/screenshots/$s" 2>/dev/null || rm -f "build_evidence/screenshots/$s"
+            if adb shell "run-as com.susagi.guardian2 test -s 'files/p1_screenshots/$s'" 2>/dev/null; then
+              adb exec-out run-as com.susagi.guardian2 cat "files/p1_screenshots/$s" > "build_evidence/screenshots/$s" 2>/dev/null || rm -f "build_evidence/screenshots/$s"
+            fi
           done
           adb pull /sdcard/Android/data/com.susagi.guardian2/files/p1_screenshots build_evidence/screenshots 2>/dev/null || true
           adb logcat -d -v time > build_evidence/raw_logcat.txt 2>/dev/null || true
@@ -390,6 +392,22 @@ jobs:
           print(f"::notice::CONV_B det={conv_b.get('deterministicBaselineRisk')} stt_ms={conv_b.get('audioToTranscriptLatencyMs')} sgi_ms={conv_b.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_b.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_b.get('uiRiskBand')}")
           print(f"::notice::CONV_C stt_ms={conv_c.get('audioToTranscriptLatencyMs')} sgi_ms={conv_c.get('sgiAssessmentLatencyMs')} prov={json.dumps((conv_c.get('sgiTrace') or {}).get('toolProvenance'))} sgi={conv_c.get('uiRiskBand')}")
           print(f"::notice::COUNTERFACTUAL changed={cf.get('decisionChangedFromReturnedEvidence')} benign={cf.get('benignEvidenceRisk')} dangerous={cf.get('dangerousEvidenceRisk')} | BACKEND={json.dumps(rep.get('callingBackendVerification', {}))} | NATIVE_WHISPER={json.dumps(rep.get('nativeEmulatorWhisperProbe', {}))}")
+          PY
+
+      - name: Emit Sanitized Failure Diagnostics (P1 Lab)
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          def clean(t):
+              t = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", t)
+              return re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", t)
+          for fname in ("p1_instrument.log", "whisper_stt_server.log", "reference_server.log", "calling_backend.log", "emulator_setup.log", "emulator_boot.log", "install.log", "logcat_sanitized.txt"):
+              p = os.path.join("build_evidence", fname)
+              if os.path.exists(p):
+                  txt = clean(open(p, encoding="utf-8", errors="replace").read())
+                  tail = txt[-1200:].replace("\n", " | ")
+                  print(f"::notice::P1_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
       - name: Upload P1 Complete Evidence Bundle (Screenshots, Video, Logs, Traces)
@@ -496,6 +514,9 @@ jobs:
       - name: Execute Directive 014 Emulator Suite (Mode A Offline + Test J + Dev Audio Relay + Persistence)
         run: |
           set -euo pipefail
+          mkdir -p build_evidence/d014_screenshots build_evidence/d014_audio "$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
           espeak-ng -s 145 -w build_evidence/audio/d014_conv_a_raw.wav \
@@ -531,11 +552,15 @@ jobs:
             echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
           } > build_evidence/d014_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 4096 -partition-size 4096 > build_evidence/d014_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
           for i in $(seq 1 120); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              tail -n 40 build_evidence/d014_emulator_boot.log || true
+              exit 1
+            fi
             if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
               BOOTED=1
               break
@@ -625,6 +650,22 @@ jobs:
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
               print("::error::DIRECTIVE014_LAB_FAILED reason=%s" % rep.get("failureReason"))
               sys.exit(1)
+          PY
+
+      - name: Emit Sanitized Failure Diagnostics (Directive 014 Lab)
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          def clean(t):
+              t = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", t)
+              return re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", t)
+          for fname in ("d014_instrument.log", "d014_whisper_stt_server.log", "d014_calling_backend.log", "d014_emulator_setup.log", "d014_emulator_boot.log", "d014_install.log", "d014_logcat_sanitized.txt"):
+              p = os.path.join("build_evidence", fname)
+              if os.path.exists(p):
+                  txt = clean(open(p, encoding="utf-8", errors="replace").read())
+                  tail = txt[-1200:].replace("\n", " | ")
+                  print(f"::notice::D014_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
       - name: Upload Directive 014 Evidence Bundle
@@ -830,11 +871,15 @@ jobs:
             echo "no" | avdmanager create avd --force -n susagi_d015_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d015_api34.avd"
           } > build_evidence/d015_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 4096 -partition-size 4096 > build_evidence/d015_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 > build_evidence/d015_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
           for i in $(seq 1 120); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              tail -n 40 build_evidence/d015_emulator_boot.log || true
+              exit 1
+            fi
             if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
               BOOTED=1
               break
@@ -913,7 +958,9 @@ jobs:
           cat build_evidence/d015_instrument.log
           adb exec-out run-as com.susagi.guardian2 cat files/directive015_live_guardian_report.json > build_evidence/directive015_live_guardian_report.json 2>/dev/null || true
           for s in 01_d015_scen_a_scam_paused.png 02_d015_scen_b_benign.png 03_d015_scen_c_escalated.png; do
-            adb exec-out run-as com.susagi.guardian2 cat "files/d015_screenshots/$s" > "build_evidence/d015_screenshots/$s" 2>/dev/null || rm -f "build_evidence/d015_screenshots/$s"
+            if adb shell "run-as com.susagi.guardian2 test -s 'files/d015_screenshots/$s'" 2>/dev/null; then
+              adb exec-out run-as com.susagi.guardian2 cat "files/d015_screenshots/$s" > "build_evidence/d015_screenshots/$s" 2>/dev/null || rm -f "build_evidence/d015_screenshots/$s"
+            fi
           done
           adb logcat -d -v time > build_evidence/d015_raw_logcat.txt 2>/dev/null || true
 
@@ -942,6 +989,22 @@ jobs:
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS" or not (inbox.get("messages") or []):
               print("::error::DIRECTIVE015_LAB_FAILED reason=%s" % rep.get("failureReason"))
               sys.exit(1)
+          PY
+
+      - name: Emit Sanitized Failure Diagnostics (Directive 015 Lab)
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          def clean(t):
+              t = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", t)
+              return re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", t)
+          for fname in ("d015_instrument.log", "d015_whisper_stt_server.log", "d015_reference_server.log", "d015_calling_backend.log", "d015_sandbox_inbox.log", "d015_emulator_setup.log", "d015_emulator_boot.log", "d015_install.log", "d015_logcat_sanitized.txt"):
+              p = os.path.join("build_evidence", fname)
+              if os.path.exists(p):
+                  txt = clean(open(p, encoding="utf-8", errors="replace").read())
+                  tail = txt[-1200:].replace("\n", " | ")
+                  print(f"::notice::D015_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
       - name: Upload Directive 015 Evidence Bundle

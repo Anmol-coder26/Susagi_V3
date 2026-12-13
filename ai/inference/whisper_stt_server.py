@@ -43,6 +43,7 @@ def _transcribe_sync(
     model_id: str,
     pcm_bytes: bytes,
     language: str,
+    beam_size: int = 3,
 ) -> tuple[str, float, float]:
     usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
     if usable <= 0:
@@ -57,7 +58,7 @@ def _transcribe_sync(
     segments, info = model.transcribe(
         audio_f32,
         language=whisper_lang,
-        beam_size=3,
+        beam_size=beam_size,
         best_of=1,
         vad_filter=False,
         condition_on_previous_text=False,
@@ -150,8 +151,8 @@ def build_app(
         active_segment_id = f"{conn_id}-SEG-1"
         segment_counter = 1
         min_speech_bytes = 16000 * 2 * 1 // 2  # 0.5s active speech before trailing-silence split
-        partial_min_speech_bytes = int(16000 * 2 * 1.1)  # emit first rolling partial at ~1.1s of active speech
-        partial_stride_bytes = int(16000 * 2 * 1.4)  # re-emit updated partial every ~1.4s while talking
+        partial_min_speech_bytes = int(16000 * 2 * 1.2)  # emit first rolling partial at ~1.2s of active speech
+        partial_stride_bytes = int(16000 * 2 * 2.2)  # re-emit updated partial every ~2.2s while talking
         silence_trigger_bytes = int(16000 * 2 * 0.55)  # 0.55s trailing silence finalizes turn
         max_buffer_bytes = 16000 * 2 * 12  # 12s max rolling window cap so long monologues emit finals steadily
         vad_rms_threshold = 220.0
@@ -171,6 +172,7 @@ def build_app(
                     model_id,
                     snapshot,
                     language,
+                    1,
                 )
             if partial_text and partial_text != last_partial_text:
                 last_partial_text = partial_text

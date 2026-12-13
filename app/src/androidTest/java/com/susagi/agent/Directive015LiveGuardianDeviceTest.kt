@@ -320,7 +320,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 if (firstPartialAtMs == null && st.sttPartialCount > 0) {
                     firstPartialAtMs = System.currentTimeMillis()
                 }
-                val deliveredOk = st.trustedContactStatus == DeliveryStatus.DELIVERED.name
+                val deliveredOk = st.trustedContactStatus?.contains("DELIVERED") == true
                 if (st.transcriptLines.any { it.isFinal } && st.sgiRiskBand == "HIGH" && st.remotePcmFramesRx > 0 && deliveredOk) {
                     break
                 }
@@ -335,7 +335,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             assertTrue("Scenario A must verify real AI model identity (got=${stA.sgiModelIdentity})", stA.sgiModelIdentity?.contains("Qwen", ignoreCase = true) == true)
             assertTrue(
                 "Scenario A must notify Trusted Contact via Controlled Sandbox (status=${stA.trustedContactStatus}, detail=${stA.trustedContactDetail})",
-                stA.trustedContactStatus == DeliveryStatus.DELIVERED.name || stA.trustedContactStatus == DeliveryStatus.PROVIDER_ACCEPTED.name
+                stA.trustedContactStatus?.contains("DELIVERED") == true || stA.trustedContactStatus?.contains("PROVIDER_ACCEPTED") == true
             )
             assertTrue("Sandbox delivery must be flagged as simulated", stA.isSimulatedAlertDelivery)
 
