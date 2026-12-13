@@ -96,6 +96,7 @@ class DevRelayAudioClient(
             .build()
         webSocket = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                this@DevRelayAudioClient.webSocket = webSocket
                 isConnected = true
                 CallDiagnostics.log("DEV-RELAY", "Connected WebSocket audio relay ($DEV_PROVIDER_LABEL) room=$channelName")
             }

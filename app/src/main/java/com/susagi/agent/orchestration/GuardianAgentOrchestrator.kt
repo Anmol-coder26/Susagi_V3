@@ -746,7 +746,8 @@ class GuardianAgentOrchestrator(
     private val communicationGateway: CommunicationExecutionGateway? = null,
     private val communicationRecipientProvider: (() -> String?)? = null,
     private val config: AgentInvestigationConfig = AgentInvestigationConfig(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val onTraceCompleted: ((AgentExecutionTrace) -> Unit)? = null
 ) {
     /** Compatibility secondary constructor matching earlier callers. */
     constructor(
@@ -2041,7 +2042,7 @@ class GuardianAgentOrchestrator(
             deterministicBaselineAssessment = baseTopAssessment,
             destinationCoverage = finalCoverage,
             explanationGroundingAudit = finalGroundingAudit
-        )
+        ).also { onTraceCompleted?.invoke(it) }
     }
 
     private fun extractUniqueVpas(observation: SecurityObservation): List<String> {

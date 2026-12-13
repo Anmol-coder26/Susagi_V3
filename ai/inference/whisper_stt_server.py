@@ -158,22 +158,26 @@ def build_app(
         vad_rms_threshold = 220.0
 
         async def emit_partial_if_changed() -> None:
-            nonlocal last_partial_infer_bytes, last_partial_text
+            nonlocal last_partial_infer_bytes, last_partial_text, last_binary_at
             if not pcm_buf:
                 return
             snapshot = bytes(pcm_buf[-max_buffer_bytes:])
             last_partial_infer_bytes = len(pcm_buf)
             loop = asyncio.get_running_loop()
-            async with infer_lock:
-                partial_text, audio_sec, infer_ms = await loop.run_in_executor(
-                    None,
-                    _transcribe_sync,
-                    model,
-                    model_id,
-                    snapshot,
-                    language,
-                    1,
-                )
+            try:
+                async with infer_lock:
+                    partial_text, audio_sec, infer_ms = await loop.run_in_executor(
+                        None,
+                        _transcribe_sync,
+                        model,
+                        model_id,
+                        snapshot,
+                        language,
+                        1,
+                    )
+            finally:
+                # Partial CPU inference suspends the WS read loop; never count it toward idle WS silence.
+                last_binary_at = time.monotonic()
             if partial_text and partial_text != last_partial_text:
                 last_partial_text = partial_text
                 req_id = f"WRP-{uuid.uuid4().hex[:10].upper()}"
@@ -277,9 +281,9 @@ def build_app(
         async def idle_watcher() -> None:
             while not ws.closed:
                 await asyncio.sleep(0.35)
-                if ws.closed:
-                    break
-                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 1.35:
+                if ws.closed or infer_lock.locked():
+                    continue
+                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 2.2:
                     await flush_utterance(reason="idle_silence_timeout")
 
         watcher_task = asyncio.create_task(idle_watcher())

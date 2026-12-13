@@ -336,7 +336,15 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             assertNotNull("Callee Dev Relay session must start", startedSess)
             val acceptResp = voipAct!!.viewModel.currentDevRelayClient()?.sendAction(devChannel, "accept")
             assertNotNull("/dev/call/accept receipt required", acceptResp)
-            delay(1500)
+            val wsReadyDeadline = System.currentTimeMillis() + 12_000L
+            while (System.currentTimeMillis() < wsReadyDeadline) {
+                val calleeRelay = voipAct!!.viewModel.currentDevRelayClient()
+                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true) break
+                delay(100)
+            }
+            assertTrue("Caller DevRelay WS did not connect in time", callerRelay!!.isConnected)
+            assertTrue("Callee DevRelay WS did not connect in time", voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true)
+            delay(300)
 
             assertTrue("Conv A WAV required at ${convAFile.absolutePath}", convAFile.exists())
             val pcmA = readWavPcm16(convAFile)
@@ -354,7 +362,7 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 delay(45)
             }
 
-            val sttDeadline = System.currentTimeMillis() + 60_000L
+            val sttDeadline = System.currentTimeMillis() + 90_000L
             while (System.currentTimeMillis() < sttDeadline) {
                 if (voipAct!!.viewModel.uiState.value.transcriptLines.isNotEmpty() &&
                     voipAct!!.viewModel.uiState.value.sgiRiskBand != null

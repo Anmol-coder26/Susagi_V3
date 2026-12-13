@@ -166,13 +166,22 @@ object SgiGuardianRuntime {
 
     fun recordDirectInvestigationTrace(trace: AgentExecutionTrace) {
         synchronized(initLock) {
-            if (trace.isAgenticVerified()) {
-                lastAgenticVerifiedModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
-            }
-            _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
-            persistTraceSummaryLocked(trace)
-            refreshStatusLocked(trace)
+            if (isSubjectRevoked(trace.incidentId, trace.observation.sessionId)) return
+            recordTraceLocked(
+                trace = trace,
+                preferredModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
+            )
         }
+    }
+
+    private fun recordTraceLocked(trace: AgentExecutionTrace, preferredModelId: String?) {
+        if (_recentTraces.value.any { it.incidentId == trace.incidentId }) return
+        if (trace.isAgenticVerified() && !preferredModelId.isNullOrBlank()) {
+            lastAgenticVerifiedModelId = preferredModelId
+        }
+        _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
+        persistTraceSummaryLocked(trace)
+        refreshStatusLocked(trace)
     }
 
     private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()
@@ -631,7 +640,7 @@ object SgiGuardianRuntime {
             appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
                 .edit()
                 .putString("persisted_incidents_v1", arr.toString())
-                .apply()
+                .commit()
         }
     }
 
@@ -791,6 +800,7 @@ object SgiGuardianRuntime {
             } else {
                 AgentInvestigationConfig()
             }
+            val capturedEpoch = if (modelClient == null) generationEpoch.incrementAndGet() else generationEpoch.get()
             val orch = GuardianAgentOrchestrator(
                 modelClient = resolvedClient,
                 toolRegistry = SecurityToolRegistry(toolRouter, kb, store, memorySystem = memorySystem),
@@ -806,24 +816,28 @@ object SgiGuardianRuntime {
                         getCommunicationGateway().executeAuthorizedAction(request)
                 },
                 communicationRecipientProvider = { appCtx?.let { com.guardian.app.protect.advanced.TrustedContactManager.load(it)?.phone } },
-                config = orchConfig
+                config = orchConfig,
+                onTraceCompleted = if (modelClient == null) { trace ->
+                    synchronized(initLock) {
+                        if (capturedEpoch != generationEpoch.get() ||
+                            isSubjectRevoked(trace.incidentId, trace.observation.sessionId)
+                        ) {
+                            return@synchronized
+                        }
+                        recordTraceLocked(trace, resolvedClient.capability.modelId)
+                    }
+                } else null
             )
             if (modelClient == null) {
                 orchestratorInstance = orch
                 orchestratorHasAppContext = appCtx != null
-                val capturedEpoch = generationEpoch.incrementAndGet()
                 scheduler.startWorker(orch, runtimeScope) { task, trace ->
                     synchronized(initLock) {
                         // Reject stale trace emission after session cancellation, epoch change, or releaseResources (§12)
                         if (capturedEpoch != generationEpoch.get() || isSubjectRevoked(trace.incidentId, task.sessionId)) {
                             return@startWorker
                         }
-                        if (trace.isAgenticVerified()) {
-                            lastAgenticVerifiedModelId = resolvedClient.capability.modelId
-                        }
-                        _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
-                        persistTraceSummaryLocked(trace)
-                        refreshStatusLocked(trace)
+                        recordTraceLocked(trace, resolvedClient.capability.modelId)
                     }
                 }
             }
