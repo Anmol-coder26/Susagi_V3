@@ -159,6 +159,13 @@ def main() -> None:
             multiturn_probe = {"executed": False, "error": f"{type(probe_exc).__name__}: {probe_exc}"}
 
     tok_file = out_dir / "tokenizer.json"
+    if not tok_file.exists():
+        try:
+            from transformers import AutoTokenizer
+
+            AutoTokenizer.from_pretrained(model_arg).save_pretrained(str(out_dir))
+        except Exception as tok_exc:
+            print(f"[export_executorch_linux] warning: failed saving tokenizer.json: {tok_exc}", flush=True)
     out_pte_sha = sha256_file(out_pte)
     out_pte_size = out_pte.stat().st_size
     tok_sha = sha256_file(tok_file) if tok_file.exists() else ""
