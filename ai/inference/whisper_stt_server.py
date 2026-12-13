@@ -272,45 +272,55 @@ def build_app(
                 except Exception:
                     return
 
-        while not ws.closed:
-            try:
-                msg = await ws.receive(timeout=0.75)
-            except asyncio.TimeoutError:
-                if speech_bytes >= min_speech_bytes and pcm_buf:
+        last_binary_at = time.monotonic()
+
+        async def idle_watcher() -> None:
+            while not ws.closed:
+                await asyncio.sleep(0.35)
+                if ws.closed:
+                    break
+                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 0.85:
                     await flush_utterance(reason="idle_silence_timeout")
-                continue
 
-            if msg.type == WSMsgType.TEXT:
-                try:
-                    evt = json.loads(msg.data)
-                except json.JSONDecodeError:
-                    continue
-                ev_name = str(evt.get("event", "")).lower()
-                if ev_name == "start":
-                    language = str(evt.get("language", language)).strip() or "en"
-                elif ev_name in ("finalize", "stop", "flush"):
-                    await flush_utterance(reason=ev_name)
-                    if ev_name == "stop":
-                        break
-            elif msg.type == WSMsgType.BINARY:
-                chunk = msg.data
-                if not chunk:
-                    continue
-                pcm_buf.extend(chunk)
-                rms = _pcm16_rms(chunk)
-                if rms >= vad_rms_threshold:
-                    speech_bytes += len(chunk)
-                    trailing_silence_bytes = 0
-                else:
-                    if speech_bytes > 0:
-                        trailing_silence_bytes += len(chunk)
+        watcher_task = asyncio.create_task(idle_watcher())
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    try:
+                        evt = json.loads(msg.data)
+                    except json.JSONDecodeError:
+                        continue
+                    ev_name = str(evt.get("event", "")).lower()
+                    if ev_name == "start":
+                        language = str(evt.get("language", language)).strip() or "en"
+                    elif ev_name in ("finalize", "stop", "flush"):
+                        await flush_utterance(reason=ev_name)
+                        if ev_name == "stop":
+                            break
+                elif msg.type == WSMsgType.BINARY:
+                    chunk = msg.data
+                    if not chunk:
+                        continue
+                    last_binary_at = time.monotonic()
+                    pcm_buf.extend(chunk)
+                    rms = _pcm16_rms(chunk)
+                    if rms >= vad_rms_threshold:
+                        speech_bytes += len(chunk)
+                        trailing_silence_bytes = 0
+                    else:
+                        if speech_bytes > 0:
+                            trailing_silence_bytes += len(chunk)
 
-                if (speech_bytes >= min_speech_bytes and trailing_silence_bytes >= silence_trigger_bytes) or len(pcm_buf) >= max_buffer_bytes:
-                    await flush_utterance(reason="vad_pause_or_cap")
-                elif speech_bytes >= partial_min_speech_bytes and (len(pcm_buf) - last_partial_infer_bytes) >= partial_stride_bytes:
-                    await emit_partial_if_changed()
-            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
-                break
+                    if (speech_bytes >= min_speech_bytes and trailing_silence_bytes >= silence_trigger_bytes) or len(pcm_buf) >= max_buffer_bytes:
+                        await flush_utterance(reason="vad_pause_or_cap")
+                    elif speech_bytes >= partial_min_speech_bytes and (len(pcm_buf) - last_partial_infer_bytes) >= partial_stride_bytes:
+                        await emit_partial_if_changed()
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
+                    break
+        except Exception:
+            pass
+        finally:
+            watcher_task.cancel()
 
         await flush_utterance(reason="ws_close")
         return ws

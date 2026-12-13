@@ -1002,8 +1002,9 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
                 else -> _uiState.value.isMediaPaused
             }
-            val receiptStr = "Incident=$sess | Call=${_uiState.value.channelName.ifBlank { sess }} | Action=${outcome.actionType.name} | " +
-                "Auth=${if (centralAuth.authorized) "CONFIRMED" else "DENIED"} | RTC=${outcome.rtcMediaStatus.name} | ts=$nowMs" +
+            val receiptStr = "${outcome.actionType.name} -> rtc=${outcome.rtcMediaStatus.name}, sms=${outcome.smsDeliveryState.name} | " +
+                "Incident=$sess | Call=${_uiState.value.channelName.ifBlank { sess }} | " +
+                "Auth=${if (centralAuth.authorized) "CONFIRMED" else "DENIED"} | ts=$nowMs" +
                 (outcome.failureReason?.let { " | err=$it" } ?: "") + relayReceiptNote
             _uiState.update { cur ->
                 cur.copy(
