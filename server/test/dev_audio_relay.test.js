@@ -92,6 +92,15 @@ function connectWs(port, pathWithQuery, token) {
                     socket.destroy();
                     return reject(new Error(head.split('\r\n')[0]));
                 }
+                const expectedAccept = crypto
+                    .createHash('sha1')
+                    .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+                    .digest('base64');
+                const acceptMatch = /Sec-WebSocket-Accept:\s*([^\r\n]+)/i.exec(head);
+                if (!acceptMatch || acceptMatch[1].trim() !== expectedAccept) {
+                    socket.destroy();
+                    return reject(new Error(`Invalid Sec-WebSocket-Accept: ${acceptMatch?.[1]} != ${expectedAccept}`));
+                }
                 upgraded = true;
                 raw = raw.subarray(sep + 4);
                 resolve({

@@ -201,7 +201,7 @@ jobs:
             echo "no" | avdmanager create avd --force -n susagi_p1_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_p1_api34.avd"
           } > build_evidence/emulator_setup.log 2>&1
 
-          emulator -avd susagi_p1_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 > build_evidence/emulator_boot.log 2>&1 &
+          emulator -avd susagi_p1_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -558,7 +558,7 @@ jobs:
             echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
           } > build_evidence/d014_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 > build_evidence/d014_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -883,7 +883,7 @@ jobs:
             echo "no" | avdmanager create avd --force -n susagi_d015_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d015_api34.avd"
           } > build_evidence/d015_emulator_setup.log 2>&1
 
-          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 > build_evidence/d015_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 3584 -partition-size 6144 > build_evidence/d015_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0

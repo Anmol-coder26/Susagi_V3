@@ -566,37 +566,6 @@ fun VoipCallScreen(
                                 maxLines = 2
                             )
                         }
-                        uiState.sgiExplanation?.let { exp ->
-                            Text(
-                                text = exp,
-                                color = GxTextHi,
-                                fontSize = 11.sp,
-                                maxLines = 3
-                            )
-                        }
-                        uiState.trustedContactStatus?.let { tcStatus ->
-                            val tcLabel = if (uiState.isSimulatedAlertDelivery) "$tcStatus (SANDBOX SIMULATED)" else tcStatus
-                            val tcReceipt = uiState.trustedContactReceiptId?.let { " | id=$it" }.orEmpty()
-                            val tcDetail = uiState.trustedContactDetail?.let { " ($it)" }.orEmpty()
-                            Text(
-                                text = "Trusted Contact (${uiState.trustedContactName ?: "Saved"}): $tcLabel$tcReceipt$tcDetail",
-                                color = when {
-                                    tcStatus.contains("DELIVERED") || tcStatus.contains("ACCEPTED") -> GxSafe
-                                    tcStatus.contains("FAILED") || tcStatus.contains("NOT_CONFIGURED") -> GxDanger
-                                    else -> GxWarning
-                                },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        uiState.sgiActionReceipt?.let { rec ->
-                            Text(
-                                text = "Action Receipt: $rec",
-                                color = GxSafe,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
@@ -623,6 +592,39 @@ fun VoipCallScreen(
                             ) {
                                 Text("End Call", fontSize = 11.sp, color = GxDanger)
                             }
+                        }
+                        uiState.sgiExplanation?.let { exp ->
+                            Text(
+                                text = exp,
+                                color = GxTextHi,
+                                fontSize = 11.sp,
+                                maxLines = 2
+                            )
+                        }
+                        uiState.trustedContactStatus?.let { tcStatus ->
+                            val tcLabel = if (uiState.isSimulatedAlertDelivery) "$tcStatus (SANDBOX SIMULATED)" else tcStatus
+                            val tcReceipt = uiState.trustedContactReceiptId?.let { " | id=$it" }.orEmpty()
+                            val tcDetail = uiState.trustedContactDetail?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "Trusted Contact (${uiState.trustedContactName ?: "Saved"}): $tcLabel$tcReceipt$tcDetail",
+                                color = when {
+                                    tcStatus.contains("DELIVERED") || tcStatus.contains("ACCEPTED") -> GxSafe
+                                    tcStatus.contains("FAILED") || tcStatus.contains("NOT_CONFIGURED") -> GxDanger
+                                    else -> GxWarning
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2
+                            )
+                        }
+                        uiState.sgiActionReceipt?.let { rec ->
+                            Text(
+                                text = "Action Receipt: $rec",
+                                color = GxSafe,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
                         }
                     }
                 }
