@@ -232,14 +232,20 @@ fun VoipCallScreen(
                             )
                         }
                         Spacer(Modifier.height(2.dp))
+                        val mediaTag = when {
+                            uiState.isMediaPaused -> "MEDIA PAUSED"
+                            uiState.mediaVerified -> "MEDIA VERIFIED (TX=${uiState.localPcmFramesTx} RX=${uiState.remotePcmFramesRx})"
+                            uiState.isConnected -> "AWAITING MEDIA FRAMES"
+                            else -> "STANDBY"
+                        }
                         val providerChipText = when {
-                            uiState.isDevRelayCall -> "DEV AUDIO RELAY (Non-Agora) • STT: ${uiState.activeSttEngine}"
+                            uiState.isDevRelayCall -> "DEV AUDIO RELAY (Non-Agora) • $mediaTag • STT: ${uiState.activeSttEngine}"
                             uiState.isSimulatedCall -> "SIMULATED CALL • STT: ${uiState.activeSttEngine}"
-                            else -> "AGORA RTC • STT: ${uiState.activeSttEngine}"
+                            else -> "AGORA RTC • $mediaTag • STT: ${uiState.activeSttEngine}"
                         }
                         Text(
                             providerChipText,
-                            color = if (uiState.isDevRelayCall) GxWarning else GxPrimary,
+                            color = if (uiState.isMediaPaused) GxDanger else if (uiState.isDevRelayCall) GxWarning else GxPrimary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace
@@ -487,14 +493,27 @@ fun VoipCallScreen(
             }
 
             // ==========================================
-            // REAL-TIME AGENTIC CALL GUARDIAN CARD (P1)
+            // REAL-TIME AGENTIC CALL GUARDIAN CARD (LIVE GUARDIAN UI)
             // ==========================================
             if (!uiState.sgiWarningDismissed &&
-                (uiState.immediateDeterministicWarning != null || !uiState.sgiExplanation.isNullOrBlank())
+                (uiState.immediateDeterministicWarning != null ||
+                    !uiState.sgiExplanation.isNullOrBlank() ||
+                    uiState.trustedContactStatus != null ||
+                    uiState.sgiActionReceipt != null ||
+                    (uiState.isCallActive && !uiState.isSimulatedCall && uiState.transcriptLines.isNotEmpty()))
             ) {
-                val isHigh = uiState.sgiRiskBand == "HIGH" || uiState.riskScore >= 75
-                val cardBorder = if (isHigh) GxDanger else GxWarning
-                val cardBg = if (isHigh) GxDangerSoft else GxWarningSoft
+                val band = uiState.sgiRiskBand ?: when {
+                    uiState.riskScore >= 75 -> "HIGH"
+                    uiState.riskScore >= 40 -> "REVIEW"
+                    else -> "UNDER_INVESTIGATION"
+                }
+                val (statusTitle, cardBorder, cardBg) = when {
+                    band == "HIGH" || uiState.riskScore >= 75 -> Triple("HIGH RISK THREAT DETECTED", GxDanger, GxDangerSoft)
+                    band == "REVIEW" || uiState.riskScore >= 40 -> Triple("SUSPICIOUS — VERIFY CALLER", GxWarning, GxWarningSoft)
+                    band == "UNKNOWN" -> Triple("INSUFFICIENT EVIDENCE", GxWarning, GxSurfaceAlt)
+                    band == "LOW" -> Triple("SAFE — NO THREAT DETECTED", GxSafe, GxSafeSoft)
+                    else -> Triple("UNDER INVESTIGATION", GxPrimary, GxPrimarySoft)
+                }
                 Surface(
                     color = cardBg,
                     shape = GxShapeSm,
@@ -513,7 +532,7 @@ fun VoipCallScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "GUARDIAN CALL INTELLIGENCE • ${uiState.sgiRiskBand ?: "SCREENING"}",
+                                text = "GUARDIAN CALL INTELLIGENCE • $statusTitle",
                                 color = cardBorder,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -532,7 +551,7 @@ fun VoipCallScreen(
                         }
                         uiState.sgiModelIdentity?.let { mid ->
                             Text(
-                                text = "Model: $mid | Tools: ${uiState.sgiToolsExecuted.ifEmpty { listOf("none") }.joinToString()} | ${uiState.sgiAssessmentLatencyMs ?: 0}ms",
+                                text = "Model: $mid (${uiState.sgiInferenceMode}) | Tools: ${uiState.sgiToolsExecuted.ifEmpty { listOf("none") }.joinToString()} | ${uiState.sgiAssessmentLatencyMs ?: 0}ms",
                                 color = GxTextMid,
                                 fontSize = 10.sp
                             )
@@ -552,6 +571,21 @@ fun VoipCallScreen(
                                 fontSize = 10.sp
                             )
                         }
+                        uiState.trustedContactStatus?.let { tcStatus ->
+                            val tcLabel = if (uiState.isSimulatedAlertDelivery) "$tcStatus (SANDBOX SIMULATED)" else tcStatus
+                            val tcReceipt = uiState.trustedContactReceiptId?.let { " | id=$it" }.orEmpty()
+                            val tcDetail = uiState.trustedContactDetail?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "Trusted Contact (${uiState.trustedContactName ?: "Saved"}): $tcLabel$tcReceipt$tcDetail",
+                                color = when {
+                                    tcStatus.contains("DELIVERED") || tcStatus.contains("ACCEPTED") -> GxSafe
+                                    tcStatus.contains("FAILED") || tcStatus.contains("NOT_CONFIGURED") -> GxDanger
+                                    else -> GxWarning
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         uiState.sgiActionReceipt?.let { rec ->
                             Text(
                                 text = "Action Receipt: $rec",
@@ -560,20 +594,31 @@ fun VoipCallScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        if (uiState.sgiRiskBand in setOf("HIGH", "REVIEW", "UNKNOWN")) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onAuthorizeSgiAction(
+                                        if (uiState.isMediaPaused) com.susagi.policy.CommunicationActionType.RESUME_CALL
+                                        else com.susagi.policy.CommunicationActionType.PAUSE_CALL
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(if (uiState.isMediaPaused) "Resume Call" else "Pause Call", fontSize = 11.sp)
+                            }
+                            if (band in setOf("HIGH", "REVIEW", "UNKNOWN")) {
                                 OutlinedButton(
-                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.PAUSE_CALL) },
+                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    Text("Pause Call", fontSize = 11.sp)
+                                    Text("Notify Trusted", fontSize = 11.sp)
                                 }
-                                OutlinedButton(
-                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("End Call", fontSize = 11.sp, color = GxDanger)
-                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("End Call", fontSize = 11.sp, color = GxDanger)
                             }
                         }
                     }
@@ -1097,7 +1142,11 @@ private fun ModernTranscriptBubble(line: TranscriptUiLine) {
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (isLocal) "YOU" else if (isScammer) "CALLER (FLAGGED)" else "CALLER",
+                        text = buildString {
+                            append(if (isLocal) "YOU" else if (isScammer) "CALLER (FLAGGED)" else "CALLER")
+                            if (!line.isFinal) append(" • LIVE")
+                            if (line.timestampLabel.isNotBlank()) append(" • ${line.timestampLabel}")
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isScammer) GxDanger else if (isLocal) GxTextHi else GxTextMid,

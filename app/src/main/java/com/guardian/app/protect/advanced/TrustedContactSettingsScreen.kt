@@ -34,7 +34,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +64,7 @@ fun TrustedContactSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf(TrustedContactManager.load(context)) }
     val recentTraces by SgiGuardianRuntime.recentTraces.collectAsState()
     val escalationTraces = remember(recentTraces) {
@@ -279,18 +282,22 @@ fun TrustedContactSettingsScreen(
             onClick = {
                 val normalized = TrustedContactAlertSender.normalizePhoneOrNull(phone)
                 if (normalized != null) {
-                    TrustedContactManager.save(
-                        context,
-                        TrustedContactManager.TrustedContact(
-                            name = name.ifBlank { "Trusted Contact" },
-                            phone = normalized,
-                            enabled = ownerOptIn && consentStatus == ConsentStatus.VERIFIED,
-                            ownerOptIn = ownerOptIn,
-                            consentStatus = consentStatus,
-                            consentUpdatedAtMs = System.currentTimeMillis(),
-                            protectiveCallingOptIn = protectiveCallingOptIn
-                        )
+                    val contact = TrustedContactManager.TrustedContact(
+                        name = name.ifBlank { "Trusted Contact" },
+                        phone = normalized,
+                        enabled = ownerOptIn && consentStatus == ConsentStatus.VERIFIED,
+                        ownerOptIn = ownerOptIn,
+                        consentStatus = consentStatus,
+                        consentUpdatedAtMs = System.currentTimeMillis(),
+                        protectiveCallingOptIn = protectiveCallingOptIn
                     )
+                    TrustedContactManager.save(context, contact)
+                    scope.launch {
+                        val base = com.susagi.call.VoipCallViewModel.resolveBackendUrl(context)
+                        val pid = com.susagi.call.VoipCallViewModel.resolveOrCreateParticipantId(context)
+                        val bearer = com.susagi.call.VoipCallViewModel.resolveAuthBearerForActivity(context, pid, false, base)
+                        TrustedContactAlertSender.syncConsentToBackend(contact, base, bearer)
+                    }
                     Toast.makeText(context, "Trusted contact saved (${consentStatus.name})", Toast.LENGTH_SHORT).show()
                     onBack()
                 } else {

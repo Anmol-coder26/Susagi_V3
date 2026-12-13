@@ -34,6 +34,7 @@ class WhisperAudioProcessor(
     private var isSpeechActive = false
     private var silenceFrameCount = 0
     private var fileCounter = 0
+    private var lastPartialSnapshotBytes = 0
 
     init {
         if (!tempDir.exists()) {
@@ -49,6 +50,7 @@ class WhisperAudioProcessor(
         speechBuffer.reset()
         isSpeechActive = false
         silenceFrameCount = 0
+        lastPartialSnapshotBytes = 0
     }
 
     /**
@@ -85,6 +87,18 @@ class WhisperAudioProcessor(
         }
 
         return null
+    }
+
+    /**
+     * Produces a non-destructive rolling WAV snapshot for streaming partial hypotheses while a turn is ongoing.
+     */
+    @Synchronized
+    fun snapshotPartialWavIfReady(minPartialBytes: Int = 51_200, strideBytes: Int = 44_800): File? {
+        if (!isSpeechActive) return null
+        val cur = speechBuffer.size()
+        if (cur < minPartialBytes || (cur - lastPartialSnapshotBytes) < strideBytes) return null
+        lastPartialSnapshotBytes = cur
+        return writeWavFile(speechBuffer.toByteArray())
     }
 
     /**

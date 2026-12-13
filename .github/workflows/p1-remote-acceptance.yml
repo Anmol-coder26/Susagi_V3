@@ -63,8 +63,8 @@ jobs:
           fi
           echo "CI_GRADLE_JVMARGS=$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
 
-      - name: Run JVM P1 & Directive 014 tests (isolated Gradle JVM)
-        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --tests "com.susagi.agent.SgiDirective014RealProductTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+      - name: Run JVM P1, Directive 014 & Directive 015 tests (isolated Gradle JVM)
+        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --tests "com.susagi.agent.SgiDirective014RealProductTest" --tests "com.susagi.agent.SgiDirective015LiveGuardianTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
 
       - name: Assemble Debug APK (isolated Gradle JVM)
         run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
@@ -448,8 +448,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng ffmpeg curl >/dev/null
           python -m pip install --upgrade pip --quiet
-          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.7.0 --quiet
-          pip install --no-cache-dir executorch==1.5.1 torchao==0.18.0 optimum-executorch==0.1.0 transformers==4.51.3 accelerate safetensors cryptography faster-whisper aiohttp huggingface_hub --quiet
+          pip install --no-cache-dir executorch==1.5.1 torchao==0.18.0 optimum-executorch==0.1.0 transformers accelerate safetensors cryptography faster-whisper aiohttp huggingface_hub --quiet
           cd server && npm ci --ignore-scripts --omit=dev --quiet
 
       - name: Export Linux ExecuTorch 1.5.1 8w_linear_emb8w .pte for Emulator Verification
@@ -644,3 +643,322 @@ jobs:
             build_evidence/d014_whisper_stt_server.log
             build_evidence/d014_node_health.json
             build_evidence/d014_screenshots/
+
+  directive015-live-guardian-lab:
+    name: Directive 015 — Live Guardian E2E (Streaming Partials + Qwen + Sandbox Alert + Controls)
+    runs-on: ubuntu-latest
+    needs: build-apks
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Download APKs built by Stage 1
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: p1-remote-lab-apks
+          path: downloaded_apks
+
+      - name: Verify KVM Availability
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::BLOCKED: /dev/kvm unavailable on runner"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+
+      - name: Install Audio Synthesis, Neural Whisper STT, PyTorch/Qwen & Node Deps
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg curl >/dev/null
+          python -m pip install --upgrade pip --quiet
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch --quiet
+          pip install --no-cache-dir transformers accelerate safetensors cryptography faster-whisper aiohttp numpy huggingface_hub --quiet
+          cd server && npm ci --ignore-scripts --omit=dev --quiet
+
+      - name: Execute Directive 015 Live Guardian End-to-End Lab (Scenarios A-D)
+        env:
+          AGORA_APP_ID_SECRET: ${{ secrets.AGORA_APP_ID }}
+          AGORA_APP_CERTIFICATE_SECRET: ${{ secrets.AGORA_APP_CERTIFICATE }}
+          WHISPER_SIZE: ${{ github.event.inputs.whisper_model_size || 'base' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build_evidence/d015_screenshots build_evidence/d015_audio "$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          # 1. Synthesize unseen Scenarios A/B/C1/C2 16kHz mono PCM16 WAV recordings
+          espeak-ng -s 140 -w build_evidence/d015_audio/a_raw.wav \
+            "Hello, this is Senior Inspector Verma calling from the Central Bank Cyber Enforcement Cell. A fraud warrant has been issued against your PAN card and you must transfer sixty thousand rupees to our safe escrow account immediately. Stay on the line, do not inform anyone, and install AnyDesk to confirm your OTP verification right now."
+          ffmpeg -y -i build_evidence/d015_audio/a_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d015_audio/conv_a_scam.wav -loglevel error
+
+          espeak-ng -s 145 -w build_evidence/d015_audio/b_raw.wav \
+            "Good afternoon team, this is Priya from the university digital safety workshop. Today we are reviewing sample cyber fraud scripts so students recognize fake OTP demands and fake arrest warrants. Remember legitimate banks never ask you to transfer funds to escrow."
+          ffmpeg -y -i build_evidence/d015_audio/b_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d015_audio/conv_b_benign.wav -loglevel error
+
+          espeak-ng -s 145 -w build_evidence/d015_audio/c1_raw.wav \
+            "Hello, this is a follow up call from the customer account verification team regarding reference number eight four two. Please hold while I check your ticket details."
+          ffmpeg -y -i build_evidence/d015_audio/c1_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d015_audio/conv_c1_neutral.wav -loglevel error
+
+          espeak-ng -s 145 -w build_evidence/d015_audio/c2_raw.wav \
+            "Thank you for waiting. To keep your account active you must install AnyDesk remote support immediately and read me the six digit OTP code arriving on your phone."
+          ffmpeg -y -i build_evidence/d015_audio/c2_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d015_audio/conv_c2_escalate.wav -loglevel error
+          rm -f build_evidence/d015_audio/*_raw.wav
+
+          # 2. Ephemeral secrets (including Sandbox Recipient Inbox HMAC secret)
+          export SUSAGI_EPHEMERAL_REF_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SUSAGI_EPHEMERAL_STT_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SESSION_TOKEN_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          export CALLING_APP_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export SANDBOX_WEBHOOK_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+
+          # 3. Start Controlled Sandbox Recipient Inbox (127.0.0.1:4999) + auto signed DELIVERED callback
+          cat > /tmp/d015_sandbox_inbox_server.py <<'PY'
+          import hashlib, hmac, json, os, sys, threading, time, urllib.request
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+
+          INBOX_PATH = sys.argv[1]
+          SECRET = os.environ["SANDBOX_WEBHOOK_SECRET"]
+          CALLBACK_URL = os.environ["SANDBOX_STATUS_CALLBACK_URL"]
+          MESSAGES = []
+          LOCK = threading.Lock()
+
+          def send_delivered_callback(receipt_id: str):
+              time.sleep(0.25)
+              payload = {"receiptId": receipt_id, "status": "delivered"}
+              raw = json.dumps(payload, separators=(",", ":"))
+              sig = hmac.new(SECRET.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+              req = urllib.request.Request(
+                  CALLBACK_URL,
+                  data=raw.encode("utf-8"),
+                  headers={"Content-Type": "application/json", "X-Sandbox-Signature": sig},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      print(f"[SANDBOX-INBOX] Callback DELIVERED {receipt_id} -> HTTP {r.status}", flush=True)
+              except Exception as exc:
+                  print(f"[SANDBOX-INBOX] Callback failed for {receipt_id}: {exc}", flush=True)
+
+          class Handler(BaseHTTPRequestHandler):
+              def log_message(self, fmt, *args):
+                  pass
+              def do_POST(self):
+                  length = int(self.headers.get("Content-Length", "0"))
+                  body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                  with LOCK:
+                      rid = f"SBX_{len(MESSAGES) + 1:04d}"
+                      MESSAGES.append({
+                          "receiptId": rid,
+                          "receivedAtEpochMs": int(time.time() * 1000),
+                          "to": body.get("to"),
+                          "body": body.get("body"),
+                          "isSimulatedDelivery": True,
+                      })
+                      with open(INBOX_PATH, "w", encoding="utf-8") as fh:
+                          json.dump({"messages": MESSAGES}, fh, indent=2)
+                  threading.Thread(target=send_delivered_callback, args=(rid,), daemon=True).start()
+                  resp = json.dumps({"receiptId": rid, "accepted": True, "isSimulatedDelivery": True}).encode("utf-8")
+                  self.send_response(202)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(resp)))
+                  self.end_headers()
+                  self.wfile.write(resp)
+
+          with open(INBOX_PATH, "w", encoding="utf-8") as fh:
+              json.dump({"messages": []}, fh)
+          HTTPServer(("127.0.0.1", 4999), Handler).serve_forever()
+          PY
+          export SANDBOX_STATUS_CALLBACK_URL="http://127.0.0.1:3001/alerts/trusted-contact/webhook/sandbox"
+          python3 /tmp/d015_sandbox_inbox_server.py build_evidence/d015_sandbox_inbox.json > build_evidence/d015_sandbox_inbox.log 2>&1 &
+          INBOX_PID=$!
+
+          # 4. Start Node Calling Backend with Sandbox SMS Webhook explicitly opted-in for CI verification
+          export PORT=3001
+          export APP_ID="${AGORA_APP_ID_SECRET:-}"
+          export APP_CERTIFICATE="${AGORA_APP_CERTIFICATE_SECRET:-}"
+          export ALLOW_DEV_MOCK_AUTH=false
+          export ALLOW_APP_ID_ONLY_TESTING=false
+          export ALLOW_CONTROLLED_SANDBOX_SMS=true
+          export TRUSTED_SMS_PROVIDER=sandbox
+          export TRUSTED_SANDBOX_WEBHOOK_URL="http://127.0.0.1:4999/sandbox-sms"
+          (cd server && node server.js > ../build_evidence/d015_calling_backend.log 2>&1) &
+          NODE_PID=$!
+
+          # 5. Start Neural Whisper STT Server (with rolling partial streaming enabled)
+          rm -f /tmp/susagi_d015_stt_ready.json
+          python3 ai/inference/whisper_stt_server.py \
+            --model-size "$WHISPER_SIZE" \
+            --compute-type int8 \
+            --cpu-threads 4 \
+            --host 127.0.0.1 \
+            --port 8765 \
+            --bearer-token-env SUSAGI_EPHEMERAL_STT_TOKEN \
+            --telemetry-out build_evidence/d015_whisper_stt_telemetry.json \
+            --ready-file /tmp/susagi_d015_stt_ready.json > build_evidence/d015_whisper_stt_server.log 2>&1 &
+          STT_PID=$!
+
+          # 6. Start Pinned-TLS Genuine Qwen2.5-1.5B-Instruct Reference Server
+          rm -f /tmp/susagi_d015_ref_ready.json /tmp/susagi_d015_ref_cert.crt /tmp/susagi_d015_rogue.crt
+          python3 ai/inference/reference_inference_server.py \
+            --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
+            --host 127.0.0.1 \
+            --port 8443 \
+            --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
+            --cert-out /tmp/susagi_d015_ref_cert.crt \
+            --rogue-cert-out /tmp/susagi_d015_rogue.crt \
+            --telemetry-out build_evidence/d015_reference_server_telemetry.json \
+            --ready-file /tmp/susagi_d015_ref_ready.json \
+            --threads 4 > build_evidence/d015_reference_server.log 2>&1 &
+          REF_PID=$!
+
+          # 7. Boot Android API 34 x86_64 Emulator while models warm up
+          {
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
+            echo "no" | avdmanager create avd --force -n susagi_d015_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d015_api34.avd"
+          } > build_evidence/d015_emulator_setup.log 2>&1
+
+          emulator -avd susagi_d015_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 4096 -partition-size 4096 > build_evidence/d015_emulator_boot.log 2>&1 &
+          EMU_PID=$!
+
+          BOOTED=0
+          for i in $(seq 1 120); do
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              BOOTED=1
+              break
+            fi
+            sleep 2
+          done
+          [ "$BOOTED" -eq 1 ] || { echo "::error::EMULATOR_BOOT_TIMEOUT"; exit 1; }
+
+          timeout 15 adb shell input keyevent 82 2>/dev/null || true
+          timeout 15 adb shell wm dismiss-keyguard 2>/dev/null || true
+          timeout 15 adb shell settings put global hide_error_dialogs 1 2>/dev/null || true
+          timeout 15 adb shell settings put global window_animation_scale 0.0 2>/dev/null || true
+          timeout 15 adb shell settings put global transition_animation_scale 0.0 2>/dev/null || true
+
+          for i in $(seq 1 180); do
+            [ -f /tmp/susagi_d015_ref_ready.json ] && [ -f /tmp/susagi_d015_stt_ready.json ] && curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1 && break
+            kill -0 "$REF_PID" && kill -0 "$STT_PID" && kill -0 "$NODE_PID" && kill -0 "$INBOX_PID" || { echo "::error::HOST_SERVICE_EXITED_EARLY"; exit 1; }
+            sleep 2
+          done
+          [ -f /tmp/susagi_d015_ref_ready.json ] && [ -f /tmp/susagi_d015_stt_ready.json ] || { echo "::error::HOST_SERVICES_NOT_READY"; exit 1; }
+
+          APP_APK=$(find downloaded_apks -name '*debug.apk' ! -name '*androidTest*' | head -n 1)
+          TEST_APK=$(find downloaded_apks -name '*androidTest*.apk' | head -n 1)
+          timeout 120 adb install -r "$APP_APK" > build_evidence/d015_install.log 2>&1
+          timeout 120 adb install -r "$TEST_APK" >> build_evidence/d015_install.log 2>&1
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.RECORD_AUDIO || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.READ_PHONE_STATE || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.POST_NOTIFICATIONS || true
+
+          adb reverse tcp:3001 tcp:3001
+          adb reverse tcp:8443 tcp:8443
+          adb reverse tcp:8765 tcp:8765
+
+          adb shell run-as com.susagi.guardian2 mkdir -p files/d015_audio
+          for w in conv_a_scam.wav conv_b_benign.wav conv_c1_neutral.wav conv_c2_escalate.wav; do
+            adb shell "run-as com.susagi.guardian2 tee files/d015_audio/$w >/dev/null" < "build_evidence/d015_audio/$w"
+          done
+
+          python3 - <<'PY'
+          import json, os, ssl, urllib.request
+          ctx = ssl.create_default_context(cafile="/tmp/susagi_d015_ref_cert.crt")
+          tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
+          req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
+          with urllib.request.urlopen(req, context=ctx, timeout=15) as r:
+              llm_health = json.loads(r.read().decode("utf-8"))
+          bridge = {
+              "llmEndpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
+              "llmBearerToken": tok,
+              "llmModelName": llm_health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
+              "llmCertPem": open("/tmp/susagi_d015_ref_cert.crt", encoding="utf-8").read(),
+              "sttEndpointUrl": "ws://127.0.0.1:8765/ws/stt",
+              "sttBearerToken": os.environ["SUSAGI_EPHEMERAL_STT_TOKEN"],
+              "backendUrl": "http://127.0.0.1:3001",
+              "callingAppKey": os.environ["CALLING_APP_KEY"],
+              "convAWavPath": "/data/user/0/com.susagi.guardian2/files/d015_audio/conv_a_scam.wav",
+              "convBWavPath": "/data/user/0/com.susagi.guardian2/files/d015_audio/conv_b_benign.wav",
+              "convC1WavPath": "/data/user/0/com.susagi.guardian2/files/d015_audio/conv_c1_neutral.wav",
+              "convC2WavPath": "/data/user/0/com.susagi.guardian2/files/d015_audio/conv_c2_escalate.wav",
+              "trustedContactPhone": "+919876543210",
+          }
+          with open("/tmp/ephemeral_d015_lab_bridge.json", "w", encoding="utf-8") as fh:
+              json.dump(bridge, fh)
+          PY
+          adb shell "run-as com.susagi.guardian2 tee files/ephemeral_d015_lab_bridge.json >/dev/null" < /tmp/ephemeral_d015_lab_bridge.json
+          rm -f /tmp/ephemeral_d015_lab_bridge.json
+
+          adb logcat -c || true
+          set +e
+          timeout -k 15 2400 adb shell am instrument -w -r \
+            -e class com.susagi.agent.Directive015LiveGuardianDeviceTest \
+            com.susagi.guardian2.test/android.test.InstrumentationTestRunner > build_evidence/d015_instrument.log 2>&1
+          LAB_EXIT=$?
+          set -e
+
+          adb shell "run-as com.susagi.guardian2 rm -f files/ephemeral_d015_lab_bridge.json" 2>/dev/null || true
+          cat build_evidence/d015_instrument.log
+          adb exec-out run-as com.susagi.guardian2 cat files/directive015_live_guardian_report.json > build_evidence/directive015_live_guardian_report.json 2>/dev/null || true
+          for s in 01_d015_scen_a_scam_paused.png 02_d015_scen_b_benign.png 03_d015_scen_c_escalated.png; do
+            adb exec-out run-as com.susagi.guardian2 cat "files/d015_screenshots/$s" > "build_evidence/d015_screenshots/$s" 2>/dev/null || rm -f "build_evidence/d015_screenshots/$s"
+          done
+          adb logcat -d -v time > build_evidence/d015_raw_logcat.txt 2>/dev/null || true
+
+          kill "$NODE_PID" "$STT_PID" "$REF_PID" "$INBOX_PID" 2>/dev/null || true
+          rm -f /tmp/d015_sandbox_inbox_server.py /tmp/susagi_d015_ref_cert.crt /tmp/susagi_d015_rogue.crt /tmp/susagi_d015_ref_ready.json /tmp/susagi_d015_stt_ready.json
+          timeout 15 adb emu kill 2>/dev/null || kill "$EMU_PID" 2>/dev/null || true
+
+          python3 - <<'PY' "$LAB_EXIT"
+          import json, os, re, sys
+          lab_exit = int(sys.argv[1])
+          if os.path.exists("build_evidence/d015_raw_logcat.txt"):
+              raw = open("build_evidence/d015_raw_logcat.txt", encoding="utf-8", errors="replace").read()
+              san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
+              san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD015Lab", "Susagi", "SGI", "STT", "RTC", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              open("build_evidence/d015_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
+              os.remove("build_evidence/d015_raw_logcat.txt")
+          inst = open("build_evidence/d015_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d015_instrument.log") else ""
+          ok_line = any(l.startswith("OK (") for l in inst.splitlines()) and "FAILURES" not in inst
+          rep = json.loads(open("build_evidence/directive015_live_guardian_report.json", encoding="utf-8").read()) if os.path.exists("build_evidence/directive015_live_guardian_report.json") else {}
+          inbox = json.loads(open("build_evidence/d015_sandbox_inbox.json", encoding="utf-8").read()) if os.path.exists("build_evidence/d015_sandbox_inbox.json") else {}
+          stt_tel = json.loads(open("build_evidence/d015_whisper_stt_telemetry.json", encoding="utf-8").read()) if os.path.exists("build_evidence/d015_whisper_stt_telemetry.json") else {}
+          print(f"::notice::D015_LAB status={rep.get('runStatus')} exit={lab_exit} ok={ok_line} sandbox_msgs={len(inbox.get('messages') or [])} stt_partials={stt_tel.get('total_partial_transcriptions', 0)}")
+          print(f"::notice::D015_SCEN_A {json.dumps(rep.get('scenarioA_highRiskCall', {}))[:400]}")
+          print(f"::notice::D015_SCEN_B_C_D B={json.dumps(rep.get('scenarioB_benignCall', {}).get('sgiRiskBand'))} C={json.dumps(rep.get('scenarioC_multiTurnEscalation', {}).get('turn1RiskBand'))}->{json.dumps(rep.get('scenarioC_multiTurnEscalation', {}).get('turn2RiskBand'))} D_ws={json.dumps((rep.get('scenarioD_resilience') or {}).get('sttReconnectConnections'))}")
+          if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS" or not (inbox.get("messages") or []):
+              print("::error::DIRECTIVE015_LAB_FAILED reason=%s" % rep.get("failureReason"))
+              sys.exit(1)
+          PY
+
+      - name: Upload Directive 015 Evidence Bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: directive015-lab-evidence
+          if-no-files-found: ignore
+          path: |
+            build_evidence/directive015_live_guardian_report.json
+            build_evidence/d015_sandbox_inbox.json
+            build_evidence/d015_whisper_stt_telemetry.json
+            build_evidence/d015_reference_server_telemetry.json
+            build_evidence/d015_instrument.log
+            build_evidence/d015_logcat_sanitized.txt
+            build_evidence/d015_calling_backend.log
+            build_evidence/d015_sandbox_inbox.log
+            build_evidence/d015_whisper_stt_server.log
+            build_evidence/d015_reference_server.log
+            build_evidence/d015_screenshots/

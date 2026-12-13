@@ -74,11 +74,15 @@ class WhisperTelemetry:
         self.model_id = model_id
         self.compute_type = compute_type
         self.transcriptions: list[dict[str, Any]] = []
+        self.partial_transcriptions: list[dict[str, Any]] = []
         self._lock = asyncio.Lock()
 
-    async def record(self, item: dict[str, Any]) -> None:
+    async def record(self, item: dict[str, Any], is_partial: bool = False) -> None:
         async with self._lock:
-            self.transcriptions.append(item)
+            if is_partial:
+                self.partial_transcriptions.append(item)
+            else:
+                self.transcriptions.append(item)
             self.flush()
 
     def flush(self) -> None:
@@ -90,7 +94,9 @@ class WhisperTelemetry:
             "model_id": self.model_id,
             "compute_type": self.compute_type,
             "total_transcriptions": len(self.transcriptions),
+            "total_partial_transcriptions": len(self.partial_transcriptions),
             "transcriptions": self.transcriptions,
+            "partial_transcriptions": self.partial_transcriptions[-40:],
         }
         self.out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -139,19 +145,73 @@ def build_app(
         pcm_buf = bytearray()
         speech_bytes = 0
         trailing_silence_bytes = 0
+        last_partial_infer_bytes = 0
+        last_partial_text = ""
+        active_segment_id = f"{conn_id}-SEG-1"
+        segment_counter = 1
         min_speech_bytes = 16000 * 2 * 1 // 2  # 0.5s active speech before trailing-silence split
-        silence_trigger_bytes = int(16000 * 2 * 0.55)  # 0.55s trailing silence
-        max_buffer_bytes = 16000 * 2 * 25  # 25s max segment safety cap
+        partial_min_speech_bytes = int(16000 * 2 * 1.1)  # emit first rolling partial at ~1.1s of active speech
+        partial_stride_bytes = int(16000 * 2 * 1.4)  # re-emit updated partial every ~1.4s while talking
+        silence_trigger_bytes = int(16000 * 2 * 0.55)  # 0.55s trailing silence finalizes turn
+        max_buffer_bytes = 16000 * 2 * 12  # 12s max rolling window cap so long monologues emit finals steadily
         vad_rms_threshold = 220.0
 
+        async def emit_partial_if_changed() -> None:
+            nonlocal last_partial_infer_bytes, last_partial_text
+            if not pcm_buf:
+                return
+            snapshot = bytes(pcm_buf[-max_buffer_bytes:])
+            last_partial_infer_bytes = len(pcm_buf)
+            loop = asyncio.get_running_loop()
+            async with infer_lock:
+                partial_text, audio_sec, infer_ms = await loop.run_in_executor(
+                    None,
+                    _transcribe_sync,
+                    model,
+                    model_id,
+                    snapshot,
+                    language,
+                )
+            if partial_text and partial_text != last_partial_text:
+                last_partial_text = partial_text
+                req_id = f"WRP-{uuid.uuid4().hex[:10].upper()}"
+                await telemetry.record(
+                    {
+                        "request_id": req_id,
+                        "connection_id": conn_id,
+                        "segment_id": active_segment_id,
+                        "is_final": False,
+                        "language": language,
+                        "audio_bytes": len(snapshot),
+                        "audio_seconds": audio_sec,
+                        "inference_ms": infer_ms,
+                        "transcript": partial_text,
+                    },
+                    is_partial=True,
+                )
+                await ws.send_json(
+                    {
+                        "requestId": req_id,
+                        "segmentId": active_segment_id,
+                        "transcript": partial_text,
+                        "isFinal": False,
+                        "model": f"faster-whisper-{model_id}",
+                        "timestampMs": int(time.time() * 1000),
+                        "audioSeconds": audio_sec,
+                        "inferenceMs": infer_ms,
+                    }
+                )
+
         async def flush_utterance(reason: str) -> None:
-            nonlocal pcm_buf, speech_bytes, trailing_silence_bytes
+            nonlocal pcm_buf, speech_bytes, trailing_silence_bytes, last_partial_infer_bytes, last_partial_text, active_segment_id, segment_counter
             if not pcm_buf:
                 return
             snapshot = bytes(pcm_buf)
             pcm_buf.clear()
             speech_bytes = 0
             trailing_silence_bytes = 0
+            last_partial_infer_bytes = 0
+            last_partial_text = ""
 
             # Skip pure zero-silence flushes on close/idle
             if _pcm16_rms(snapshot) < 40.0 and len(snapshot) < min_speech_bytes:
@@ -169,10 +229,15 @@ def build_app(
                 )
 
             req_id = f"WR-{uuid.uuid4().hex[:10].upper()}"
+            seg_done = active_segment_id
+            segment_counter += 1
+            active_segment_id = f"{conn_id}-SEG-{segment_counter}"
             await telemetry.record(
                 {
                     "request_id": req_id,
                     "connection_id": conn_id,
+                    "segment_id": seg_done,
+                    "is_final": True,
                     "reason": reason,
                     "language": language,
                     "audio_bytes": len(snapshot),
@@ -180,15 +245,18 @@ def build_app(
                     "inference_ms": infer_ms,
                     "model_id": f"faster-whisper-{model_id}",
                     "transcript": transcript,
-                }
+                },
+                is_partial=False,
             )
             if transcript:
                 await ws.send_json(
                     {
                         "requestId": req_id,
+                        "segmentId": seg_done,
                         "transcript": transcript,
                         "isFinal": True,
                         "model": f"faster-whisper-{model_id}",
+                        "timestampMs": int(time.time() * 1000),
                         "audioSeconds": audio_sec,
                         "inferenceMs": infer_ms,
                     }
@@ -222,6 +290,8 @@ def build_app(
 
                 if (speech_bytes >= min_speech_bytes and trailing_silence_bytes >= silence_trigger_bytes) or len(pcm_buf) >= max_buffer_bytes:
                     await flush_utterance(reason="vad_pause_or_cap")
+                elif speech_bytes >= partial_min_speech_bytes and (len(pcm_buf) - last_partial_infer_bytes) >= partial_stride_bytes:
+                    await emit_partial_if_changed()
             elif msg.type == WSMsgType.ERROR:
                 break
 

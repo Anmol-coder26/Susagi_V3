@@ -168,9 +168,22 @@ class PersistentAlertStore {
 }
 
 class ProviderCallbackVerifier {
-    constructor({ twilioAuthToken = '', msg91WebhookSecret = '' } = {}) {
+    constructor({ twilioAuthToken = '', msg91WebhookSecret = '', sandboxWebhookSecret = '' } = {}) {
         this.twilioAuthToken = twilioAuthToken;
         this.msg91WebhookSecret = msg91WebhookSecret;
+        this.sandboxWebhookSecret = sandboxWebhookSecret;
+    }
+
+    verifySandboxSignature({ signatureHeader, rawBodyString }) {
+        if (!this.sandboxWebhookSecret || !signatureHeader) return false;
+        const expected = crypto
+            .createHmac('sha256', this.sandboxWebhookSecret)
+            .update(String(rawBodyString || ''), 'utf8')
+            .digest('hex');
+        const sigBuf = Buffer.from(String(signatureHeader).toLowerCase(), 'utf8');
+        const expBuf = Buffer.from(expected.toLowerCase(), 'utf8');
+        if (sigBuf.length !== expBuf.length) return false;
+        return crypto.timingSafeEqual(sigBuf, expBuf);
     }
 
     verifyTwilioSignature({ signatureHeader, fullUrl, params = {} }) {
@@ -392,6 +405,84 @@ class TwilioSmsTransport extends TrustedContactTransport {
     }
 }
 
+class SandboxWebhookSmsTransport extends TrustedContactTransport {
+    constructor({
+        webhookUrl = process.env.TRUSTED_SANDBOX_WEBHOOK_URL || '',
+        webhookSecret = process.env.SANDBOX_WEBHOOK_SECRET || '',
+        callbackUrl = process.env.SANDBOX_STATUS_CALLBACK_URL || '',
+        fetchImpl = globalThis.fetch
+    } = {}) {
+        super('sandbox-controlled-recipient');
+        this.webhookUrl = webhookUrl.trim();
+        this.webhookSecret = webhookSecret.trim();
+        this.callbackUrl = callbackUrl.trim();
+        this.fetchImpl = fetchImpl;
+    }
+
+    isConfigured() {
+        return Boolean(this.webhookUrl && this.webhookSecret);
+    }
+
+    async sendSms(req) {
+        if (!this.isConfigured()) {
+            return {
+                status: DeliveryStatus.NOT_CONFIGURED,
+                provider: this.name,
+                providerMessageId: null,
+                accepted: false,
+                error: 'Controlled sandbox recipient webhook URL/secret not configured.'
+            };
+        }
+        try {
+            const payload = {
+                idempotencyKey: req.idempotencyKey,
+                incidentId: req.incidentId,
+                to: req.to,
+                threatCategory: req.threatCategory,
+                detectedSignals: req.detectedSignals,
+                body: req.body,
+                callbackUrl: this.callbackUrl,
+                isSimulatedDelivery: true
+            };
+            const resp = await this.fetchImpl(this.webhookUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Idempotency-Key': req.idempotencyKey
+                },
+                body: JSON.stringify(payload),
+                signal: AbortSignal.timeout(8000)
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data.receiptId) {
+                return {
+                    status: DeliveryStatus.PROVIDER_ACCEPTED,
+                    provider: this.name,
+                    providerMessageId: String(data.receiptId),
+                    accepted: true,
+                    httpStatus: resp.status
+                };
+            }
+            return {
+                status: DeliveryStatus.FAILED,
+                provider: this.name,
+                providerMessageId: null,
+                accepted: false,
+                httpStatus: resp.status,
+                error: data.error || `Sandbox recipient returned HTTP ${resp.status}`
+            };
+        } catch (err) {
+            return {
+                status: DeliveryStatus.UNKNOWN,
+                provider: this.name,
+                providerMessageId: null,
+                accepted: false,
+                error: `Sandbox recipient error: ${err.message}`
+            };
+        }
+    }
+}
+
 function selectConfiguredTransport(env = process.env, customTransport = null) {
     if (customTransport) return customTransport;
     const preferred = (env.TRUSTED_SMS_PROVIDER || '').trim().toLowerCase();
@@ -407,8 +498,14 @@ function selectConfiguredTransport(env = process.env, customTransport = null) {
         fromNumber: env.TWILIO_FROM_NUMBER || '',
         statusCallbackUrl: env.TWILIO_STATUS_CALLBACK_URL || ''
     });
+    const sandbox = new SandboxWebhookSmsTransport({
+        webhookUrl: env.TRUSTED_SANDBOX_WEBHOOK_URL || '',
+        webhookSecret: env.SANDBOX_WEBHOOK_SECRET || '',
+        callbackUrl: env.SANDBOX_STATUS_CALLBACK_URL || ''
+    });
     if (preferred === 'msg91') return msg91;
     if (preferred === 'twilio') return twilio;
+    if (preferred === 'sandbox' && String(env.ALLOW_CONTROLLED_SANDBOX_SMS || '').toLowerCase() === 'true') return sandbox;
     if (msg91.isConfigured()) return msg91;
     if (twilio.isConfigured()) return twilio;
     return new TrustedContactTransport('unconfigured');
@@ -419,7 +516,8 @@ function createTrustedAlertsController({
     transport = selectConfiguredTransport(),
     callbackVerifier = new ProviderCallbackVerifier({
         twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || '',
-        msg91WebhookSecret: process.env.MSG91_WEBHOOK_SECRET || ''
+        msg91WebhookSecret: process.env.MSG91_WEBHOOK_SECRET || '',
+        sandboxWebhookSecret: process.env.SANDBOX_WEBHOOK_SECRET || ''
     }),
     cooldownMs = 5 * 60 * 1000,
     maxPerHour = 3,
@@ -659,6 +757,7 @@ function createTrustedAlertsController({
             body: {
                 success: Boolean(dispatchRes.accepted),
                 delivered: false, // NEVER equate provider acceptance with final handset delivery
+                isSimulatedDelivery: finalRecord.provider === 'sandbox-controlled-recipient',
                 ...finalRecord
             }
         };
@@ -685,6 +784,13 @@ function createTrustedAlertsController({
             });
             providerMessageId = String(parsedBody.request_id || parsedBody.requestId || '');
             rawStatus = String(parsedBody.status || parsedBody.desc || '').toLowerCase();
+        } else if (prov === 'sandbox') {
+            verified = callbackVerifier.verifySandboxSignature({
+                signatureHeader: headers['x-sandbox-signature'],
+                rawBodyString: rawBody
+            });
+            providerMessageId = String(parsedBody.receiptId || parsedBody.providerMessageId || '');
+            rawStatus = String(parsedBody.status || 'delivered').toLowerCase();
         }
 
         if (!verified) {
@@ -741,6 +847,7 @@ module.exports = {
     TrustedContactTransport,
     Msg91SmsTransport,
     TwilioSmsTransport,
+    SandboxWebhookSmsTransport,
     selectConfiguredTransport,
     createTrustedAlertsController
 };

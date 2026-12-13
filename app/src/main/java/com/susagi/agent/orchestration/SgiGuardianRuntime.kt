@@ -545,7 +545,9 @@ object SgiGuardianRuntime {
             runCatching {
                 val sp = appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
                 val savedMode = sp.getString("operating_mode", null)
-                if (savedMode == GuardianOperatingMode.HOSTED_RESEARCH.name && hostedResearchClient != null) {
+                if (hostedResearchClient != null && _operatingMode.value == GuardianOperatingMode.HOSTED_RESEARCH) {
+                    _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+                } else if (savedMode == GuardianOperatingMode.HOSTED_RESEARCH.name && hostedResearchClient != null) {
                     _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
                 } else {
                     _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
@@ -692,6 +694,7 @@ object SgiGuardianRuntime {
         synchronized(initLock) {
             hostedResearchClient = client
             _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+            persistOperatingModeLocked()
         }
         replaceModelClient(client)
     }
@@ -1062,13 +1065,17 @@ object SgiGuardianRuntime {
                 observedRiskBand = observedRisk.name
             )
         )
+        val mergedContext = (memorySystem.snapshotSessionSummary(sessionId) + recentWindow)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .takeLast(8)
         val obs = SecurityObservation(
             sessionId = sessionId,
             inputChannel = CanonicalInputType.CALL_TRANSCRIPT,
             source = "live_call_$speaker",
             language = language,
             rawContent = utterance.take(4096),
-            conversationContext = recentWindow.takeLast(6),
+            conversationContext = mergedContext,
             authorizationContext = resolvedAuth
         )
         return scheduler.submitObservation(

@@ -45,7 +45,8 @@ data class SmsDispatchResult(
     val providerMessageId: String? = null,
     val httpCode: Int = 0,
     val reason: String = "",
-    val deduplicated: Boolean = false
+    val deduplicated: Boolean = false,
+    val isSimulated: Boolean = false
 ) {
     val acceptedByTransport: Boolean
         get() = status == DeliveryStatus.PROVIDER_ACCEPTED ||
@@ -113,7 +114,9 @@ class HttpTrustedContactSmsTransport(
                         httpCode = resp.code,
                         reason = json?.optString("message")?.ifBlank { json.optString("reason") }?.ifBlank { json.optString("error") }
                             ?: "HTTP ${resp.code}",
-                        deduplicated = json?.optBoolean("deduplicated", false) ?: false
+                        deduplicated = json?.optBoolean("deduplicated", false) ?: false,
+                        isSimulated = (json?.optBoolean("isSimulatedDelivery", false) == true) ||
+                            json?.optString("provider", "")?.contains("sandbox", ignoreCase = true) == true
                     )
                 }
             } catch (e: Exception) {
@@ -324,6 +327,14 @@ object TrustedContactAlertSender {
                     break
                 }
                 lastResult = transport.dispatch(req, bearerToken)
+                // If backend store had not synced this verified contact yet, sync consent once and retry dispatch
+                if (transportOverride == null &&
+                    lastResult.httpCode == 403 &&
+                    lastResult.reason.contains("CONSENT", ignoreCase = true) &&
+                    syncConsentToBackend(latestContact, backendUrl, bearerToken)
+                ) {
+                    lastResult = transport.dispatch(req, bearerToken)
+                }
                 if (lastResult.acceptedByTransport ||
                     lastResult.status == DeliveryStatus.FAILED ||
                     lastResult.status == DeliveryStatus.NOT_CONFIGURED
@@ -388,6 +399,69 @@ object TrustedContactAlertSender {
             bearerToken = bearerToken
         )
         return result.acceptedByTransport
+    }
+
+    suspend fun syncConsentToBackend(
+        contact: TrustedContactManager.TrustedContact,
+        backendUrl: String,
+        bearerToken: String?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = backendUrl.trim().trimEnd('/')
+        if (base.isEmpty() || bearerToken.isNullOrBlank()) return@withContext false
+        val payload = JSONObject().apply {
+            put("phone", contact.phone)
+            put("displayName", contact.name.ifBlank { "Trusted Contact" })
+            put("ownerOptIn", contact.ownerOptIn)
+            put("consentStatus", contact.consentStatus.name)
+        }
+        val req = Request.Builder()
+            .url("$base/alerts/trusted-contact/consent")
+            .header("Authorization", "Bearer $bearerToken")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        runCatching {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+            client.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchDeliveryStatus(
+        backendUrl: String,
+        idempotencyKey: String,
+        bearerToken: String?
+    ): SmsDispatchResult? = withContext(Dispatchers.IO) {
+        val base = backendUrl.trim().trimEnd('/')
+        if (base.isEmpty() || idempotencyKey.isBlank() || bearerToken.isNullOrBlank()) return@withContext null
+        val req = Request.Builder()
+            .url("$base/alerts/trusted-contact/$idempotencyKey/status")
+            .header("Authorization", "Bearer $bearerToken")
+            .get()
+            .build()
+        runCatching {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val statusStr = json.optString("status", "").uppercase()
+                val mapped = runCatching { DeliveryStatus.valueOf(statusStr) }.getOrDefault(DeliveryStatus.UNKNOWN)
+                val prov = json.optString("provider", "")
+                SmsDispatchResult(
+                    status = mapped,
+                    idempotencyKey = idempotencyKey,
+                    provider = prov,
+                    providerMessageId = json.optString("providerMessageId", "").takeIf { it.isNotBlank() },
+                    httpCode = resp.code,
+                    reason = json.optString("reason", mapped.name),
+                    isSimulated = prov.contains("sandbox", ignoreCase = true)
+                )
+            }
+        }.getOrNull()
     }
 
     fun clearLedgerForTests(context: Context) {

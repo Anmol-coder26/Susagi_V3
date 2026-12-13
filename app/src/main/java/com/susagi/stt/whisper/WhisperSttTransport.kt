@@ -133,7 +133,12 @@ class WhisperSttTransport(
                 try {
                     val wavFile = audioProcessor.processPcmChunk(chunk)
                     if (wavFile != null) {
-                        transcribeWavSegment(wavFile, activeSession)
+                        transcribeWavSegment(wavFile, activeSession, isFinal = true)
+                    } else if (engine.isReady) {
+                        val partialWav = audioProcessor.snapshotPartialWavIfReady()
+                        if (partialWav != null) {
+                            transcribeWavSegment(partialWav, activeSession, isFinal = false)
+                        }
                     }
                 } catch (t: Throwable) {
                     Log.e(TAG, "[$label] Audio processing error (recovering cleanly): ${t.message}", t)
@@ -143,18 +148,18 @@ class WhisperSttTransport(
         }
     }
 
-    private suspend fun transcribeWavSegment(wavFile: File, activeSession: Long) {
+    private suspend fun transcribeWavSegment(wavFile: File, activeSession: Long, isFinal: Boolean = true) {
         try {
             if (!isRunning.get() || sessionGeneration.get() != activeSession) return
-            CallDiagnostics.log("STT-WHISPER", "[$label] Transcribing turn segment (${wavFile.length()} bytes)...")
+            CallDiagnostics.log("STT-WHISPER", "[$label] Transcribing ${if (isFinal) "final" else "partial"} segment (${wavFile.length()} bytes)...")
             val result = engine.transcribeWav(wavFile, language = activeLanguage)
             if (!isRunning.get() || sessionGeneration.get() != activeSession) return
             if (result.isSuccess && result.text.isNotBlank()) {
-                CallDiagnostics.log("STT-WHISPER", "[$label] Whisper recognized (${result.latencyMs}ms, RTF ${"%.2f".format(result.realTimeFactor)}x)")
-                listener?.onTranscript(result.text, isFinal = true)
+                CallDiagnostics.log("STT-WHISPER", "[$label] Whisper recognized ${if (isFinal) "FINAL" else "PARTIAL"} (${result.latencyMs}ms, RTF ${"%.2f".format(result.realTimeFactor)}x)")
+                listener?.onTranscript(result.text, isFinal = isFinal)
             } else if (!result.isSuccess) {
                 CallDiagnostics.log("STT-WHISPER", "[$label] Whisper transcription error: ${result.errorMessage}", LogLevel.WARN)
-                audioProcessor.reset()
+                if (isFinal) audioProcessor.reset()
             }
         } catch (t: Throwable) {
             CallDiagnostics.log("STT-WHISPER", "[$label] Whisper execution error: ${t.message}", LogLevel.ERROR)

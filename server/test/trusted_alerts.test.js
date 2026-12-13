@@ -11,7 +11,9 @@ const {
     ProviderCallbackVerifier,
     TwilioSmsTransport,
     Msg91SmsTransport,
+    SandboxWebhookSmsTransport,
     TrustedContactTransport,
+    selectConfiguredTransport,
     computeIncidentIdempotencyKey,
     createTrustedAlertsController
 } = require('../routes/trusted_alerts');
@@ -250,4 +252,94 @@ test('Delivery webhook verifies HMAC signature and transitions PROVIDER_ACCEPTED
     });
     assert.equal(delivered.httpStatus, 200);
     assert.equal(delivered.body.status, DeliveryStatus.DELIVERED);
+});
+
+test('Controlled sandbox SMS transport requires opt-in, redacts secrets, and transitions to DELIVERED via HMAC-SHA256 webhook', async () => {
+    const disabledTransport = selectConfiguredTransport({
+        TRUSTED_SMS_PROVIDER: 'sandbox',
+        ALLOW_CONTROLLED_SANDBOX_SMS: 'false',
+        TRUSTED_SANDBOX_WEBHOOK_URL: 'http://127.0.0.1:4999/sandbox-sms',
+        SANDBOX_WEBHOOK_SECRET: 'sandbox-secret-123'
+    });
+    assert.equal(disabledTransport.isConfigured(), false, 'Sandbox must remain disabled without ALLOW_CONTROLLED_SANDBOX_SMS=true');
+
+    const http = require('node:http');
+    const receivedPayloads = [];
+    const server = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            const parsed = JSON.parse(raw);
+            receivedPayloads.push(parsed);
+            res.writeHead(202, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ receiptId: `SBX_${receivedPayloads.length}`, accepted: true }));
+        });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+
+    try {
+        const sandboxSecret = 'sandbox-webhook-hmac-secret-test';
+        const transport = selectConfiguredTransport({
+            TRUSTED_SMS_PROVIDER: 'sandbox',
+            ALLOW_CONTROLLED_SANDBOX_SMS: 'true',
+            TRUSTED_SANDBOX_WEBHOOK_URL: `http://127.0.0.1:${port}/sandbox-sms`,
+            SANDBOX_WEBHOOK_SECRET: sandboxSecret,
+            SANDBOX_STATUS_CALLBACK_URL: 'http://127.0.0.1:3001/alerts/trusted-contact/webhook/sandbox'
+        });
+        assert.ok(transport instanceof SandboxWebhookSmsTransport);
+        assert.equal(transport.isConfigured(), true);
+
+        const store = new PersistentAlertStore(makeTempStorePath());
+        await store.upsertRecipientConsent({
+            phone: '+919876543210',
+            displayName: 'Sandbox Sister',
+            ownerOptIn: true,
+            consentStatus: ConsentStatus.VERIFIED
+        });
+        const controller = createTrustedAlertsController({
+            store,
+            transport,
+            callbackVerifier: new ProviderCallbackVerifier({ sandboxWebhookSecret: sandboxSecret })
+        });
+
+        const dispatch = await controller.dispatchAlert({
+            to: '+919876543210',
+            incidentId: 'inc-sandbox-1',
+            threatCategory: 'digital_arrest',
+            detectedSignals: ['CBI arrest warrant', 'OTP 771122']
+        });
+        assert.equal(dispatch.httpStatus, 202);
+        assert.equal(dispatch.body.status, DeliveryStatus.PROVIDER_ACCEPTED);
+        assert.equal(dispatch.body.isSimulatedDelivery, true);
+        assert.equal(dispatch.body.providerMessageId, 'SBX_1');
+        assert.equal(receivedPayloads.length, 1);
+        assert.equal(receivedPayloads[0].isSimulatedDelivery, true);
+        assert.ok(!String(receivedPayloads[0].body).includes('771122'), 'OTP must be redacted before hitting sandbox webhook');
+
+        // Unsigned/invalid sandbox webhook rejected
+        const forgedBody = { receiptId: 'SBX_1', status: 'delivered' };
+        const forged = await controller.handleDeliveryWebhook({
+            provider: 'sandbox',
+            headers: { 'x-sandbox-signature': '0000' },
+            rawBody: JSON.stringify(forgedBody),
+            parsedBody: forgedBody
+        });
+        assert.equal(forged.httpStatus, 401);
+
+        // Valid HMAC-SHA256 webhook transitions to DELIVERED
+        const validPayload = { receiptId: 'SBX_1', status: 'delivered' };
+        const rawValid = JSON.stringify(validPayload);
+        const sig = crypto.createHmac('sha256', sandboxSecret).update(rawValid, 'utf8').digest('hex');
+        const delivered = await controller.handleDeliveryWebhook({
+            provider: 'sandbox',
+            headers: { 'x-sandbox-signature': sig },
+            rawBody: rawValid,
+            parsedBody: validPayload
+        });
+        assert.equal(delivered.httpStatus, 200);
+        assert.equal(delivered.body.status, DeliveryStatus.DELIVERED);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
 });

@@ -31,7 +31,9 @@ import java.util.concurrent.TimeUnit
 data class TranscriptUiLine(
     val speaker: Speaker,
     val text: String,
-    val roleLabel: String
+    val roleLabel: String,
+    val isFinal: Boolean = true,
+    val timestampLabel: String = ""
 )
 
 data class VoipUiState(
@@ -67,7 +69,18 @@ data class VoipUiState(
     val firstWarningLatencyMs: Long? = null,
     val sgiAssessmentLatencyMs: Long? = null,
     val audioToTranscriptLatencyMs: Long? = null,
-    val sgiActionReceipt: String? = null
+    val sgiActionReceipt: String? = null,
+    val isMediaPaused: Boolean = false,
+    val localPcmFramesTx: Long = 0L,
+    val remotePcmFramesRx: Long = 0L,
+    val mediaVerified: Boolean = false,
+    val sgiInferenceMode: String = "DETERMINISTIC_SHIELD",
+    val sttPartialCount: Int = 0,
+    val trustedContactName: String? = null,
+    val trustedContactStatus: String? = null,
+    val trustedContactReceiptId: String? = null,
+    val trustedContactDetail: String? = null,
+    val isSimulatedAlertDelivery: Boolean = false
 )
 
 data class BackendHealthStatus(
@@ -597,6 +610,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                     rebuildTranscriptUi()
                 } else if (line.text.isNotBlank()) {
                     partialLinesBySpeaker[line.speaker] = line
+                    _uiState.update { it.copy(sttPartialCount = it.sttPartialCount + 1) }
                     rebuildTranscriptUi()
                 }
             }
@@ -635,7 +649,14 @@ class VoipCallViewModel @JvmOverloads constructor(
         }
         vmScope.launch {
             manager.pillsState.collect { pills ->
-                _uiState.update { it.copy(pills = pills) }
+                _uiState.update {
+                    it.copy(
+                        pills = pills,
+                        localPcmFramesTx = pills.localPcmCount,
+                        remotePcmFramesRx = pills.remotePcmCount,
+                        mediaVerified = pills.localPcmCount > 0L || pills.remotePcmCount > 0L
+                    )
+                }
             }
         }
         vmScope.launch {
@@ -697,11 +718,19 @@ class VoipCallViewModel @JvmOverloads constructor(
                     com.susagi.safety.Risk.UNKNOWN -> maxOf(_uiState.value.riskScore, 30)
                     com.susagi.safety.Risk.LOW -> _uiState.value.riskScore
                 }
+                val remoteCap = com.susagi.agent.orchestration.SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()?.capability
+                val inferenceModeLabel = when {
+                    latest.inferenceTelemetry?.realNativeJniExecuted == true -> "NATIVE_ON_DEVICE"
+                    latest.inferenceTelemetry?.isGenuineModelExecution == true && remoteCap?.isSpecializedModel == true -> "HOSTED_V33"
+                    latest.inferenceTelemetry?.isGenuineModelExecution == true -> "HOSTED_PRETRAINED_REFERENCE"
+                    else -> "DETERMINISTIC_SHIELD"
+                }
                 _uiState.update { cur ->
                     cur.copy(
                         riskScore = sgiScoreFloor,
                         sgiRiskBand = riskBandName,
                         sgiModelIdentity = modelId,
+                        sgiInferenceMode = inferenceModeLabel,
                         sgiToolsExecuted = tools,
                         sgiExplanation = latest.finalExplanation,
                         sgiUncertainty = uncert,
@@ -709,6 +738,15 @@ class VoipCallViewModel @JvmOverloads constructor(
                         sgiAssessmentLatencyMs = cur.sgiAssessmentLatencyMs ?: latency,
                         firstWarningLatencyMs = cur.firstWarningLatencyMs ?: if (latest.canonicalAssessment.riskBand in setOf(com.susagi.safety.Risk.HIGH, com.susagi.safety.Risk.REVIEW)) latency else null,
                         sgiWarningDismissed = false
+                    )
+                }
+                if (latest.canonicalAssessment.riskBand == com.susagi.safety.Risk.HIGH && !familyAlertSent) {
+                    familyAlertSent = true
+                    sendFamilyAlert(
+                        riskScore = sgiScoreFloor,
+                        callerNumber = peerNumber,
+                        scamType = latest.canonicalAssessment.threatCategory,
+                        transcriptSummary = latest.finalExplanation
                     )
                 }
             }
@@ -719,7 +757,32 @@ class VoipCallViewModel @JvmOverloads constructor(
     @Volatile private var lastRenderedSgiDigest: String = ""
     @Volatile private var devRelayClient: DevRelayAudioClient? = null
     @Volatile private var devRelayChannelName: String = ""
+    @Volatile private var devRelayRemoteSubscribed: Boolean = true
     private val partialLinesBySpeaker = java.util.concurrent.ConcurrentHashMap<Speaker, TranscriptLine>()
+
+    private inner class DevRelayRtcMediaBackend : com.susagi.rtc.RtcSdkMediaBackend {
+        override fun currentLocalMuted(): Boolean = _uiState.value.isMuted
+        override fun currentRemoteSubscribed(): Boolean = devRelayRemoteSubscribed
+        override fun currentSpeakerphone(): Boolean = _uiState.value.isSpeakerphone
+        override fun muteLocalAudio(muted: Boolean): Int {
+            manager.setMuted(muted)
+            return 0
+        }
+        override fun muteAllRemoteAudio(muted: Boolean): Int {
+            devRelayRemoteSubscribed = !muted
+            _uiState.update { it.copy(isMediaPaused = muted) }
+            return 0
+        }
+        override fun setSpeakerphone(enabled: Boolean): Int {
+            manager.setSpeakerphone(enabled)
+            return 0
+        }
+        override fun leaveChannel(): Int {
+            devRelayClient?.close()
+            devRelayRemoteSubscribed = false
+            return 0
+        }
+    }
 
     fun startDevRelayCall(
         channelName: String,
@@ -732,12 +795,28 @@ class VoipCallViewModel @JvmOverloads constructor(
         val sess = startControlledAudioSession(channelName = channelName, participantConsentGranted = participantConsentGranted)
             ?: return null
         devRelayChannelName = channelName
+        devRelayRemoteSubscribed = true
         devRelayClient?.close()
+
+        val rtcExec = com.susagi.rtc.RtcProtectiveActionExecutor(
+            backend = DevRelayRtcMediaBackend(),
+            onCancelStaleAiAndAudio = { s ->
+                com.susagi.agent.orchestration.SgiGuardianRuntime.endCallSession(s)
+            }
+        ).apply { startSession(sess) }
+        com.susagi.agent.orchestration.SgiGuardianRuntime.attachHarshCommunicationExecutors(
+            context = getApplication(),
+            rtcExecutor = rtcExec,
+            backendUrl = backendBase,
+            authTokenProvider = { bearerToken },
+            smsTransportOverride = com.guardian.app.protect.advanced.HttpTrustedContactSmsTransport(backendBase)
+        )
+
         val relay = DevRelayAudioClient(
             backendBaseUrl = backendBase,
             bearerToken = bearerToken,
             onRemotePcmBytes = { bytes ->
-                if (!_uiState.value.isMuted && _uiState.value.callState != CallConnectionState.ENDED) {
+                if (devRelayRemoteSubscribed && !_uiState.value.isMediaPaused && !_uiState.value.isMuted && _uiState.value.callState != CallConnectionState.ENDED) {
                     feedControlledAudioPcm(isLocal = false, pcmBytes = bytes, sampleRate = 16000)
                 }
             },
@@ -754,7 +833,11 @@ class VoipCallViewModel @JvmOverloads constructor(
                         )
                     }
                 } else if (t == "CALL_PAUSE") {
-                    _uiState.update { it.copy(connectionBanner = "DEV AUDIO RELAY PAUSED (${ev.optString("actorId")})") }
+                    devRelayRemoteSubscribed = false
+                    _uiState.update { it.copy(isMediaPaused = true, connectionBanner = "DEV AUDIO RELAY PAUSED (${ev.optString("actorId")})") }
+                } else if (t == "CALL_RESUME") {
+                    devRelayRemoteSubscribed = true
+                    _uiState.update { it.copy(isMediaPaused = false, connectionBanner = "DEV AUDIO RELAY ACTIVE (${ev.optString("actorId")} resumed)") }
                 } else if (t == "CALL_END") {
                     _uiState.update { it.copy(connectionBanner = "DEV AUDIO RELAY ENDED BY PEER") }
                 }
@@ -768,6 +851,8 @@ class VoipCallViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 isConnected = true,
+                isDevRelayCall = true,
+                isMediaPaused = false,
                 connectionBanner = "DEV AUDIO RELAY (Non-Agora Development Fallback)"
             )
         }
@@ -775,9 +860,18 @@ class VoipCallViewModel @JvmOverloads constructor(
     }
 
     fun sendDevRelayLocalPcm(pcmBytes: ByteArray): Boolean {
+        if (_uiState.value.isMediaPaused || _uiState.value.isMuted) return false
         if (callAudioStartMs == 0L) callAudioStartMs = System.currentTimeMillis()
         feedControlledAudioPcm(isLocal = true, pcmBytes = pcmBytes, sampleRate = 16000)
         return devRelayClient?.sendLocalPcmBytes(pcmBytes) ?: false
+    }
+
+    fun notifyDevRelayEndBestEffort() {
+        val client = devRelayClient ?: return
+        val ch = devRelayChannelName.ifBlank { return }
+        vmScope.launch(Dispatchers.IO) {
+            runCatching { client.sendAction(ch, "end") }
+        }
     }
 
     fun currentDevRelayClient(): DevRelayAudioClient? = devRelayClient
@@ -814,10 +908,22 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     fun authorizeSgiProtectiveAction(actionType: com.susagi.policy.CommunicationActionType) {
         val sess = manager.currentCallSessionId() ?: "active-call"
+        if (actionType == com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) {
+            val summary = rawTranscriptLines.takeLast(6).joinToString(" ") { it.text }.ifBlank {
+                _uiState.value.sgiExplanation.orEmpty()
+            }
+            sendFamilyAlert(
+                riskScore = _uiState.value.riskScore.coerceAtLeast(80),
+                callerNumber = peerNumber,
+                scamType = "User-Triggered Scam Escalation",
+                transcriptSummary = summary
+            )
+            return
+        }
         vmScope.launch(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             val expMs = nowMs + 60_000L
-            val idempKey = "$sess:${actionType.name}:${nowMs / 1000}"
+            val idempKey = "$sess:${actionType.name}:$nowMs"
             val baseAuth = com.susagi.agent.orchestration.SgiGuardianRuntime.resolveTrustedAuthorization(
                 context = getApplication(),
                 sessionId = sess,
@@ -828,7 +934,10 @@ class VoipCallViewModel @JvmOverloads constructor(
                 userConfirmedAction = true,
                 sessionActive = true,
                 protectionSettingEnabled = true,
-                pauseInAppCallAllowed = actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL,
+                pauseInAppCallAllowed = actionType in setOf(
+                    com.susagi.policy.CommunicationActionType.PAUSE_CALL,
+                    com.susagi.policy.CommunicationActionType.RESUME_CALL
+                ),
                 strictTerminationOptIn = actionType == com.susagi.policy.CommunicationActionType.END_CALL
             )
             val centralAuth = com.susagi.agent.policy.CentralProtectiveActionPolicy().authorize(
@@ -838,6 +947,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                     sessionId = sess,
                     actionType = when (actionType) {
                         com.susagi.policy.CommunicationActionType.PAUSE_CALL -> com.susagi.agent.policy.CentralActionType.PAUSE_CALL
+                        com.susagi.policy.CommunicationActionType.RESUME_CALL -> com.susagi.agent.policy.CentralActionType.RESUME_CALL
                         com.susagi.policy.CommunicationActionType.END_CALL -> com.susagi.agent.policy.CentralActionType.END_CALL
                         else -> com.susagi.agent.policy.CentralActionType.SEND_TRUSTED_ALERT
                     },
@@ -866,20 +976,44 @@ class VoipCallViewModel @JvmOverloads constructor(
             var relayReceiptNote = ""
             val activeRelay = devRelayClient
             if (activeRelay != null && devRelayChannelName.isNotBlank() &&
-                (actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL ||
-                    actionType == com.susagi.policy.CommunicationActionType.END_CALL)
+                actionType in setOf(
+                    com.susagi.policy.CommunicationActionType.PAUSE_CALL,
+                    com.susagi.policy.CommunicationActionType.RESUME_CALL,
+                    com.susagi.policy.CommunicationActionType.END_CALL
+                )
             ) {
-                val actName = if (actionType == com.susagi.policy.CommunicationActionType.PAUSE_CALL) "pause" else "end"
+                val actName = when (actionType) {
+                    com.susagi.policy.CommunicationActionType.PAUSE_CALL -> "pause"
+                    com.susagi.policy.CommunicationActionType.RESUME_CALL -> "resume"
+                    else -> "end"
+                }
                 val r = activeRelay.sendAction(devRelayChannelName, actName)
                 if (r != null) {
                     relayReceiptNote = " | relay=${r.status} (${r.provider})"
                 }
             }
+            val nowPauseState = when (actionType) {
+                com.susagi.policy.CommunicationActionType.PAUSE_CALL -> {
+                    devRelayRemoteSubscribed = false
+                    true
+                }
+                com.susagi.policy.CommunicationActionType.RESUME_CALL -> {
+                    devRelayRemoteSubscribed = true
+                    false
+                }
+                else -> _uiState.value.isMediaPaused
+            }
+            val receiptStr = "Incident=$sess | Call=${_uiState.value.channelName.ifBlank { sess }} | Action=${outcome.actionType.name} | " +
+                "Auth=${if (centralAuth.authorized) "CONFIRMED" else "DENIED"} | RTC=${outcome.rtcMediaStatus.name} | ts=$nowMs" +
+                (outcome.failureReason?.let { " | err=$it" } ?: "") + relayReceiptNote
             _uiState.update { cur ->
                 cur.copy(
-                    sgiActionReceipt = "${outcome.actionType.name} -> rtc=${outcome.rtcMediaStatus.name}, sms=${outcome.smsDeliveryState.name}" +
-                        (outcome.failureReason?.let { " ($it)" } ?: "") + relayReceiptNote
+                    isMediaPaused = nowPauseState,
+                    sgiActionReceipt = receiptStr
                 )
+            }
+            if (actionType == com.susagi.policy.CommunicationActionType.END_CALL) {
+                endCall()
             }
         }
     }
@@ -900,6 +1034,7 @@ class VoipCallViewModel @JvmOverloads constructor(
         val snapshot = synchronized(rawTranscriptLines) {
             rawTranscriptLines.toList() + partialLinesBySpeaker.values.toList()
         }
+        val sdf = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
         val uiLines = snapshot.map { line ->
             val isVictim = risk.victimRole == line.speaker
             val isScammer = risk.scammerRole == line.speaker
@@ -910,7 +1045,13 @@ class VoipCallViewModel @JvmOverloads constructor(
                 line.speaker == Speaker.LOCAL -> "You$suffix"
                 else -> "Caller$suffix"
             }
-            TranscriptUiLine(line.speaker, line.text, label)
+            TranscriptUiLine(
+                speaker = line.speaker,
+                text = line.text,
+                roleLabel = label,
+                isFinal = line.isFinal,
+                timestampLabel = sdf.format(java.util.Date(line.timestampMs))
+            )
         }
         _uiState.update { cur -> cur.copy(transcriptLines = uiLines) }
     }
@@ -1045,6 +1186,7 @@ class VoipCallViewModel @JvmOverloads constructor(
         devRelayClient?.close()
         devRelayClient = null
         devRelayChannelName = ""
+        devRelayRemoteSubscribed = true
         partialLinesBySpeaker.clear()
         familyAlertSent = false
         activeRtcUid = 0
@@ -1311,26 +1453,69 @@ class VoipCallViewModel @JvmOverloads constructor(
         vmScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
             val effectiveCaller = callerNumber.ifBlank { _uiState.value.channelName.ifBlank { "VoIP Caller" } }
-            val backendUrl = BuildConfig.BACKEND_URL.trimEnd('/')
+            val backendUrl = resolveBackendBaseUrl()
             val bearer = resolveBearerAuthToken()
+            val tcContact = runCatching { com.guardian.app.protect.advanced.TrustedContactManager.load(app.applicationContext) }.getOrNull()
+            _uiState.update { cur ->
+                cur.copy(
+                    trustedContactName = tcContact?.name?.ifBlank { "Trusted Contact" },
+                    trustedContactStatus = "PREPARED",
+                    trustedContactDetail = "Evaluating consent and dispatching alert..."
+                )
+            }
 
             // 1. Dispatch to configured Saved Emergency Contact (authenticated with same bearer session)
             try {
-                val sentToTrusted = com.guardian.app.protect.advanced.TrustedContactAlertSender.sendAlert(
+                val dispatchRes = com.guardian.app.protect.advanced.TrustedContactAlertSender.sendAlertDetailed(
                     context = app.applicationContext,
                     callerNumber = effectiveCaller,
                     riskScore = riskScore,
                     topSignals = listOf(scamType, "Psychological Coercion / Urgency"),
                     backendUrl = backendUrl,
+                    incidentId = manager.currentCallSessionId() ?: "inc-${effectiveCaller.hashCode().toUInt()}-$riskScore",
+                    threatCategory = scamType,
                     bearerToken = bearer
                 )
-                if (sentToTrusted) {
-                    CallDiagnostics.log("SIG", "Trusted contact alert HTTP request accepted by server.")
+                _uiState.update { cur ->
+                    cur.copy(
+                        trustedContactStatus = if (dispatchRes.isSimulated && dispatchRes.acceptedByTransport) "SIMULATED_${dispatchRes.status.name}" else dispatchRes.status.name,
+                        trustedContactReceiptId = dispatchRes.providerMessageId,
+                        trustedContactDetail = "${dispatchRes.provider.ifBlank { "sms" }}: ${dispatchRes.reason}",
+                        isSimulatedAlertDelivery = dispatchRes.isSimulated
+                    )
+                }
+                if (dispatchRes.acceptedByTransport) {
+                    CallDiagnostics.log("SIG", "Trusted contact alert accepted (${dispatchRes.status.name}, receipt=${dispatchRes.providerMessageId}).")
+                    for (waitMs in listOf(350L, 900L)) {
+                        kotlinx.coroutines.delay(waitMs)
+                        val polled = com.guardian.app.protect.advanced.TrustedContactAlertSender.fetchDeliveryStatus(
+                            backendUrl = backendUrl,
+                            idempotencyKey = dispatchRes.idempotencyKey,
+                            bearerToken = bearer
+                        ) ?: continue
+                        _uiState.update { cur ->
+                            cur.copy(
+                                trustedContactStatus = if (polled.isSimulated && polled.acceptedByTransport) "SIMULATED_${polled.status.name}" else polled.status.name,
+                                trustedContactReceiptId = polled.providerMessageId ?: cur.trustedContactReceiptId,
+                                trustedContactDetail = "${polled.provider.ifBlank { "sms" }}: ${polled.reason}",
+                                isSimulatedAlertDelivery = polled.isSimulated
+                            )
+                        }
+                        if (polled.status == com.guardian.app.protect.advanced.DeliveryStatus.DELIVERED ||
+                            polled.status == com.guardian.app.protect.advanced.DeliveryStatus.FAILED
+                        ) break
+                    }
                 } else {
-                    CallDiagnostics.log("SIG", "Saved contact alert skipped or failed policy/transport check")
+                    CallDiagnostics.log("SIG", "Saved contact alert status=${dispatchRes.status.name} reason=${dispatchRes.reason}")
                 }
             } catch (e: Exception) {
                 CallDiagnostics.log("SIG", "Trusted contact alert error: ${e.message}", LogLevel.WARN)
+                _uiState.update { cur ->
+                    cur.copy(
+                        trustedContactStatus = "FAILED",
+                        trustedContactDetail = e.message ?: "Alert dispatch exception"
+                    )
+                }
             }
 
             // 2. Dispatch to Ably + FCM family mesh
