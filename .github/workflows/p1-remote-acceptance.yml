@@ -352,7 +352,7 @@ jobs:
               raw = open("build_evidence/raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiP1Lab", "Susagi", "SGI", "STT", "RTC", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiP1Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
               open("build_evidence/logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/raw_logcat.txt")
 
@@ -406,7 +406,7 @@ jobs:
               p = os.path.join("build_evidence", fname)
               if os.path.exists(p):
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
-                  tail = txt[-1200:].replace("\n", " | ")
+                  tail = txt[-2800:].replace("\n", " | ")
                   print(f"::notice::P1_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
@@ -459,6 +459,7 @@ jobs:
             echo "::error::BLOCKED: /dev/kvm unavailable on runner"
             exit 1
           fi
+          sudo chmod 666 /dev/kvm
 
       - name: Install ExecuTorch 1.5.1 + STT + Server Dependencies
         run: |
@@ -641,7 +642,8 @@ jobs:
               raw = open("build_evidence/d014_raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              open("build_evidence/d014_logcat_sanitized.txt", "w", encoding="utf-8").write(san)
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD014Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              open("build_evidence/d014_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/d014_raw_logcat.txt")
           inst = open("build_evidence/d014_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d014_instrument.log") else ""
           rep = json.load(open("build_evidence/directive014_product_acceptance_report.json", encoding="utf-8")) if os.path.exists("build_evidence/directive014_product_acceptance_report.json") else {}
@@ -664,7 +666,7 @@ jobs:
               p = os.path.join("build_evidence", fname)
               if os.path.exists(p):
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
-                  tail = txt[-1200:].replace("\n", " | ")
+                  tail = txt[-2800:].replace("\n", " | ")
                   print(f"::notice::D014_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
@@ -975,7 +977,7 @@ jobs:
               raw = open("build_evidence/d015_raw_logcat.txt", encoding="utf-8", errors="replace").read()
               san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
               san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
-              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD015Lab", "Susagi", "SGI", "STT", "RTC", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD015Lab", "Susagi", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "ANR in", "TestRunner"))]
               open("build_evidence/d015_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
               os.remove("build_evidence/d015_raw_logcat.txt")
           inst = open("build_evidence/d015_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d015_instrument.log") else ""
@@ -1003,7 +1005,7 @@ jobs:
               p = os.path.join("build_evidence", fname)
               if os.path.exists(p):
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
-                  tail = txt[-1200:].replace("\n", " | ")
+                  tail = txt[-2800:].replace("\n", " | ")
                   print(f"::notice::D015_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
