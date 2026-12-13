@@ -31,9 +31,11 @@ class TranscriptMerger(
 
     private var lastLocalText: String = ""
     private var lastLocalTs: Long = 0L
+    private var lastLocalWasFinal: Boolean = false
 
     private var lastRemoteText: String = ""
     private var lastRemoteTs: Long = 0L
+    private var lastRemoteWasFinal: Boolean = false
 
     /**
      * Ingests a new transcript line from either LOCAL or REMOTE source.
@@ -45,19 +47,21 @@ class TranscriptMerger(
         synchronized(lock) {
             val now = line.timestampMs
 
-            // Deduplication check per source
+            // Deduplication check per source; never drop an isFinal promotion of an earlier partial.
             if (line.source == AudioSource.LOCAL) {
-                if (trimmed == lastLocalText && (now - lastLocalTs) < deduplicationWindowMs) {
+                if (trimmed == lastLocalText && (now - lastLocalTs) < deduplicationWindowMs && (!line.isFinal || lastLocalWasFinal)) {
                     return
                 }
                 lastLocalText = trimmed
                 lastLocalTs = now
+                lastLocalWasFinal = line.isFinal
             } else {
-                if (trimmed == lastRemoteText && (now - lastRemoteTs) < deduplicationWindowMs) {
+                if (trimmed == lastRemoteText && (now - lastRemoteTs) < deduplicationWindowMs && (!line.isFinal || lastRemoteWasFinal)) {
                     return
                 }
                 lastRemoteText = trimmed
                 lastRemoteTs = now
+                lastRemoteWasFinal = line.isFinal
             }
 
             // Append finalized turns to history
@@ -130,8 +134,10 @@ class TranscriptMerger(
             history.clear()
             lastLocalText = ""
             lastLocalTs = 0L
+            lastLocalWasFinal = false
             lastRemoteText = ""
             lastRemoteTs = 0L
+            lastRemoteWasFinal = false
             _transcriptHistory.value = emptyList()
         }
         CallDiagnostics.log("MERGER", "Transcript merger history cleared")

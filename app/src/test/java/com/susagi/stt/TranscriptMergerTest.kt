@@ -43,6 +43,17 @@ class TranscriptMergerTest {
     }
 
     @Test
+    fun testPartialFollowedByIdenticalFinalIsNotDeduplicated() {
+        val now = System.currentTimeMillis()
+        merger.onTranscript(AudioSource.REMOTE, "Legitimate awareness workshop call", isFinal = false, timestampMs = now)
+        merger.onTranscript(AudioSource.REMOTE, "Legitimate awareness workshop call", isFinal = true, timestampMs = now + 250)
+
+        val history = merger.transcriptHistory.value
+        assertEquals("Final promotion of identical recent partial must be kept", 1, history.size)
+        assertTrue(history[0].isFinal)
+    }
+
+    @Test
     fun testRecentTranscriptWindowFormatting() {
         merger.onTranscript(AudioSource.LOCAL, "Yes, sir.", isFinal = true)
         merger.onTranscript(AudioSource.REMOTE, "Your Aadhaar is linked to illegal narcotics.", isFinal = true)

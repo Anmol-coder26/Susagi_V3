@@ -559,13 +559,20 @@ jobs:
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
             sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
             echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
-            sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
+            sed -i '/^disk\.dataPartition\.size=/d;/^hw\.ramSize=/d' "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
             echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
+            MEM_HOST_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
+            EMU_MEM_MB=6144
+            if [ "$MEM_HOST_MB" -ge 14000 ]; then EMU_MEM_MB=8192; fi
+            echo "hw.ramSize=$EMU_MEM_MB" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
             rm -f "$ANDROID_AVD_HOME/susagi_d014_api34.avd/"userdata-qemu.img* "$ANDROID_AVD_HOME/susagi_d014_api34.avd/"cache.img*
           } > build_evidence/d014_emulator_setup.log 2>&1
 
           rm -rf ~/.cache/huggingface ~/.cache/pip ~/.cache/torch || true
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory 6144 -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
+          MEM_HOST_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
+          EMU_MEM_MB=6144
+          if [ "$MEM_HOST_MB" -ge 14000 ]; then EMU_MEM_MB=8192; fi
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory "$EMU_MEM_MB" -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0

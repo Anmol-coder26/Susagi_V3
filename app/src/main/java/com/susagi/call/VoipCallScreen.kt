@@ -541,6 +541,36 @@ fun VoipCallScreen(
                                 Text("Dismiss", fontSize = 11.sp, color = GxTextMid)
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onAuthorizeSgiAction(
+                                        if (uiState.isMediaPaused) com.susagi.policy.CommunicationActionType.RESUME_CALL
+                                        else com.susagi.policy.CommunicationActionType.PAUSE_CALL
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(if (uiState.isMediaPaused) "Resume Call" else "Pause Call", fontSize = 11.sp, maxLines = 1)
+                            }
+                            if (band in setOf("HIGH", "REVIEW", "UNKNOWN")) {
+                                OutlinedButton(
+                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Notify Trusted", fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("End Call", fontSize = 11.sp, color = GxDanger, maxLines = 1)
+                            }
+                        }
                         uiState.sgiActionReceipt?.let { rec ->
                             Text(
                                 text = "Action Receipt: $rec",
@@ -573,33 +603,6 @@ fun VoipCallScreen(
                                 fontSize = 10.sp,
                                 maxLines = 2
                             )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    onAuthorizeSgiAction(
-                                        if (uiState.isMediaPaused) com.susagi.policy.CommunicationActionType.RESUME_CALL
-                                        else com.susagi.policy.CommunicationActionType.PAUSE_CALL
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(if (uiState.isMediaPaused) "Resume Call" else "Pause Call", fontSize = 11.sp)
-                            }
-                            if (band in setOf("HIGH", "REVIEW", "UNKNOWN")) {
-                                OutlinedButton(
-                                    onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Notify Trusted", fontSize = 11.sp)
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text("End Call", fontSize = 11.sp, color = GxDanger)
-                            }
                         }
                         uiState.sgiExplanation?.let { exp ->
                             Text(

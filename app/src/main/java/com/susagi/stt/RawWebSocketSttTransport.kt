@@ -52,6 +52,7 @@ class RawWebSocketSttTransport(
 
         val wsListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                this@RawWebSocketSttTransport.webSocket = webSocket
                 connected = true
                 reconnectAttempts.set(0)
                 CallDiagnostics.log("STT-TRANS", "[$label] WebSocket connected (HTTP ${response.code})")
