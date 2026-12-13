@@ -191,18 +191,23 @@ def build_app(
                     },
                     is_partial=True,
                 )
-                await ws.send_json(
-                    {
-                        "requestId": req_id,
-                        "segmentId": active_segment_id,
-                        "transcript": partial_text,
-                        "isFinal": False,
-                        "model": f"faster-whisper-{model_id}",
-                        "timestampMs": int(time.time() * 1000),
-                        "audioSeconds": audio_sec,
-                        "inferenceMs": infer_ms,
-                    }
-                )
+                if ws.closed:
+                    return
+                try:
+                    await ws.send_json(
+                        {
+                            "requestId": req_id,
+                            "segmentId": active_segment_id,
+                            "transcript": partial_text,
+                            "isFinal": False,
+                            "model": f"faster-whisper-{model_id}",
+                            "timestampMs": int(time.time() * 1000),
+                            "audioSeconds": audio_sec,
+                            "inferenceMs": infer_ms,
+                        }
+                    )
+                except Exception:
+                    return
 
         async def flush_utterance(reason: str) -> None:
             nonlocal pcm_buf, speech_bytes, trailing_silence_bytes, last_partial_infer_bytes, last_partial_text, active_segment_id, segment_counter
@@ -250,21 +255,31 @@ def build_app(
                 },
                 is_partial=False,
             )
-            if transcript:
-                await ws.send_json(
-                    {
-                        "requestId": req_id,
-                        "segmentId": seg_done,
-                        "transcript": transcript,
-                        "isFinal": True,
-                        "model": f"faster-whisper-{model_id}",
-                        "timestampMs": int(time.time() * 1000),
-                        "audioSeconds": audio_sec,
-                        "inferenceMs": infer_ms,
-                    }
-                )
+            if transcript and not ws.closed:
+                try:
+                    await ws.send_json(
+                        {
+                            "requestId": req_id,
+                            "segmentId": seg_done,
+                            "transcript": transcript,
+                            "isFinal": True,
+                            "model": f"faster-whisper-{model_id}",
+                            "timestampMs": int(time.time() * 1000),
+                            "audioSeconds": audio_sec,
+                            "inferenceMs": infer_ms,
+                        }
+                    )
+                except Exception:
+                    return
 
-        async for msg in ws:
+        while not ws.closed:
+            try:
+                msg = await ws.receive(timeout=0.75)
+            except asyncio.TimeoutError:
+                if speech_bytes >= min_speech_bytes and pcm_buf:
+                    await flush_utterance(reason="idle_silence_timeout")
+                continue
+
             if msg.type == WSMsgType.TEXT:
                 try:
                     evt = json.loads(msg.data)
@@ -294,7 +309,7 @@ def build_app(
                     await flush_utterance(reason="vad_pause_or_cap")
                 elif speech_bytes >= partial_min_speech_bytes and (len(pcm_buf) - last_partial_infer_bytes) >= partial_stride_bytes:
                     await emit_partial_if_changed()
-            elif msg.type == WSMsgType.ERROR:
+            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
                 break
 
         await flush_utterance(reason="ws_close")

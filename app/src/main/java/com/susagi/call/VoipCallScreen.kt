@@ -593,6 +593,15 @@ fun VoipCallScreen(
                                 Text("End Call", fontSize = 11.sp, color = GxDanger)
                             }
                         }
+                        uiState.sgiActionReceipt?.let { rec ->
+                            Text(
+                                text = "Action Receipt: $rec",
+                                color = GxSafe,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
+                        }
                         uiState.sgiExplanation?.let { exp ->
                             Text(
                                 text = exp,
@@ -614,15 +623,6 @@ fun VoipCallScreen(
                                 },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 2
-                            )
-                        }
-                        uiState.sgiActionReceipt?.let { rec ->
-                            Text(
-                                text = "Action Receipt: $rec",
-                                color = GxSafe,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 2
                             )
                         }

@@ -450,7 +450,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             assertTrue("Caller DevRelay WS B not connected (err=$callerRelayErrB)", callerRelay!!.isConnected)
             delay(400L)
 
-            streamWavToRelay(callerRelay!!, convBFile, chunkDelayMs = 65L, trailingSilenceChunks = 14)
+            streamWavToRelay(callerRelay!!, convBFile, chunkDelayMs = 75L, trailingSilenceChunks = 24)
             val scenBDeadline = System.currentTimeMillis() + 120_000L
             while (System.currentTimeMillis() < scenBDeadline) {
                 val st = voipAct!!.viewModel.uiState.value
@@ -510,7 +510,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             delay(400L)
 
             // Turn 1: Ambiguous / Low greeting
-            streamWavToRelay(callerRelay!!, convC1File, chunkDelayMs = 65L, trailingSilenceChunks = 16)
+            streamWavToRelay(callerRelay!!, convC1File, chunkDelayMs = 75L, trailingSilenceChunks = 24)
             val turn1Deadline = System.currentTimeMillis() + 100_000L
             while (System.currentTimeMillis() < turn1Deadline) {
                 val st = voipAct!!.viewModel.uiState.value
@@ -521,7 +521,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             val turn1Transcripts = voipAct!!.viewModel.uiState.value.transcriptLines.size
 
             // Turn 2: Escalation ("install AnyDesk and share the six digit OTP") on the SAME session
-            streamWavToRelay(callerRelay!!, convC2File, chunkDelayMs = 65L, trailingSilenceChunks = 16)
+            streamWavToRelay(callerRelay!!, convC2File, chunkDelayMs = 75L, trailingSilenceChunks = 24)
             val turn2Deadline = System.currentTimeMillis() + 140_000L
             while (System.currentTimeMillis() < turn2Deadline) {
                 val st = voipAct!!.viewModel.uiState.value
