@@ -18,6 +18,7 @@ import com.susagi.agent.contracts.ModelOriginClassification
 import com.susagi.agent.memory.VerifiedUserPreferences
 import com.susagi.agent.orchestration.GuardianOperatingMode
 import com.susagi.agent.orchestration.SgiGuardianRuntime
+import com.susagi.call.DevRelayAudioClient
 import com.susagi.safety.Risk
 import com.susagi.stt.RawWebSocketSttTransport
 import com.susagi.stt.SttTransportListener
@@ -457,6 +458,98 @@ class SgiDirective015LiveGuardianTest {
         } finally {
             httpServer.close()
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun devRelayAudioClientConnectsOverWebSocketAndTransfersBinaryPcm() {
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val openLatch = CountDownLatch(1)
+        val binaryLatch = CountDownLatch(1)
+        var capturedPath = ""
+        var capturedAuth = ""
+        var receivedBinaryLen = 0
+        val acceptThread = Thread {
+            try {
+                val sock = server.accept()
+                sock.use { s ->
+                    val inp = BufferedInputStream(s.getInputStream())
+                    var wsKey = ""
+                    val reqLine = readHttpLine(inp).orEmpty()
+                    capturedPath = reqLine
+                    while (true) {
+                        val hdr = readHttpLine(inp) ?: break
+                        if (hdr.isEmpty()) break
+                        if (hdr.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                            wsKey = hdr.substringAfter(":").trim()
+                        } else if (hdr.startsWith("Authorization:", ignoreCase = true)) {
+                            capturedAuth = hdr.substringAfter(":").trim()
+                        }
+                    }
+                    val acc = Base64.getEncoder().encodeToString(
+                        MessageDigest.getInstance("SHA-1")
+                            .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(StandardCharsets.US_ASCII))
+                    )
+                    val out = s.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n")
+                            .toByteArray(StandardCharsets.US_ASCII)
+                    )
+                    out.flush()
+                    // Read one masked client binary WS frame
+                    val b0 = inp.read()
+                    val b1 = inp.read()
+                    if (b0 != -1 && b1 != -1) {
+                        var plen = b1 and 0x7F
+                        if (plen == 126) {
+                            plen = ((inp.read() and 0xFF) shl 8) or (inp.read() and 0xFF)
+                        }
+                        if ((b1 and 0x80) != 0) {
+                            repeat(4) { inp.read() }
+                        }
+                        val buf = ByteArray(plen)
+                        var got = 0
+                        while (got < plen) {
+                            val r = inp.read(buf, got, plen - got)
+                            if (r <= 0) break
+                            got += r
+                        }
+                        if ((b0 and 0x0F) == 0x2) {
+                            receivedBinaryLen = got
+                            binaryLatch.countDown()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        acceptThread.isDaemon = true
+        acceptThread.start()
+
+        val errs = CopyOnWriteArrayList<String>()
+        val client = DevRelayAudioClient(
+            backendBaseUrl = "http://127.0.0.1:${server.localPort}",
+            bearerToken = "sgi_v3.test_jwt",
+            onRemotePcmBytes = {},
+            onControlEvent = {},
+            onClosedOrFailed = { errs.add(it) }
+        )
+        try {
+            client.connectWebSocket("d015_ws_unit")
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < deadline && !client.isConnected && errs.isEmpty()) {
+                Thread.sleep(25L)
+            }
+            assertTrue("Expected DevRelayAudioClient isConnected (errs=$errs)", client.isConnected)
+            openLatch.countDown()
+            assertTrue("sendLocalPcmBytes must succeed once WS is open", client.sendLocalPcmBytes(ByteArray(320) { 0x2A }))
+            assertTrue("Server must receive binary WS PCM frame", binaryLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(320, receivedBinaryLen)
+            assertTrue(capturedPath.contains("/ws/dev-call-audio?channel=d015_ws_unit"))
+            assertEquals("Bearer sgi_v3.test_jwt", capturedAuth)
+        } finally {
+            client.close()
+            server.close()
         }
     }
 }

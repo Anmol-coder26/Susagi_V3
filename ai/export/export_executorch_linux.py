@@ -125,49 +125,120 @@ def main() -> None:
     methods = list(prog.method_names)
 
     multiturn_probe: dict[str, object] = {"executed": False}
+    tok_file = out_dir / "tokenizer.json"
+    if not tok_file.exists():
+        try:
+            from transformers import AutoTokenizer
+
+            AutoTokenizer.from_pretrained(model_arg).save_pretrained(str(out_dir))
+        except Exception as tok_exc:
+            print(f"[export_executorch_linux] warning: failed saving tokenizer.json: {tok_exc}", flush=True)
+
     if "forward" in methods:
         try:
             import torch
             from transformers import AutoTokenizer
 
             tok = AutoTokenizer.from_pretrained(model_arg)
-            fwd = prog.load_method("forward")
-            raw_turn1 = tok.apply_chat_template(
+            turn1_prompt = tok.apply_chat_template(
                 [{"role": "user", "content": "Verify https://sbi-kyc.example.net"}],
-                tokenize=True,
+                tokenize=False,
                 add_generation_prompt=True,
             )
-            if isinstance(raw_turn1, dict) or hasattr(raw_turn1, "get"):
-                ids1 = raw_turn1.get("input_ids") or []
-            elif hasattr(raw_turn1, "input_ids"):
-                ids1 = raw_turn1.input_ids
-            else:
-                ids1 = raw_turn1
-            if ids1 and isinstance(ids1[0], (list, tuple)):
-                ids1 = ids1[0]
-            turn1 = [int(x) for x in list(ids1)[:16]]
-            pos1 = torch.arange(len(turn1), dtype=torch.long)
-            out1 = fwd.execute([torch.tensor([turn1], dtype=torch.long), pos1])
-            next_tok1 = int(out1[0][:, -1, :].argmax(dim=-1).item()) if out1 else -1
+            if not isinstance(turn1_prompt, str):
+                turn1_prompt = "Verify https://sbi-kyc.example.net"
+            turn2_prompt = f"{turn1_prompt}\nTOOL_RESPONSE: SUSPICIOUS_INDICATOR"
 
-            raw_cont = tok.encode("TOOL_RESPONSE: SUSPICIOUS_INDICATOR")
-            if isinstance(raw_cont, dict) or hasattr(raw_cont, "get"):
-                raw_cont = raw_cont.get("input_ids") or []
-            turn2_cont = [int(tok.eos_token_id or next_tok1)] + [int(x) for x in list(raw_cont)[:12]]
-            pos2 = torch.arange(len(turn1), len(turn1) + len(turn2_cont), dtype=torch.long)
-            out2 = fwd.execute([torch.tensor([turn2_cont], dtype=torch.long), pos2])
-            next_tok2 = int(out2[0][:, -1, :].argmax(dim=-1).item()) if out2 else -1
+            try:
+                from optimum.executorch import ExecuTorchModelForCausalLM
 
-            multiturn_probe = {
-                "executed": True,
-                "turn1_tokens": len(turn1),
-                "turn1_logits_shape": list(out1[0].shape) if out1 else [],
-                "turn1_next_token": tok.decode([next_tok1]) if next_tok1 >= 0 else None,
-                "turn2_cont_tokens": len(turn2_cont),
-                "turn2_continuation_logits_shape": list(out2[0].shape) if out2 else [],
-                "turn2_next_token": tok.decode([next_tok2]) if next_tok2 >= 0 else None,
-            }
+                et_lm = ExecuTorchModelForCausalLM.from_pretrained(str(out_dir))
+                if hasattr(et_lm, "text_generation"):
+                    gen1 = str(et_lm.text_generation(tokenizer=tok, prompt=turn1_prompt, max_seq_len=min(args.max_seq_len, 64)))
+                    gen2 = str(et_lm.text_generation(tokenizer=tok, prompt=turn2_prompt, max_seq_len=min(args.max_seq_len, 96)))
+                else:
+                    enc1 = tok(turn1_prompt, return_tensors="pt")
+                    out_ids1 = et_lm.generate(**enc1, max_new_tokens=8, do_sample=False)
+                    gen1 = tok.decode(out_ids1[0], skip_special_tokens=True)
+                    enc2 = tok(turn2_prompt, return_tensors="pt")
+                    out_ids2 = et_lm.generate(**enc2, max_new_tokens=8, do_sample=False)
+                    gen2 = tok.decode(out_ids2[0], skip_special_tokens=True)
+                multiturn_probe = {
+                    "executed": True,
+                    "probe_mode": "optimum_executorch_causal_lm",
+                    "turn1_tokens": len(tok.encode(turn1_prompt)),
+                    "turn2_cont_tokens": len(tok.encode(turn2_prompt)),
+                    "turn1_preview": gen1[-120:],
+                    "turn2_preview": gen2[-120:],
+                }
+            except Exception as high_exc:
+                print(f"[export_executorch_linux] high-level LM probe fallback ({type(high_exc).__name__}: {high_exc})", flush=True)
+                fwd = prog.load_method("forward")
+                meta = fwd.method_meta()
+                num_in = meta.num_inputs()
+                raw_turn1 = tok.apply_chat_template(
+                    [{"role": "user", "content": "Verify https://sbi-kyc.example.net"}],
+                    tokenize=True,
+                    add_generation_prompt=True,
+                )
+                if isinstance(raw_turn1, dict) or hasattr(raw_turn1, "get"):
+                    ids1 = raw_turn1.get("input_ids") or []
+                elif hasattr(raw_turn1, "input_ids"):
+                    ids1 = raw_turn1.input_ids
+                else:
+                    ids1 = raw_turn1
+                if ids1 and isinstance(ids1[0], (list, tuple)):
+                    ids1 = ids1[0]
+                turn1 = [int(x) for x in list(ids1)[:16]]
+
+                def _build_step_inputs(tok_list: list[int], start_pos: int) -> list[torch.Tensor]:
+                    inps: list[torch.Tensor] = []
+                    for idx in range(num_in):
+                        tm = meta.input_tensor_meta(idx)
+                        sizes = list(tm.sizes())
+                        if idx == 0:
+                            t = torch.tensor([tok_list], dtype=torch.long)
+                        elif len(sizes) <= 1:
+                            t = torch.arange(start_pos, start_pos + len(tok_list), dtype=torch.long)
+                        else:
+                            t = torch.ones((1, start_pos + len(tok_list)), dtype=torch.long)
+                        inps.append(t)
+                    return inps
+
+                try:
+                    out1 = fwd.execute(_build_step_inputs(turn1, 0))
+                except Exception:
+                    out1 = None
+                    for pos_i, tid in enumerate(turn1):
+                        out1 = fwd.execute(_build_step_inputs([tid], pos_i))
+                next_tok1 = int(out1[0][:, -1, :].argmax(dim=-1).item()) if out1 else -1
+
+                raw_cont = tok.encode("TOOL_RESPONSE: SUSPICIOUS_INDICATOR")
+                if isinstance(raw_cont, dict) or hasattr(raw_cont, "get"):
+                    raw_cont = raw_cont.get("input_ids") or []
+                turn2_cont = [int(tok.eos_token_id or next_tok1)] + [int(x) for x in list(raw_cont)[:12]]
+                try:
+                    out2 = fwd.execute(_build_step_inputs(turn2_cont, len(turn1)))
+                except Exception:
+                    out2 = None
+                    for off, tid in enumerate(turn2_cont):
+                        out2 = fwd.execute(_build_step_inputs([tid], len(turn1) + off))
+                next_tok2 = int(out2[0][:, -1, :].argmax(dim=-1).item()) if out2 else -1
+
+                multiturn_probe = {
+                    "executed": True,
+                    "probe_mode": "raw_forward_method",
+                    "num_forward_inputs": num_in,
+                    "turn1_tokens": len(turn1),
+                    "turn1_logits_shape": list(out1[0].shape) if out1 else [],
+                    "turn1_next_token": tok.decode([next_tok1]) if next_tok1 >= 0 else None,
+                    "turn2_cont_tokens": len(turn2_cont),
+                    "turn2_continuation_logits_shape": list(out2[0].shape) if out2 else [],
+                    "turn2_next_token": tok.decode([next_tok2]) if next_tok2 >= 0 else None,
+                }
         except Exception as probe_exc:
+            import traceback
+            traceback.print_exc()
             print(f"[export_executorch_linux] multiturn_probe failed: {type(probe_exc).__name__}: {probe_exc}", flush=True)
             multiturn_probe = {"executed": False, "error": f"{type(probe_exc).__name__}: {probe_exc}"}
 

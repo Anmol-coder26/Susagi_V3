@@ -546,14 +546,24 @@ fun VoipCallScreen(
                                 text = "Immediate Warning (${uiState.firstWarningLatencyMs ?: 0}ms): $det",
                                 color = GxTextHi,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2
                             )
                         }
                         uiState.sgiModelIdentity?.let { mid ->
                             Text(
                                 text = "Model: $mid (${uiState.sgiInferenceMode}) | Tools: ${uiState.sgiToolsExecuted.ifEmpty { listOf("none") }.joinToString()} | ${uiState.sgiAssessmentLatencyMs ?: 0}ms",
                                 color = GxTextMid,
-                                fontSize = 10.sp
+                                fontSize = 10.sp,
+                                maxLines = 2
+                            )
+                        }
+                        uiState.sgiUncertainty?.let { unc ->
+                            Text(
+                                text = "Uncertainty: $unc",
+                                color = GxTextMid,
+                                fontSize = 10.sp,
+                                maxLines = 2
                             )
                         }
                         uiState.sgiExplanation?.let { exp ->
@@ -561,14 +571,7 @@ fun VoipCallScreen(
                                 text = exp,
                                 color = GxTextHi,
                                 fontSize = 11.sp,
-                                maxLines = 4
-                            )
-                        }
-                        uiState.sgiUncertainty?.let { unc ->
-                            Text(
-                                text = "Uncertainty: $unc",
-                                color = GxTextMid,
-                                fontSize = 10.sp
+                                maxLines = 3
                             )
                         }
                         uiState.trustedContactStatus?.let { tcStatus ->

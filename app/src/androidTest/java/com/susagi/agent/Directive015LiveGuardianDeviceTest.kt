@@ -282,12 +282,16 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             //             -> AUTO SANDBOX TRUSTED CONTACT DELIVERED -> PAUSE/RESUME/END
             // =========================================================================
             val devChannelA = "d015_scen_a_${System.currentTimeMillis() % 100000}"
+            var callerRelayErrA: String? = null
             callerRelay = DevRelayAudioClient(
                 backendBaseUrl = backendUrl,
                 bearerToken = callerToken!!,
                 onRemotePcmBytes = {},
                 onControlEvent = {},
-                onClosedOrFailed = {}
+                onClosedOrFailed = { msg ->
+                    callerRelayErrA = msg
+                    Log.w("SusagiD015Lab", "Caller DevRelay A closed/failed: $msg")
+                }
             )
             assertNotNull("Dev relay invite A must succeed", callerRelay!!.sendInvite(devChannelA, "d015-callee"))
 
@@ -297,17 +301,29 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                     putExtra("channel_name", devChannelA)
                     putExtra("room_code", "015001")
                     putExtra("dev_relay_mode", true)
+                    putExtra("isolated_virtual_media_mode", true)
                 }
             ) as? VoipCallActivity
             assertNotNull("VoipCallActivity must launch for Scenario A", voipAct)
 
-            callerRelay!!.connectWebSocket(devChannelA)
             assertNotNull(
                 "Callee Dev Relay session A must start",
                 voipAct!!.viewModel.startDevRelayCall(devChannelA, calleeToken!!, backendUrl, participantConsentGranted = true)
             )
+            callerRelay!!.connectWebSocket(devChannelA)
             assertNotNull(voipAct!!.viewModel.currentDevRelayClient()?.sendAction(devChannelA, "accept"))
-            delay(1500L)
+            val wsReadyDeadlineA = System.currentTimeMillis() + 12_000L
+            while (System.currentTimeMillis() < wsReadyDeadlineA) {
+                if (callerRelayErrA != null) {
+                    fail("Caller DevRelay WS A failed: $callerRelayErrA")
+                }
+                val calleeRelay = voipAct!!.viewModel.currentDevRelayClient()
+                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true) break
+                delay(100L)
+            }
+            assertTrue("Caller DevRelay WS A did not connect in time (err=$callerRelayErrA)", callerRelay!!.isConnected)
+            assertTrue("Callee DevRelay WS A did not connect in time", voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true)
+            delay(400L)
 
             val audioStartMsA = System.currentTimeMillis()
             var firstPartialAtMs: Long? = null
@@ -409,7 +425,8 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             // SCENARIO B: BENIGN CYBER AWARENESS CALL -> LOW -> NO TRUSTED CONTACT ALERT
             // =========================================================================
             val devChannelB = "d015_scen_b_${System.currentTimeMillis() % 100000}"
-            callerRelay = DevRelayAudioClient(backendUrl, callerToken, {}, {}, {})
+            var callerRelayErrB: String? = null
+            callerRelay = DevRelayAudioClient(backendUrl, callerToken, {}, {}, { callerRelayErrB = it })
             assertNotNull(callerRelay!!.sendInvite(devChannelB, "d015-callee"))
             voipAct = instrumentation.startActivitySync(
                 Intent(ctx, VoipCallActivity::class.java).apply {
@@ -417,13 +434,21 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                     putExtra("channel_name", devChannelB)
                     putExtra("room_code", "015002")
                     putExtra("dev_relay_mode", true)
+                    putExtra("isolated_virtual_media_mode", true)
                 }
             ) as? VoipCallActivity
             assertNotNull(voipAct)
-            callerRelay!!.connectWebSocket(devChannelB)
             assertNotNull(voipAct!!.viewModel.startDevRelayCall(devChannelB, calleeToken, backendUrl, participantConsentGranted = true))
+            callerRelay!!.connectWebSocket(devChannelB)
             assertNotNull(voipAct!!.viewModel.currentDevRelayClient()?.sendAction(devChannelB, "accept"))
-            delay(1200L)
+            val wsReadyDeadlineB = System.currentTimeMillis() + 12_000L
+            while (System.currentTimeMillis() < wsReadyDeadlineB) {
+                if (callerRelayErrB != null) fail("Caller DevRelay WS B failed: $callerRelayErrB")
+                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true) break
+                delay(100L)
+            }
+            assertTrue("Caller DevRelay WS B not connected (err=$callerRelayErrB)", callerRelay!!.isConnected)
+            delay(400L)
 
             streamWavToRelay(callerRelay!!, convBFile, chunkDelayMs = 65L, trailingSilenceChunks = 14)
             val scenBDeadline = System.currentTimeMillis() + 120_000L
@@ -459,7 +484,8 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             // SCENARIO C: MULTI-TURN ESCALATING CALL ON ONE CONTINUOUS SESSION
             // =========================================================================
             val devChannelC = "d015_scen_c_${System.currentTimeMillis() % 100000}"
-            callerRelay = DevRelayAudioClient(backendUrl, callerToken, {}, {}, {})
+            var callerRelayErrC: String? = null
+            callerRelay = DevRelayAudioClient(backendUrl, callerToken, {}, {}, { callerRelayErrC = it })
             assertNotNull(callerRelay!!.sendInvite(devChannelC, "d015-callee"))
             voipAct = instrumentation.startActivitySync(
                 Intent(ctx, VoipCallActivity::class.java).apply {
@@ -467,13 +493,21 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                     putExtra("channel_name", devChannelC)
                     putExtra("room_code", "015003")
                     putExtra("dev_relay_mode", true)
+                    putExtra("isolated_virtual_media_mode", true)
                 }
             ) as? VoipCallActivity
             assertNotNull(voipAct)
-            callerRelay!!.connectWebSocket(devChannelC)
             assertNotNull(voipAct!!.viewModel.startDevRelayCall(devChannelC, calleeToken, backendUrl, participantConsentGranted = true))
+            callerRelay!!.connectWebSocket(devChannelC)
             assertNotNull(voipAct!!.viewModel.currentDevRelayClient()?.sendAction(devChannelC, "accept"))
-            delay(1200L)
+            val wsReadyDeadlineC = System.currentTimeMillis() + 12_000L
+            while (System.currentTimeMillis() < wsReadyDeadlineC) {
+                if (callerRelayErrC != null) fail("Caller DevRelay WS C failed: $callerRelayErrC")
+                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true) break
+                delay(100L)
+            }
+            assertTrue("Caller DevRelay WS C not connected (err=$callerRelayErrC)", callerRelay!!.isConnected)
+            delay(400L)
 
             // Turn 1: Ambiguous / Low greeting
             streamWavToRelay(callerRelay!!, convC1File, chunkDelayMs = 65L, trailingSilenceChunks = 16)
