@@ -30,6 +30,7 @@ object EducationalContentDetector {
         "false positive", "safebrowsing", "link shield",
         // Advisory & reminder signals
         "awareness advisory", "safety reminder", "cyber awareness",
+        "digital safety workshop", "cyber fraud scripts", "legitimate banks never", "reviewing sample",
         // Reported third-person scam narratives (not incoming attack instructions)
         "the scammer asked me", "scammer asked me", "the caller asked me",
         // Hindi / Hinglish phrases

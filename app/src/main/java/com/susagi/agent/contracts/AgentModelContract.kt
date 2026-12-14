@@ -1268,64 +1268,83 @@ class RemoteReferenceAgentModelClient(
             var reportedAdapterSha256 = ""
             var reportedSpecialized: Boolean? = null
             var reportedModelRev = ""
-            val rawReply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val rawReply = kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
                 val call = client.newCall(reqBuilder.build())
-                call.execute().use { resp ->
-                    if (resp.isRedirect) {
-                        return@withContext "__ERR__:REDIRECT_BLOCKED_HTTP_${resp.code}"
+                cont.invokeOnCancellation { runCatching { call.cancel() } }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                        if (cont.isCancelled) return
+                        cont.resumeWith(Result.failure(e))
                     }
-                    if (!resp.isSuccessful) {
-                        return@withContext "__ERR__:HTTP_${resp.code}"
-                    }
-                    val stream = resp.body?.byteStream() ?: return@withContext ""
-                    val boundedBytes = stream.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(8192)
-                        var total = 0
-                        while (total <= MAX_RESPONSE_BYTES) {
-                            val n = input.read(buf, 0, minOf(buf.size, MAX_RESPONSE_BYTES + 1 - total))
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            total += n
+
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        try {
+                            val parsed = response.use { resp ->
+                                if (resp.isRedirect) {
+                                    return@use "__ERR__:REDIRECT_BLOCKED_HTTP_${resp.code}"
+                                }
+                                if (!resp.isSuccessful) {
+                                    return@use "__ERR__:HTTP_${resp.code}"
+                                }
+                                val stream = resp.body?.byteStream() ?: return@use ""
+                                val boundedBytes = stream.use { input ->
+                                    val out = java.io.ByteArrayOutputStream()
+                                    val buf = ByteArray(8192)
+                                    var total = 0
+                                    while (total <= MAX_RESPONSE_BYTES) {
+                                        val n = input.read(buf, 0, minOf(buf.size, MAX_RESPONSE_BYTES + 1 - total))
+                                        if (n <= 0) break
+                                        out.write(buf, 0, n)
+                                        total += n
+                                    }
+                                    out.toByteArray()
+                                }
+                                if (boundedBytes.size > MAX_RESPONSE_BYTES) {
+                                    return@use "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
+                                }
+                                val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
+                                reportedPromptTokens = respObj.optJSONObject("usage")?.optInt("prompt_tokens", 0) ?: 0
+                                reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
+                                reportedAdapterId = respObj.optString("adapter_id", "").trim()
+                                reportedAdapterSha256 = respObj.optString("adapter_sha256", "").trim().let { if (it == "null") "" else it }
+                                if (respObj.has("is_specialized_model")) {
+                                    reportedSpecialized = respObj.optBoolean("is_specialized_model", false)
+                                } else if (respObj.has("is_specialized")) {
+                                    reportedSpecialized = respObj.optBoolean("is_specialized", false)
+                                }
+                                reportedModelRev = respObj.optString("model_revision", "").trim()
+                                val choiceObj = respObj.optJSONArray("choices")?.optJSONObject(0)
+                                reportedStopReason = choiceObj?.optString("finish_reason", "").orEmpty()
+                                val msgObj = choiceObj?.optJSONObject("message")
+                                val content = msgObj?.optString("content", "").orEmpty()
+                                if (content.isNotBlank()) {
+                                    content
+                                } else {
+                                    val fn = msgObj?.optJSONArray("tool_calls")?.optJSONObject(0)?.optJSONObject("function")
+                                    if (fn != null && fn.optString("name").isNotBlank()) {
+                                        JSONObject().apply {
+                                            put("decision_type", "CALL_TOOL")
+                                            put("tool_id", fn.optString("name"))
+                                            val argsRaw = fn.opt("arguments")
+                                            put("arguments", when (argsRaw) {
+                                                is JSONObject -> argsRaw
+                                                is String -> runCatching { JSONObject(argsRaw) }.getOrElse { JSONObject() }
+                                                else -> JSONObject()
+                                            })
+                                        }.toString()
+                                    } else ""
+                                }
+                            }
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.success(parsed))
+                            }
+                        } catch (t: Throwable) {
+                            if (!cont.isCancelled && cont.isActive) {
+                                cont.resumeWith(Result.failure(t))
+                            }
                         }
-                        out.toByteArray()
                     }
-                    if (boundedBytes.size > MAX_RESPONSE_BYTES) {
-                        return@withContext "__ERR__:REMOTE_RESPONSE_EXCEEDS_MAX_BYTES"
-                    }
-                    val respObj = JSONObject(String(boundedBytes, Charsets.UTF_8))
-                    reportedPromptTokens = respObj.optJSONObject("usage")?.optInt("prompt_tokens", 0) ?: 0
-                    reportedCompletionTokens = respObj.optJSONObject("usage")?.optInt("completion_tokens", 0) ?: 0
-                    reportedAdapterId = respObj.optString("adapter_id", "").trim()
-                    reportedAdapterSha256 = respObj.optString("adapter_sha256", "").trim().let { if (it == "null") "" else it }
-                    if (respObj.has("is_specialized_model")) {
-                        reportedSpecialized = respObj.optBoolean("is_specialized_model", false)
-                    } else if (respObj.has("is_specialized")) {
-                        reportedSpecialized = respObj.optBoolean("is_specialized", false)
-                    }
-                    reportedModelRev = respObj.optString("model_revision", "").trim()
-                    val choiceObj = respObj.optJSONArray("choices")?.optJSONObject(0)
-                    reportedStopReason = choiceObj?.optString("finish_reason", "").orEmpty()
-                    val msgObj = choiceObj?.optJSONObject("message")
-                    val content = msgObj?.optString("content", "").orEmpty()
-                    if (content.isNotBlank()) {
-                        content
-                    } else {
-                        val fn = msgObj?.optJSONArray("tool_calls")?.optJSONObject(0)?.optJSONObject("function")
-                        if (fn != null && fn.optString("name").isNotBlank()) {
-                            JSONObject().apply {
-                                put("decision_type", "CALL_TOOL")
-                                put("tool_id", fn.optString("name"))
-                                val argsRaw = fn.opt("arguments")
-                                put("arguments", when (argsRaw) {
-                                    is JSONObject -> argsRaw
-                                    is String -> runCatching { JSONObject(argsRaw) }.getOrElse { JSONObject() }
-                                    else -> JSONObject()
-                                })
-                            }.toString()
-                        } else ""
-                    }
-                }
+                })
             }
             if (rawReply.startsWith("__ERR__:")) {
                 return AgentModelResponse(

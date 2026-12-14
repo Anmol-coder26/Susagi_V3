@@ -237,7 +237,9 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             // 2. TEST J: CORRUPTED .PTE FAIL-CLOSED SHA-256 CHECK BEFORE NATIVE LOAD
             // =========================================================================
             val backupPte = File(ctx.cacheDir, "d014_backup.pte")
+            val backupTok = File(ctx.cacheDir, "d014_backup_tokenizer.json")
             mgr.modelFile.copyTo(backupPte, overwrite = true)
+            mgr.tokenizerFile.copyTo(backupTok, overwrite = true)
             llamaEngine.close()
             // Flip 4 payload bytes inside staged modelFile via RandomAccessFile (zero 1GB+ heap readBytes OOM)
             java.io.RandomAccessFile(mgr.modelFile, "rw").use { raf ->
@@ -278,11 +280,16 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 manifestJson = manifestJsonRaw,
                 sourceArtifact = backupPte,
                 targetFilename = pteName,
-                sourceTokenizer = srcTok
+                sourceTokenizer = backupTok
             )
-            assertEquals(ManifestActivationStatus.VERIFIED_FOR_ACTIVATION, restoreReport.status)
+            assertEquals(
+                "Restore handover candidate failed: ${restoreReport.reasons.joinToString()}",
+                ManifestActivationStatus.VERIFIED_FOR_ACTIVATION,
+                restoreReport.status
+            )
             assertTrue(SgiGuardianRuntime.activateAndVerifyNativeModel(ctx).verifiedNativeActive)
             backupPte.delete()
+            backupTok.delete()
 
             // =========================================================================
             // 3. TEST E-H: PRODUCTION AGORA 503 HONESTY + DEV AUDIO RELAY TWO-CLIENT CALL

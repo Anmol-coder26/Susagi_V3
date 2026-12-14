@@ -12,12 +12,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 import java.util.UUID
@@ -147,6 +149,8 @@ class SgiProactiveScheduler(
     private var workerScope: CoroutineScope? = null
     private var workerJob: Job? = null
     private var lastLaunchedWorkerJob: Job? = null
+    private var activeTaskSessionId: String? = null
+    private var activeTaskJob: Job? = null
     private var wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
@@ -351,12 +355,30 @@ class SgiProactiveScheduler(
         val startNs = monotonicNs()
         try {
             val remainingMs = (task.expiresAtMs - clockMs()).coerceAtLeast(100L)
-            val trace = withTimeoutOrNull(remainingMs) {
-                orchestrator.investigate(
-                    observation = obs,
-                    queueWaitMs = task.queueWaitMs,
-                    schedulerExpirationMs = (task.expiresAtMs - task.enqueuedAtMs).coerceAtLeast(0L)
-                )
+            val trace = supervisorScope {
+                val child = async {
+                    withTimeoutOrNull(remainingMs) {
+                        orchestrator.investigate(
+                            observation = obs,
+                            queueWaitMs = task.queueWaitMs,
+                            schedulerExpirationMs = (task.expiresAtMs - task.enqueuedAtMs).coerceAtLeast(0L)
+                        )
+                    }
+                }
+                synchronized(lock) {
+                    activeTaskSessionId = task.sessionId
+                    activeTaskJob = child
+                }
+                try {
+                    child.await()
+                } finally {
+                    synchronized(lock) {
+                        if (activeTaskJob === child) {
+                            activeTaskJob = null
+                            activeTaskSessionId = null
+                        }
+                    }
+                }
             }
             val elapsedMs = ((monotonicNs() - startNs) / 1_000_000L).coerceAtLeast(0L)
             val wasCancelled = synchronized(lock) {
@@ -428,6 +450,9 @@ class SgiProactiveScheduler(
 
     fun cancelSession(sessionId: String): Int = synchronized(lock) {
         cancelledSessions.add(sessionId)
+        if (activeTaskSessionId == sessionId) {
+            activeTaskJob?.cancel()
+        }
         var removed = 0
         val it = queue.iterator()
         while (it.hasNext()) {
@@ -444,6 +469,9 @@ class SgiProactiveScheduler(
 
     fun stopWorker() {
         synchronized(lock) {
+            activeTaskJob?.cancel()
+            activeTaskJob = null
+            activeTaskSessionId = null
             workerJob?.cancel()
             workerJob = null
             while (queue.isNotEmpty()) {
@@ -459,6 +487,9 @@ class SgiProactiveScheduler(
 
     suspend fun stopWorkerAndAwait() {
         val jobToJoin = synchronized(lock) {
+            activeTaskJob?.cancel()
+            activeTaskJob = null
+            activeTaskSessionId = null
             val prev = workerJob ?: lastLaunchedWorkerJob
             workerJob = null
             lastLaunchedWorkerJob = null
