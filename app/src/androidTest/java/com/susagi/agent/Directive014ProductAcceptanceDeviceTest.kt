@@ -180,6 +180,7 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 stageReport.status
             )
             assertEquals(ModelManager.ModelLifecycleState.READY, mgr.getLifecycleState())
+            runCatching { nativeExportDir.deleteRecursively() }
             assertTrue(SgiGuardianRuntime.setOperatingMode(GuardianOperatingMode.NATIVE_ON_DEVICE, ctx))
 
             val activeCap = mgr.resolveActiveModelCapability()

@@ -327,7 +327,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 allowInsecureLocalhostForTesting = false,
                 allowUnauthenticatedLocalhostForTesting = false,
                 pinnedTlsCertificatePem = llmCertPem,
-                timeoutMs = 150_000L,
+                timeoutMs = 240_000L,
                 overallDeadlineMs = researchDeadlineMs,
                 isPretrainedOnly = true
             )
@@ -688,7 +688,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 allowInsecureLocalhostForTesting = false,
                 allowUnauthenticatedLocalhostForTesting = false,
                 pinnedTlsCertificatePem = llmCertPem,
-                timeoutMs = 150_000L,
+                timeoutMs = 240_000L,
                 overallDeadlineMs = researchDeadlineMs,
                 isPretrainedOnly = true
             )

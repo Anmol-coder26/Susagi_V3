@@ -1092,6 +1092,22 @@ class GuardianAgentOrchestrator(
                     lastRawModelOutput = modelResp.rawOutput
                 }
 
+                if (modelResp.status in setOf(InferenceStatus.TIMEOUT, InferenceStatus.DEGRADED, InferenceStatus.UNAVAILABLE)) {
+                    lastParserFailure = modelResp.error ?: modelResp.status.name
+                    recordIterationTelemetry(
+                        iteration = iteration,
+                        decisionType = AgentDecisionType.STOP_INVESTIGATION,
+                        resp = modelResp,
+                        note = "INFRA_${modelResp.status.name}:${modelResp.error ?: "UNKNOWN"}"
+                    )
+                    completionStatus = if (modelResp.status == InferenceStatus.TIMEOUT) {
+                        LoopCompletionStatus.TIMEOUT
+                    } else {
+                        LoopCompletionStatus.STOPPED_BY_PLANNER
+                    }
+                    break
+                }
+
                 if (modelResp.status == InferenceStatus.MALFORMED_OUTPUT || modelResp.decision == null) {
                     lastParserFailure = modelResp.error ?: "MALFORMED_OR_NULL_DECISION"
                     recordIterationTelemetry(

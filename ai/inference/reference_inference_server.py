@@ -189,7 +189,7 @@ def main() -> None:
     parser.add_argument("--model-revision", default="", help="Optional pinned base HuggingFace revision SHA")
     parser.add_argument("--adapter-dir", default="", help="Optional PEFT/QLoRA adapter directory (e.g. artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011)")
     parser.add_argument("--expected-adapter-sha256", default="", help="Optional expected SHA-256 of adapter weights; fails closed on mismatch")
-    parser.add_argument("--quant-mode", default="auto", choices=("auto", "nf4", "fp16", "cpu"), help="Weight loading mode; auto uses CUDA NF4 when GPU present")
+    parser.add_argument("--quant-mode", default="auto", choices=("auto", "nf4", "fp16", "cpu", "cpu_int8"), help="Weight loading mode; auto uses CUDA NF4 when GPU present")
     parser.add_argument("--local-files-only", action="store_true", help="Load base model/tokenizer strictly from local HuggingFace cache")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
@@ -230,13 +230,14 @@ def main() -> None:
             has_avx512_bf16 = "avx512_bf16" in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
     except OSError:
         has_avx512_bf16 = False
-    use_cuda = torch.cuda.is_available() and args.quant_mode != "cpu"
+    use_cuda = torch.cuda.is_available() and args.quant_mode not in ("cpu", "cpu_int8")
     load_kwargs: dict[str, Any] = {
         "low_cpu_mem_usage": True,
         "local_files_only": bool(args.local_files_only),
     }
     if args.model_revision:
         load_kwargs["revision"] = args.model_revision
+    want_cpu_int8 = (not use_cuda) and (args.quant_mode == "cpu_int8" or (args.quant_mode == "auto" and not has_avx512_bf16))
     if use_cuda and args.quant_mode in ("auto", "nf4"):
         from transformers import BitsAndBytesConfig
 
@@ -257,7 +258,7 @@ def main() -> None:
             dtype = torch.float16
             device = "cuda"
             actual_quant_mode = "fp16"
-        elif has_avx512_bf16:
+        elif has_avx512_bf16 and args.quant_mode != "cpu_int8":
             dtype = torch.bfloat16
             device = "cpu"
             actual_quant_mode = "cpu_bf16"
@@ -286,8 +287,17 @@ def main() -> None:
             )
         adapter_id = cand_path.name
         model = PeftModel.from_pretrained(model, str(cand_path))
+        if want_cpu_int8 and hasattr(model, "merge_and_unload"):
+            model = model.merge_and_unload()
     elif expected_adapter_sha256:
         raise SystemExit("--expected-adapter-sha256 requires --adapter-dir.")
+
+    if want_cpu_int8:
+        try:
+            model = torch.ao.quantization.quantize_dynamic(model, {torch.nn.Linear}, dtype=torch.qint8)
+            actual_quant_mode = "cpu_int8"
+        except Exception as quant_exc:
+            print(f"[reference_inference_server] WARNING: cpu_int8 quantization failed ({quant_exc}); staying on {actual_quant_mode}", flush=True)
 
     is_specialized_model = bool(adapter_sha256)
     is_pretrained_only = not is_specialized_model

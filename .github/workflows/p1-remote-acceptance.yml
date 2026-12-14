@@ -184,6 +184,7 @@ jobs:
           rm -f /tmp/susagi_ref_ready.json /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt
           python3 ai/inference/reference_inference_server.py \
             --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
+            --quant-mode cpu_int8 \
             --host 127.0.0.1 \
             --port 8443 \
             --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
@@ -560,7 +561,7 @@ jobs:
             sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
             echo "no" | avdmanager create avd --force -n susagi_d014_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d014_api34.avd"
             sed -i '/^disk\.dataPartition\.size=/d;/^hw\.ramSize=/d' "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
-            echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
+            echo "disk.dataPartition.size=6144m" >> "$ANDROID_AVD_HOME/susagi_d014_api34.avd/config.ini"
             MEM_HOST_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
             EMU_MEM_MB=6144
             if [ "$MEM_HOST_MB" -ge 14000 ]; then EMU_MEM_MB=8192; fi
@@ -572,7 +573,7 @@ jobs:
           MEM_HOST_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
           EMU_MEM_MB=6144
           if [ "$MEM_HOST_MB" -ge 14000 ]; then EMU_MEM_MB=8192; fi
-          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -memory "$EMU_MEM_MB" -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
+          emulator -avd susagi_d014_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory "$EMU_MEM_MB" -partition-size 6144 > build_evidence/d014_emulator_boot.log 2>&1 &
           EMU_PID=$!
 
           BOOTED=0
@@ -882,6 +883,7 @@ jobs:
           rm -f /tmp/susagi_d015_ref_ready.json /tmp/susagi_d015_ref_cert.crt /tmp/susagi_d015_rogue.crt
           python3 ai/inference/reference_inference_server.py \
             --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
+            --quant-mode cpu_int8 \
             --host 127.0.0.1 \
             --port 8443 \
             --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
