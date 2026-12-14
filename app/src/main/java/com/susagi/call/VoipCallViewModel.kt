@@ -635,7 +635,10 @@ class VoipCallViewModel @JvmOverloads constructor(
                 }
                 rebuildTranscriptUi()
 
-                if (risk.riskScore >= 75 && !familyAlertSent) {
+                val fullTxSoFar = rawTranscriptLines.joinToString(" ") { it.text }
+                val isEducationalWindow = "educational_advisory" in risk.topSignals ||
+                    com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(fullTxSoFar)
+                if (risk.riskScore >= 75 && !familyAlertSent && !isEducationalWindow) {
                     familyAlertSent = true
                     val summary = rawTranscriptLines.takeLast(6).joinToString(" ") { it.text }
                     val scamTypeDesc = if (risk.scammerRole != null) "Impersonation / High-Risk Fraud" else "Suspicious Call Pattern"

@@ -20,6 +20,7 @@ import com.susagi.call.DEV_PROVIDER_LABEL
 import com.susagi.call.DevRelayAudioClient
 import com.susagi.call.VoipCallViewModel
 import com.susagi.edgeai.ManifestActivationStatus
+import com.susagi.edgeai.ModelHandoverVerifier
 import com.susagi.edgeai.ModelManager
 import com.susagi.intelligence.CanonicalInputType
 import com.susagi.policy.CommunicationActionType
@@ -236,18 +237,17 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             // =========================================================================
             // 2. TEST J: CORRUPTED .PTE FAIL-CLOSED SHA-256 CHECK BEFORE NATIVE LOAD
             // =========================================================================
-            val backupPte = File(ctx.cacheDir, "d014_backup.pte")
-            val backupTok = File(ctx.cacheDir, "d014_backup_tokenizer.json")
-            mgr.modelFile.copyTo(backupPte, overwrite = true)
-            mgr.tokenizerFile.copyTo(backupTok, overwrite = true)
+            // Save only the 4 original bytes in memory (0 extra disk space on 6 GB emulator)
+            var corruptBaseIdx = 128L
+            val origBytes = ByteArray(4)
             llamaEngine.close()
-            // Flip 4 payload bytes inside staged modelFile via RandomAccessFile (zero 1GB+ heap readBytes OOM)
             java.io.RandomAccessFile(mgr.modelFile, "rw").use { raf ->
-                val baseIdx = (raf.length() / 2L).coerceAtLeast(128L)
-                for (offset in 0L until 4L) {
-                    val pos = (baseIdx + offset).coerceAtMost((raf.length() - 1L).coerceAtLeast(0L))
+                corruptBaseIdx = (raf.length() / 2L).coerceAtLeast(128L)
+                for (offset in 0 until 4) {
+                    val pos = (corruptBaseIdx + offset).coerceAtMost((raf.length() - 1L).coerceAtLeast(0L))
                     raf.seek(pos)
                     val orig = raf.read()
+                    origBytes[offset] = (orig and 0xFF).toByte()
                     if (orig >= 0) {
                         raf.seek(pos)
                         raf.write((orig xor 0x5A) and 0xFF)
@@ -274,22 +274,29 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 put("errorMessage", mgr.lastLifecycleError ?: "")
             })
 
-            // Restore clean intact Linux .pte cleanly before UI & Call tests
+            // Restore exact 4 original bytes cleanly and re-verify full SHA-256 + handover manifest without 1.1 GB disk duplication
+            java.io.RandomAccessFile(mgr.modelFile, "rw").use { raf ->
+                for (offset in 0 until 4) {
+                    val pos = (corruptBaseIdx + offset).coerceAtMost((raf.length() - 1L).coerceAtLeast(0L))
+                    raf.seek(pos)
+                    raf.write(origBytes[offset].toInt() and 0xFF)
+                }
+            }
+            File(mgr.modelsDir, ".integrity_cache").delete()
             mgr.clearLifecycleError()
-            val restoreReport = mgr.verifyAndStageHandoverCandidate(
-                manifestJson = manifestJsonRaw,
-                sourceArtifact = backupPte,
-                targetFilename = pteName,
-                sourceTokenizer = backupTok
+            val parsedRestoreManifest = ModelHandoverVerifier.parseManifestJson(manifestJsonRaw).getOrThrow()
+            val restoreReport = ModelHandoverVerifier.verifyCandidate(
+                manifest = parsedRestoreManifest,
+                artifactFile = mgr.modelFile,
+                tokenizerFile = mgr.tokenizerFile
             )
             assertEquals(
                 "Restore handover candidate failed: ${restoreReport.reasons.joinToString()}",
                 ManifestActivationStatus.VERIFIED_FOR_ACTIVATION,
                 restoreReport.status
             )
+            assertTrue(mgr.validateModelAsset(mgr.modelFile, verifySha256 = true) is ModelManager.ModelValidationResult.Valid)
             assertTrue(SgiGuardianRuntime.activateAndVerifyNativeModel(ctx).verifiedNativeActive)
-            backupPte.delete()
-            backupTok.delete()
 
             // =========================================================================
             // 3. TEST E-H: PRODUCTION AGORA 503 HONESTY + DEV AUDIO RELAY TWO-CLIENT CALL
