@@ -239,12 +239,18 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             val backupPte = File(ctx.cacheDir, "d014_backup.pte")
             mgr.modelFile.copyTo(backupPte, overwrite = true)
             llamaEngine.close()
-            // Flip 4 payload bytes inside staged modelFile and trigger verifyAndActivate
-            mgr.modelFile.inputStream().use { ins ->
-                val tampered = ins.readBytes()
-                val idx = (tampered.size / 2).coerceAtLeast(128)
-                tampered[idx] = (tampered[idx].toInt() xor 0x5A).toByte()
-                mgr.modelFile.writeBytes(tampered)
+            // Flip 4 payload bytes inside staged modelFile via RandomAccessFile (zero 1GB+ heap readBytes OOM)
+            java.io.RandomAccessFile(mgr.modelFile, "rw").use { raf ->
+                val baseIdx = (raf.length() / 2L).coerceAtLeast(128L)
+                for (offset in 0L until 4L) {
+                    val pos = (baseIdx + offset).coerceAtMost((raf.length() - 1L).coerceAtLeast(0L))
+                    raf.seek(pos)
+                    val orig = raf.read()
+                    if (orig >= 0) {
+                        raf.seek(pos)
+                        raf.write((orig xor 0x5A) and 0xFF)
+                    }
+                }
             }
             // Clear integrity sidecar so pre-activation validation checks actual SHA-256
             File(mgr.modelsDir, ".integrity_cache").delete()

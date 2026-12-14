@@ -184,7 +184,6 @@ jobs:
           rm -f /tmp/susagi_ref_ready.json /tmp/susagi_ref_cert.crt /tmp/susagi_rogue_cert.crt
           python3 ai/inference/reference_inference_server.py \
             --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
-            --quant-mode cpu_int8 \
             --host 127.0.0.1 \
             --port 8443 \
             --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
@@ -883,7 +882,6 @@ jobs:
           rm -f /tmp/susagi_d015_ref_ready.json /tmp/susagi_d015_ref_cert.crt /tmp/susagi_d015_rogue.crt
           python3 ai/inference/reference_inference_server.py \
             --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
-            --quant-mode cpu_int8 \
             --host 127.0.0.1 \
             --port 8443 \
             --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \

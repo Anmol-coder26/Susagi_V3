@@ -237,7 +237,7 @@ def main() -> None:
     }
     if args.model_revision:
         load_kwargs["revision"] = args.model_revision
-    want_cpu_int8 = (not use_cuda) and (args.quant_mode == "cpu_int8" or (args.quant_mode == "auto" and not has_avx512_bf16))
+    want_cpu_int8 = (not use_cuda) and (args.quant_mode == "cpu_int8")
     if use_cuda and args.quant_mode in ("auto", "nf4"):
         from transformers import BitsAndBytesConfig
 
