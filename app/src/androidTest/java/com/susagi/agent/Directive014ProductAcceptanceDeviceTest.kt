@@ -256,7 +256,11 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             File(mgr.modelsDir, ".integrity_cache").delete()
             val corruptOutcome = SgiGuardianRuntime.activateAndVerifyNativeModel(ctx)
             assertFalse("Corrupted .pte MUST fail closed before native activation", corruptOutcome.verifiedNativeActive)
-            assertEquals(ModelManager.ModelLifecycleState.FAILED, mgr.getLifecycleState())
+            assertEquals(
+                "Corrupt .pte must move lifecycle to FAILED (state=${mgr.getModelState()}, err=${mgr.lastLifecycleError}, outcome=${corruptOutcome.statusMessage})",
+                ModelManager.ModelLifecycleState.FAILED,
+                mgr.getLifecycleState()
+            )
             assertTrue(
                 "Expected SHA-256 integrity error, got: ${mgr.lastLifecycleError}",
                 mgr.lastLifecycleError?.contains("SHA-256", ignoreCase = true) == true ||

@@ -157,63 +157,128 @@ def build_app(
         max_buffer_bytes = 16000 * 2 * 12  # 12s max rolling window cap so long monologues emit finals steadily
         vad_rms_threshold = 220.0
 
-        async def emit_partial_if_changed() -> None:
-            nonlocal last_partial_infer_bytes, last_partial_text, last_binary_at
-            if not pcm_buf:
+        infer_queue: asyncio.Queue[tuple[Any, ...]] = asyncio.Queue()
+        partial_queued = False
+
+        async def _send_transcript_event(payload: dict[str, Any]) -> None:
+            if ws.closed:
+                return
+            try:
+                await ws.send_json(payload)
+            except Exception as exc:
+                print(f"[whisper_stt_server] ws send skipped conn={conn_id}: {exc}", flush=True)
+
+        async def transcribe_worker() -> None:
+            nonlocal last_partial_text, partial_queued
+            loop = asyncio.get_running_loop()
+            while True:
+                job = await infer_queue.get()
+                try:
+                    kind = job[0]
+                    if kind == "stop":
+                        return
+                    if kind == "partial":
+                        _, snapshot, seg_id, lang = job
+                        partial_queued = False
+                        async with infer_lock:
+                            partial_text, audio_sec, infer_ms = await loop.run_in_executor(
+                                None,
+                                _transcribe_sync,
+                                model,
+                                model_id,
+                                snapshot,
+                                lang,
+                                1,
+                            )
+                        if partial_text and partial_text != last_partial_text:
+                            last_partial_text = partial_text
+                            req_id = f"WRP-{uuid.uuid4().hex[:10].upper()}"
+                            await telemetry.record(
+                                {
+                                    "request_id": req_id,
+                                    "connection_id": conn_id,
+                                    "segment_id": seg_id,
+                                    "is_final": False,
+                                    "language": lang,
+                                    "audio_bytes": len(snapshot),
+                                    "audio_seconds": audio_sec,
+                                    "inference_ms": infer_ms,
+                                    "transcript": partial_text,
+                                },
+                                is_partial=True,
+                            )
+                            await _send_transcript_event(
+                                {
+                                    "requestId": req_id,
+                                    "segmentId": seg_id,
+                                    "transcript": partial_text,
+                                    "isFinal": False,
+                                    "model": f"faster-whisper-{model_id}",
+                                    "timestampMs": int(time.time() * 1000),
+                                    "audioSeconds": audio_sec,
+                                    "inferenceMs": infer_ms,
+                                }
+                            )
+                    elif kind == "final":
+                        _, snapshot, seg_id, reason, lang, done_evt = job
+                        try:
+                            async with infer_lock:
+                                transcript, audio_sec, infer_ms = await loop.run_in_executor(
+                                    None,
+                                    _transcribe_sync,
+                                    model,
+                                    model_id,
+                                    snapshot,
+                                    lang,
+                                )
+                            req_id = f"WR-{uuid.uuid4().hex[:10].upper()}"
+                            await telemetry.record(
+                                {
+                                    "request_id": req_id,
+                                    "connection_id": conn_id,
+                                    "segment_id": seg_id,
+                                    "is_final": True,
+                                    "reason": reason,
+                                    "language": lang,
+                                    "audio_bytes": len(snapshot),
+                                    "audio_seconds": audio_sec,
+                                    "inference_ms": infer_ms,
+                                    "model_id": f"faster-whisper-{model_id}",
+                                    "transcript": transcript,
+                                },
+                                is_partial=False,
+                            )
+                            if transcript:
+                                await _send_transcript_event(
+                                    {
+                                        "requestId": req_id,
+                                        "segmentId": seg_id,
+                                        "transcript": transcript,
+                                        "isFinal": True,
+                                        "model": f"faster-whisper-{model_id}",
+                                        "timestampMs": int(time.time() * 1000),
+                                        "audioSeconds": audio_sec,
+                                        "inferenceMs": infer_ms,
+                                    }
+                                )
+                        finally:
+                            if done_evt is not None:
+                                done_evt.set()
+                except Exception as exc:
+                    print(f"[whisper_stt_server] worker error conn={conn_id}: {exc}", flush=True)
+                finally:
+                    infer_queue.task_done()
+
+        def enqueue_partial_if_needed() -> None:
+            nonlocal last_partial_infer_bytes, partial_queued
+            if not pcm_buf or partial_queued:
                 return
             snapshot = bytes(pcm_buf[-max_buffer_bytes:])
             last_partial_infer_bytes = len(pcm_buf)
-            loop = asyncio.get_running_loop()
-            try:
-                async with infer_lock:
-                    partial_text, audio_sec, infer_ms = await loop.run_in_executor(
-                        None,
-                        _transcribe_sync,
-                        model,
-                        model_id,
-                        snapshot,
-                        language,
-                        1,
-                    )
-            finally:
-                # Partial CPU inference suspends the WS read loop; never count it toward idle WS silence.
-                last_binary_at = time.monotonic()
-            if partial_text and partial_text != last_partial_text:
-                last_partial_text = partial_text
-                req_id = f"WRP-{uuid.uuid4().hex[:10].upper()}"
-                await telemetry.record(
-                    {
-                        "request_id": req_id,
-                        "connection_id": conn_id,
-                        "segment_id": active_segment_id,
-                        "is_final": False,
-                        "language": language,
-                        "audio_bytes": len(snapshot),
-                        "audio_seconds": audio_sec,
-                        "inference_ms": infer_ms,
-                        "transcript": partial_text,
-                    },
-                    is_partial=True,
-                )
-                if ws.closed:
-                    return
-                try:
-                    await ws.send_json(
-                        {
-                            "requestId": req_id,
-                            "segmentId": active_segment_id,
-                            "transcript": partial_text,
-                            "isFinal": False,
-                            "model": f"faster-whisper-{model_id}",
-                            "timestampMs": int(time.time() * 1000),
-                            "audioSeconds": audio_sec,
-                            "inferenceMs": infer_ms,
-                        }
-                    )
-                except Exception:
-                    return
+            partial_queued = True
+            infer_queue.put_nowait(("partial", snapshot, active_segment_id, language))
 
-        async def flush_utterance(reason: str) -> None:
+        async def flush_utterance(reason: str, wait_done: bool = False) -> None:
             nonlocal pcm_buf, speech_bytes, trailing_silence_bytes, last_partial_infer_bytes, last_partial_text, active_segment_id, segment_counter
             if not pcm_buf:
                 return
@@ -228,64 +293,25 @@ def build_app(
             if _pcm16_rms(snapshot) < 40.0 and len(snapshot) < min_speech_bytes:
                 return
 
-            loop = asyncio.get_running_loop()
-            async with infer_lock:
-                transcript, audio_sec, infer_ms = await loop.run_in_executor(
-                    None,
-                    _transcribe_sync,
-                    model,
-                    model_id,
-                    snapshot,
-                    language,
-                )
-
-            req_id = f"WR-{uuid.uuid4().hex[:10].upper()}"
             seg_done = active_segment_id
             segment_counter += 1
             active_segment_id = f"{conn_id}-SEG-{segment_counter}"
-            await telemetry.record(
-                {
-                    "request_id": req_id,
-                    "connection_id": conn_id,
-                    "segment_id": seg_done,
-                    "is_final": True,
-                    "reason": reason,
-                    "language": language,
-                    "audio_bytes": len(snapshot),
-                    "audio_seconds": audio_sec,
-                    "inference_ms": infer_ms,
-                    "model_id": f"faster-whisper-{model_id}",
-                    "transcript": transcript,
-                },
-                is_partial=False,
-            )
-            if transcript and not ws.closed:
-                try:
-                    await ws.send_json(
-                        {
-                            "requestId": req_id,
-                            "segmentId": seg_done,
-                            "transcript": transcript,
-                            "isFinal": True,
-                            "model": f"faster-whisper-{model_id}",
-                            "timestampMs": int(time.time() * 1000),
-                            "audioSeconds": audio_sec,
-                            "inferenceMs": infer_ms,
-                        }
-                    )
-                except Exception:
-                    return
+            done_evt = asyncio.Event() if wait_done else None
+            infer_queue.put_nowait(("final", snapshot, seg_done, reason, language, done_evt))
+            if done_evt is not None:
+                await done_evt
 
         last_binary_at = time.monotonic()
 
         async def idle_watcher() -> None:
             while not ws.closed:
                 await asyncio.sleep(0.35)
-                if ws.closed or infer_lock.locked():
-                    continue
-                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 2.2:
+                if ws.closed:
+                    break
+                if speech_bytes >= min_speech_bytes and pcm_buf and (time.monotonic() - last_binary_at) >= 2.0:
                     await flush_utterance(reason="idle_silence_timeout")
 
+        worker_task = asyncio.create_task(transcribe_worker())
         watcher_task = asyncio.create_task(idle_watcher())
         try:
             async for msg in ws:
@@ -298,7 +324,7 @@ def build_app(
                     if ev_name == "start":
                         language = str(evt.get("language", language)).strip() or "en"
                     elif ev_name in ("finalize", "stop", "flush"):
-                        await flush_utterance(reason=ev_name)
+                        await flush_utterance(reason=ev_name, wait_done=(ev_name == "stop"))
                         if ev_name == "stop":
                             break
                 elif msg.type == WSMsgType.BINARY:
@@ -318,15 +344,18 @@ def build_app(
                     if (speech_bytes >= min_speech_bytes and trailing_silence_bytes >= silence_trigger_bytes) or len(pcm_buf) >= max_buffer_bytes:
                         await flush_utterance(reason="vad_pause_or_cap")
                     elif speech_bytes >= partial_min_speech_bytes and (len(pcm_buf) - last_partial_infer_bytes) >= partial_stride_bytes:
-                        await emit_partial_if_changed()
+                        enqueue_partial_if_needed()
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
                     break
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[whisper_stt_server] ws loop error conn={conn_id}: {exc}", flush=True)
         finally:
             watcher_task.cancel()
 
-        await flush_utterance(reason="ws_close")
+        await flush_utterance(reason="ws_close", wait_done=True)
+        await infer_queue.join()
+        infer_queue.put_nowait(("stop",))
+        await worker_task
         return ws
 
     app.router.add_get("/v1/health", handle_health)

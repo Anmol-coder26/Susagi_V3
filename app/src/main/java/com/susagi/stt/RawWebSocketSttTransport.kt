@@ -18,7 +18,7 @@ class RawWebSocketSttTransport(
 ) : SttTransport {
 
     private val client = OkHttpClient.Builder()
-        .pingInterval(15, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     @Volatile private var webSocket: WebSocket? = null

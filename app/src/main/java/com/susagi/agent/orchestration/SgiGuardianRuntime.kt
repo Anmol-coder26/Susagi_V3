@@ -1130,14 +1130,21 @@ object SgiGuardianRuntime {
         val engine = getLlamaEngine(appCtx)
         val capability = mgr.resolveActiveModelCapability()
 
-        if (!mgr.isReady()) {
+        val strictValidation = mgr.validateModelAsset(mgr.modelFile, verifySha256 = true)
+        if (!mgr.isReady() ||
+            strictValidation is com.susagi.edgeai.ModelManager.ModelValidationResult.Incompatible ||
+            strictValidation is com.susagi.edgeai.ModelManager.ModelValidationResult.InvalidHeader ||
+            strictValidation is com.susagi.edgeai.ModelManager.ModelValidationResult.Truncated ||
+            strictValidation is com.susagi.edgeai.ModelManager.ModelValidationResult.NotFound
+        ) {
             synchronized(initLock) { refreshStatusLocked(null) }
             return NativeModelActivationOutcome(
                 verifiedNativeActive = false,
                 rolledBackToBaseline = false,
                 activeModelId = "Deterministic-Shield",
                 readinessStage = _runtimeStatus.value.readinessStage,
-                statusMessage = "Native model unprovisioned (${mgr.getModelState().name}); deterministic shield active."
+                statusMessage = mgr.lastLifecycleError
+                    ?: "Native model integrity/provisioning check failed (${mgr.getModelState().name}); deterministic shield active."
             )
         }
 

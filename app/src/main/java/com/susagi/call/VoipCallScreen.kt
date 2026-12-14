@@ -377,7 +377,7 @@ fun VoipCallScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 shape = GxShapeMd,
                 colors = CardDefaults.cardColors(containerColor = if ((isAudioActive && uiState.riskScore > 65) || (uiState.callState == CallConnectionState.FAILED && !uiState.isSimulatedCall)) Color(0xFFFFFBEB) else GxSurface),
                 border = BorderStroke(2.dp, if (uiState.callState == CallConnectionState.FAILED && !uiState.isSimulatedCall) GxDanger.copy(alpha = 0.6f) else if (isAudioActive && uiState.riskScore > 65) Color(0xFFFCD34D) else radarAccent.copy(alpha = 0.5f))
@@ -385,7 +385,7 @@ fun VoipCallScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp)
+                        .padding(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -520,11 +520,11 @@ fun VoipCallScreen(
                     border = BorderStroke(1.dp, cardBorder.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -552,21 +552,24 @@ fun VoipCallScreen(
                                         else com.susagi.policy.CommunicationActionType.PAUSE_CALL
                                     )
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.height(30.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text(if (uiState.isMediaPaused) "Resume Call" else "Pause Call", fontSize = 11.sp, maxLines = 1)
                             }
                             if (band in setOf("HIGH", "REVIEW", "UNKNOWN")) {
                                 OutlinedButton(
                                     onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    modifier = Modifier.height(30.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text("Notify Trusted", fontSize = 11.sp, maxLines = 1)
                                 }
                             }
                             OutlinedButton(
                                 onClick = { onAuthorizeSgiAction(com.susagi.policy.CommunicationActionType.END_CALL) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.height(30.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text("End Call", fontSize = 11.sp, color = GxDanger, maxLines = 1)
                             }
@@ -576,16 +579,17 @@ fun VoipCallScreen(
                                 text = "Action Receipt: $rec",
                                 color = GxSafe,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                         uiState.immediateDeterministicWarning?.let { det ->
                             Text(
                                 text = "Immediate Warning (${uiState.firstWarningLatencyMs ?: 0}ms): $det",
                                 color = GxTextHi,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 2
+                                maxLines = 1
                             )
                         }
                         uiState.sgiModelIdentity?.let { mid ->
@@ -593,7 +597,7 @@ fun VoipCallScreen(
                                 text = "Model: $mid (${uiState.sgiInferenceMode}) | Tools: ${uiState.sgiToolsExecuted.ifEmpty { listOf("none") }.joinToString()} | ${uiState.sgiAssessmentLatencyMs ?: 0}ms",
                                 color = GxTextMid,
                                 fontSize = 10.sp,
-                                maxLines = 2
+                                maxLines = 1
                             )
                         }
                         uiState.sgiUncertainty?.let { unc ->
@@ -601,7 +605,7 @@ fun VoipCallScreen(
                                 text = "Uncertainty: $unc",
                                 color = GxTextMid,
                                 fontSize = 10.sp,
-                                maxLines = 2
+                                maxLines = 1
                             )
                         }
                         uiState.sgiExplanation?.let { exp ->

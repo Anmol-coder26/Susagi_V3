@@ -1233,7 +1233,6 @@ class ModelManager(
      */
     fun rollbackToBaseline(): Boolean {
         return try {
-            File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).delete()
             var restoredAny = false
             modelsDir.listFiles { _, name -> name.endsWith(".rollback") }?.forEach { backup ->
                 val targetName = backup.name.removeSuffix(".rollback")
@@ -1243,8 +1242,8 @@ class ModelManager(
                     restoredAny = true
                 }
             }
-            // Remove any unpinned staged handover models if a rollback file exists for the default baseline
             if (restoredAny) {
+                File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).delete()
                 listOf("qwen2_5_1_5b_sgi_xnnpack.pte", "qwen2.5-1.5b-sgi.pte").forEach { staged ->
                     val f = File(modelsDir, staged)
                     if (f.exists() && !File(modelsDir, "$staged.rollback").exists()) {
