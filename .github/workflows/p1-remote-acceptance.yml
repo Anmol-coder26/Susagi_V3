@@ -55,16 +55,16 @@ jobs:
         run: |
           MEM_TOTAL_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
           if [ "$MEM_TOTAL_MB" -ge 14000 ]; then
-            HEAP_ARGS="-Xmx3584m -XX:MaxMetaspaceSize=768m"
+            HEAP_ARGS="-Xmx3072m -XX:MaxMetaspaceSize=640m"
           elif [ "$MEM_TOTAL_MB" -ge 6500 ]; then
-            HEAP_ARGS="-Xmx2816m -XX:MaxMetaspaceSize=640m"
+            HEAP_ARGS="-Xmx2304m -XX:MaxMetaspaceSize=512m"
           else
-            HEAP_ARGS="-Xmx2048m -XX:MaxMetaspaceSize=512m"
+            HEAP_ARGS="-Xmx1792m -XX:MaxMetaspaceSize=384m"
           fi
           echo "CI_GRADLE_JVMARGS=$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
 
       - name: Run JVM P1, Directive 014 & Directive 015 tests (isolated Gradle JVM)
-        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --tests "com.susagi.agent.SgiDirective014RealProductTest" --tests "com.susagi.agent.SgiDirective015LiveGuardianTest" --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+        run: ./gradlew testDebugUnitTest --tests "com.susagi.call.VoipP1CallIntelligenceTest" --tests "com.susagi.agent.SgiDirective014RealProductTest" --tests "com.susagi.agent.SgiDirective015LiveGuardianTest" --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
 
       - name: Assemble Debug APK (isolated Gradle JVM)
         run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=1 -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
