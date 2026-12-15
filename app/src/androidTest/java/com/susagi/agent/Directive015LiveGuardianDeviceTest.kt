@@ -416,11 +416,15 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("combinedTranscript", stA.transcriptLines.joinToString(" ") { it.text })
             })
 
-            instrumentation.runOnMainSync { if (voipAct?.isFinishing == false) voipAct?.finish() }
+            instrumentation.runOnMainSync {
+                voipAct?.viewModel?.endCall()
+                if (voipAct?.isFinishing == false) voipAct?.finish()
+            }
+            instrumentation.waitForIdleSync()
             voipAct = null
             callerRelay?.close()
             callerRelay = null
-            delay(1000L)
+            delay(2000L)
 
             // =========================================================================
             // SCENARIO B: BENIGN CYBER AWARENESS CALL -> LOW -> NO TRUSTED CONTACT ALERT

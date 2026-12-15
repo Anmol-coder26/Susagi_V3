@@ -193,6 +193,7 @@ def build_app(
                             )
                         if partial_text and partial_text != last_partial_text:
                             last_partial_text = partial_text
+                            print(f"[whisper_stt_server] done_partial conn={conn_id} infer_ms={infer_ms} text_len={len(partial_text)}", flush=True)
                             req_id = f"WRP-{uuid.uuid4().hex[:10].upper()}"
                             await telemetry.record(
                                 {
@@ -233,6 +234,7 @@ def build_app(
                                     lang,
                                 )
                             req_id = f"WR-{uuid.uuid4().hex[:10].upper()}"
+                            print(f"[whisper_stt_server] done_final conn={conn_id} reason={reason} infer_ms={infer_ms} text_len={len(transcript)}", flush=True)
                             await telemetry.record(
                                 {
                                     "request_id": req_id,
@@ -277,6 +279,7 @@ def build_app(
             snapshot = bytes(pcm_buf[-max_buffer_bytes:])
             last_partial_infer_bytes = len(pcm_buf)
             partial_queued = True
+            print(f"[whisper_stt_server] queue_partial conn={conn_id} bytes={len(snapshot)}", flush=True)
             infer_queue.put_nowait(("partial", snapshot, active_segment_id, language))
 
         async def flush_utterance(reason: str, wait_done: bool = False) -> None:
@@ -298,6 +301,7 @@ def build_app(
             segment_counter += 1
             active_segment_id = f"{conn_id}-SEG-{segment_counter}"
             done_evt = asyncio.Event() if wait_done else None
+            print(f"[whisper_stt_server] queue_final conn={conn_id} reason={reason} bytes={len(snapshot)}", flush=True)
             infer_queue.put_nowait(("final", snapshot, seg_done, reason, language, done_evt))
             if done_evt is not None:
                 await done_evt
