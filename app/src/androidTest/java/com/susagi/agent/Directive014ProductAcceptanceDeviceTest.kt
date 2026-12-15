@@ -352,6 +352,7 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                     putExtra("channel_name", devChannel)
                     putExtra("room_code", "014014")
                     putExtra("dev_relay_mode", true)
+                    putExtra("isolated_virtual_media_mode", true)
                 }
             ) as? VoipCallActivity
             assertNotNull("VoipCallActivity must launch", voipAct)
@@ -368,11 +369,12 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             val wsReadyDeadline = System.currentTimeMillis() + 12_000L
             while (System.currentTimeMillis() < wsReadyDeadline) {
                 val calleeRelay = voipAct!!.viewModel.currentDevRelayClient()
-                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true) break
+                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true && voipAct!!.viewModel.isRemoteSttConnected()) break
                 delay(100)
             }
             assertTrue("Caller DevRelay WS did not connect in time", callerRelay!!.isConnected)
             assertTrue("Callee DevRelay WS did not connect in time", voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true)
+            assertTrue("Callee STT WS did not connect in time", voipAct!!.viewModel.isRemoteSttConnected())
             delay(300)
 
             assertTrue("Conv A WAV required at ${convAFile.absolutePath}", convAFile.exists())
@@ -383,12 +385,12 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 val end = minOf(offset + chunkSize, pcmA.size)
                 assertTrue(callerRelay!!.sendLocalPcmBytes(pcmA.copyOfRange(offset, end)))
                 offset = end
-                delay(35)
+                delay(45)
             }
             val silence = ByteArray(chunkSize)
-            repeat(12) {
+            repeat(20) {
                 callerRelay!!.sendLocalPcmBytes(silence)
-                delay(45)
+                delay(50)
             }
 
             val sttDeadline = System.currentTimeMillis() + 90_000L

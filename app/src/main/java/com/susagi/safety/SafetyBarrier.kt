@@ -128,8 +128,10 @@ object SafetyBarrier {
             }
             ContextualScamRules.inspect(clause, destinations.isNotEmpty() || direct != null, nextClause).forEach(::add)
         }
-        // A routine mention of police must not lend authority to an unrelated payment instruction.
-        val arrestDemand = clauses.withIndex().any { (index, rawClause) ->
+        // A routine mention of police must not lend authority to an unrelated payment instruction,
+        // and educational cyber-awareness commentary without an actionable directive must not trigger arrest extortion.
+        val isEducationalBenign = com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(normalized)
+        val arrestDemand = !isEducationalBenign && clauses.withIndex().any { (index, rawClause) ->
             val clause = defensiveStayClause.replace(rawClause, "")
             val actionable = negativeHindi.replace(warning.replace(clause, ""), "")
             val sameClause = authority.containsMatchIn(clause) && coercion.containsMatchIn(actionable) ||

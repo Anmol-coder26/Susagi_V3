@@ -166,7 +166,7 @@ class GuardianPipelineCoordinator(
                     // Risk-aware segment gating: skip trivial greetings/noise & duplicate fragments
                     val normKey = "${line.source.name}:${line.text.trim().lowercase()}"
                     val wordCount = line.text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
-                    val isMeaningfulSegment = wordCount >= 4 || detRes.riskScore >= 35 || line.text.length >= 24
+                    val isMeaningfulSegment = wordCount >= 6 || detRes.riskScore >= 35 || line.text.length >= 32
                     if (isMeaningfulSegment && escalatedSegmentsInSession.add(normKey)) {
                         com.susagi.agent.orchestration.SgiGuardianRuntime.submitTranscriptEvent(
                             context = context,

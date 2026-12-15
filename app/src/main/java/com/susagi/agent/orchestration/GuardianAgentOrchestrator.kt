@@ -1607,13 +1607,14 @@ class GuardianAgentOrchestrator(
             "BLOCK_NAVIGATION", "PAUSE_CALL", "END_CALL", "SEND_TRUSTED_ALERT", "PLACE_TRUSTED_CONTACT_CALL"
         )
         val reviewProtectiveProposals = setOf("WARN_USER", "SHOW_WARNING")
+        val isDefensiveEducationalObs = com.susagi.intelligence.EducationalContentDetector.isEducationalOrAnalysis(observation.rawContent)
         val modelIdentifiedThreat = verifiedModelDec != null &&
             completionStatus == LoopCompletionStatus.COMPLETED &&
             !injection.detectedInjectionAttempt &&
             registeredEvidence.isNotEmpty() &&
             (modelNonBenignCategories.isNotEmpty() ||
                 verifiedModelDec.proposedProtectiveAction in (highProtectiveProposals + reviewProtectiveProposals))
-        val modelHighSeverityFinding = modelIdentifiedThreat && (
+        val modelHighSeverityFinding = modelIdentifiedThreat && !isDefensiveEducationalObs && (
             verifiedModelDec!!.proposedProtectiveAction in highProtectiveProposals ||
                 modelNonBenignCategories.any { cat ->
                     listOf("impersonat", "scam", "fraud", "phish", "extort", "coercion", "arrest", "credential", "malware")

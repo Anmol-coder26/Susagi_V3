@@ -8,7 +8,7 @@ internal object ContextualScamRules {
     private val advance = Regex("""registration fee|joining fee|security deposit|withdrawal fee|withdrawal tax|salary release fee|task deposit|task fee|processing fee|verification charge|activation fee|unlock (?:your )?(?:earnings|commission|withdrawal|payout)|पंजीकरण शुल्क|नोंदणी शुल्क""")
     private val investment = Regex("""invest(?:ment)?|trading|deposit|portfolio|stock\b|ट्रेडिंग|निवेश|गुंतवणूक""")
     private val guarantee = Regex("""risk[- ]free profit|guaranteed (?:\d+\s*(?:percent|%)?\s*)?(?:daily |weekly |monthly )?(?:investment )?(?:profit|returns?)|(?:double|triple) your (?:deposit|money|investment)|(?:overnight|daily) returns?|गारंटीड रिटर्न|हमखास परतावा|पैसे डबल""")
-    private val remote = Regex("""anydesk|teamviewer|remote desktop|screen.sharing app|screen share""")
+    private val remote = Regex("""any ?desk|team ?viewer|rust ?desk|remote desktop|remote support|screen.sharing app|screen share""")
     private val install = Regex("""\b(?:install|download|karo)\b|इंस्टॉल|डाउनलोड""")
     private val financial = Regex("""\b(?:kyc|bank|refund|upi|verified code|verification code|otp|pin)\b|बैंक|रिफंड|केवाईसी""")
     private val family = Regex("""\b(?:mum|mom|dad|papa|mummy|beta|beti)\b|मम्मी|पापा""")

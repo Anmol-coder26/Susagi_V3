@@ -625,7 +625,7 @@ jobs:
               "backendUrl": "http://127.0.0.1:3001",
               "callingAppKey": os.environ["CALLING_APP_KEY"],
               "convAWavPath": "/data/user/0/com.susagi.guardian2/files/d014_audio/d014_conv_a_scam.wav",
-              "sttEndpointUrl": "http://127.0.0.1:8765/stt/stream",
+              "sttEndpointUrl": "ws://127.0.0.1:8765/ws/stt",
               "sttBearerToken": os.environ["SUSAGI_EPHEMERAL_STT_TOKEN"],
           }
           with open("/tmp/ephemeral_d014_lab_bridge.json", "w", encoding="utf-8") as fh:
