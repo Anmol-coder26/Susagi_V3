@@ -296,7 +296,11 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 restoreReport.status
             )
             assertTrue(mgr.validateModelAsset(mgr.modelFile, verifySha256 = true) is ModelManager.ModelValidationResult.Valid)
-            assertTrue(SgiGuardianRuntime.activateAndVerifyNativeModel(ctx).verifiedNativeActive)
+            val reactivationOutcome = SgiGuardianRuntime.activateAndVerifyNativeModel(ctx)
+            assertTrue(
+                "Restored .pte must re-enable native ExecuTorch JNI (state=${mgr.getLifecycleState()}, jni=${llamaEngine.isRealNativeJniActive}, msg=${reactivationOutcome.statusMessage})",
+                llamaEngine.isRealNativeJniActive && mgr.getLifecycleState() == ModelManager.ModelLifecycleState.READY
+            )
 
             // =========================================================================
             // 3. TEST E-H: PRODUCTION AGORA 503 HONESTY + DEV AUDIO RELAY TWO-CLIENT CALL

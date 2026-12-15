@@ -117,10 +117,18 @@ class BhashiniSttClient(
         val bytes = audioQueue.drain()
         if (bytes.isNotEmpty()) {
             CallDiagnostics.log("STT", "[$label] Flushing ${bytes.size} bytes of buffered audio to transport")
-            val success = transport.sendAudio(bytes)
-            if (!success) {
-                CallDiagnostics.log("STT", "[$label] Flush buffered audio failed, re-queueing", LogLevel.WARN)
-                audioQueue.pushBytes(bytes)
+            val chunkSize = 16_000
+            var offset = 0
+            while (offset < bytes.size) {
+                val end = minOf(offset + chunkSize, bytes.size)
+                val slice = if (offset == 0 && end == bytes.size) bytes else bytes.copyOfRange(offset, end)
+                val success = transport.sendAudio(slice)
+                if (!success) {
+                    CallDiagnostics.log("STT", "[$label] Flush buffered audio failed at offset=$offset, re-queueing", LogLevel.WARN)
+                    audioQueue.pushBytes(bytes.copyOfRange(offset, bytes.size))
+                    break
+                }
+                offset = end
             }
         }
     }

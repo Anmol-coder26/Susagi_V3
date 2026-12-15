@@ -35,6 +35,7 @@ class AudioFrameBridge(
 
     companion object {
         const val BEFORE_MIXING_GRACE_MS = 2000L
+        private val globalSessionCounter = AtomicLong(1L)
 
         /**
          * Safely extracts an independent, deep-copied PCM byte array from Agora's native ByteBuffer.
@@ -76,7 +77,7 @@ class AudioFrameBridge(
     /**
      * Starts or resets a call-protection session with a fresh session ID.
      */
-    fun resetSession(newSessionId: Long = sessionId.incrementAndGet()): Long {
+    fun resetSession(newSessionId: Long = globalSessionCounter.incrementAndGet()): Long {
         sessionId.set(newSessionId)
         hasReceivedBeforeMixing.set(false)
         lastBeforeMixingTimestampMs.set(0L)

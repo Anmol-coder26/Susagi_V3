@@ -878,6 +878,9 @@ class VoipCallViewModel @JvmOverloads constructor(
 
     fun currentDevRelayClient(): DevRelayAudioClient? = devRelayClient
 
+    fun isRemoteSttConnected(): Boolean =
+        manager.currentPipelineCoordinator()?.isRemoteSttConnected?.value == true
+
     fun startControlledAudioSession(channelName: String = "virtual_audio_room", participantConsentGranted: Boolean = true): String? {
         callAudioStartMs = System.currentTimeMillis()
         lastRenderedSgiDigest = ""

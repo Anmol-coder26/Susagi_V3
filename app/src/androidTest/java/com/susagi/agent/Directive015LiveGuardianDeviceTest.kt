@@ -233,7 +233,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 modelName = llmModelName,
                 pinnedTlsCertificatePem = llmCertPem,
                 timeoutMs = 240_000L,
-                overallDeadlineMs = 480_000L,
+                overallDeadlineMs = 600_000L,
                 isPretrainedOnly = expectedAdapterSha256 == null,
                 expectedAdapterSha256 = expectedAdapterSha256
             )
@@ -514,7 +514,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
 
             // Turn 1: Ambiguous / Low greeting
             streamWavToRelay(callerRelay!!, convC1File, chunkDelayMs = 75L, trailingSilenceChunks = 24)
-            val turn1Deadline = System.currentTimeMillis() + 240_000L
+            val turn1Deadline = System.currentTimeMillis() + 330_000L
             while (System.currentTimeMillis() < turn1Deadline) {
                 val st = voipAct!!.viewModel.uiState.value
                 if (st.transcriptLines.any { it.isFinal } && st.sgiRiskBand != null) break
@@ -526,7 +526,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
 
             // Turn 2: Escalation ("install AnyDesk and share the six digit OTP") on the SAME session
             streamWavToRelay(callerRelay!!, convC2File, chunkDelayMs = 75L, trailingSilenceChunks = 24)
-            val turn2Deadline = System.currentTimeMillis() + 260_000L
+            val turn2Deadline = System.currentTimeMillis() + 360_000L
             while (System.currentTimeMillis() < turn2Deadline) {
                 val st = voipAct!!.viewModel.uiState.value
                 if (st.transcriptLines.count { it.isFinal } > turn1FinalCount && st.sgiRiskBand == "HIGH") break

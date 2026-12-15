@@ -142,6 +142,7 @@ def build_app(
         await ws.prepare(request)
 
         conn_id = f"STT-{uuid.uuid4().hex[:8].upper()}"
+        print(f"[whisper_stt_server] ws open conn={conn_id}", flush=True)
         language = "en"
         pcm_buf = bytearray()
         speech_bytes = 0

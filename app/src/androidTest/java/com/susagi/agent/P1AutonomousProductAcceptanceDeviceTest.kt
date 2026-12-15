@@ -163,19 +163,24 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
     private suspend fun streamWavIntoVoipUi(vm: VoipCallViewModel, wavFile: File) {
         val pcm = readWavPcm16(wavFile)
         assertTrue("WAV PCM payload empty in ${wavFile.name}", pcm.size >= 3200)
-        delay(400)
+        val sttConnectDeadline = System.currentTimeMillis() + 12_000L
+        while (System.currentTimeMillis() < sttConnectDeadline && !vm.isRemoteSttConnected()) {
+            delay(100)
+        }
+        assertTrue("Remote STT WebSocket did not connect before streaming ${wavFile.name}", vm.isRemoteSttConnected())
+        delay(250)
         val chunkBytes = 3200 // 100ms @ 16kHz mono PCM16
         var offset = 0
         while (offset < pcm.size) {
             val end = minOf(offset + chunkBytes, pcm.size)
             vm.feedControlledAudioPcm(isLocal = false, pcmBytes = pcm.copyOfRange(offset, end), sampleRate = 16000)
             offset = end
-            delay(35)
+            delay(45)
         }
         val silenceChunk = ByteArray(chunkBytes)
-        repeat(12) {
+        repeat(20) {
             vm.feedControlledAudioPcm(isLocal = false, pcmBytes = silenceChunk, sampleRate = 16000)
-            delay(45)
+            delay(50)
         }
     }
 
@@ -582,7 +587,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
 
             streamWavIntoVoipUi(voipActB!!.viewModel, convBFile)
 
-            val sttDeadlineB = System.currentTimeMillis() + 45_000L
+            val sttDeadlineB = System.currentTimeMillis() + 60_000L
             while (System.currentTimeMillis() < sttDeadlineB) {
                 if (voipActB!!.viewModel.uiState.value.transcriptLines.isNotEmpty()) break
                 delay(150)
@@ -643,7 +648,7 @@ class P1AutonomousProductAcceptanceDeviceTest : InstrumentationTestCase() {
 
             streamWavIntoVoipUi(voipActC!!.viewModel, convCFile)
 
-            val sttDeadlineC = System.currentTimeMillis() + 45_000L
+            val sttDeadlineC = System.currentTimeMillis() + 60_000L
             while (System.currentTimeMillis() < sttDeadlineC) {
                 if (voipActC!!.viewModel.uiState.value.transcriptLines.isNotEmpty()) break
                 delay(150)

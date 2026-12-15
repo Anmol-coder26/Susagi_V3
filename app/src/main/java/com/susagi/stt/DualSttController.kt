@@ -113,6 +113,8 @@ class DualSttController(
 
     init {
         updateActiveEngineLabel()
+        scope.launch { localBhashiniClient.isConnected.collect { checkConnectionState() } }
+        scope.launch { remoteBhashiniClient.isConnected.collect { checkConnectionState() } }
     }
 
     private fun isWhisperReady(): Boolean = whisperEngine?.isReady == true
@@ -121,6 +123,7 @@ class DualSttController(
         _engineMode.value = mode
         CallDiagnostics.log("STT-DUAL", "STT engine mode switched to: $mode")
         updateActiveEngineLabel()
+        checkConnectionState()
 
         if ((mode == SttEngineMode.WHISPER_OFFLINE || mode == SttEngineMode.AUTO_HYBRID) &&
             whisperEngine != null &&
