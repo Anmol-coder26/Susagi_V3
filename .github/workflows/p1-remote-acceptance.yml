@@ -172,7 +172,7 @@ jobs:
           python3 ai/inference/whisper_stt_server.py \
             --model-size "$WHISPER_SIZE" \
             --compute-type int8 \
-            --cpu-threads 4 \
+            --cpu-threads 2 \
             --host 127.0.0.1 \
             --port 8765 \
             --bearer-token-env SUSAGI_EPHEMERAL_STT_TOKEN \
@@ -870,7 +870,7 @@ jobs:
           python3 ai/inference/whisper_stt_server.py \
             --model-size "$WHISPER_SIZE" \
             --compute-type int8 \
-            --cpu-threads 4 \
+            --cpu-threads 2 \
             --host 127.0.0.1 \
             --port 8765 \
             --bearer-token-env SUSAGI_EPHEMERAL_STT_TOKEN \
@@ -889,7 +889,7 @@ jobs:
             --rogue-cert-out /tmp/susagi_d015_rogue.crt \
             --telemetry-out build_evidence/d015_reference_server_telemetry.json \
             --ready-file /tmp/susagi_d015_ref_ready.json \
-            --threads 4 > build_evidence/d015_reference_server.log 2>&1 &
+            --threads 2 > build_evidence/d015_reference_server.log 2>&1 &
           REF_PID=$!
 
           # 7. Boot Android API 34 x86_64 Emulator while models warm up
