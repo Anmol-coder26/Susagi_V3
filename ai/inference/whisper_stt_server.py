@@ -43,7 +43,7 @@ def _transcribe_sync(
     model_id: str,
     pcm_bytes: bytes,
     language: str,
-    beam_size: int = 3,
+    beam_size: int = 1,
 ) -> tuple[str, float, float]:
     usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
     if usable <= 0:
@@ -181,6 +181,8 @@ def build_app(
                     if kind == "partial":
                         _, snapshot, seg_id, lang = job
                         partial_queued = False
+                        if not infer_queue.empty():
+                            continue
                         async with infer_lock:
                             partial_text, audio_sec, infer_ms = await loop.run_in_executor(
                                 None,
@@ -293,8 +295,8 @@ def build_app(
             last_partial_infer_bytes = 0
             last_partial_text = ""
 
-            # Skip pure zero-silence flushes on close/idle
-            if _pcm16_rms(snapshot) < 40.0 and len(snapshot) < min_speech_bytes:
+            # Skip pure zero-silence flushes (e.g. trailing silence after finalize/close)
+            if _pcm16_rms(snapshot) < 60.0:
                 return
 
             seg_done = active_segment_id
