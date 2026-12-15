@@ -318,11 +318,12 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                     fail("Caller DevRelay WS A failed: $callerRelayErrA")
                 }
                 val calleeRelay = voipAct!!.viewModel.currentDevRelayClient()
-                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true) break
+                if (callerRelay!!.isConnected && calleeRelay?.isConnected == true && voipAct!!.viewModel.isRemoteSttConnected()) break
                 delay(100L)
             }
             assertTrue("Caller DevRelay WS A did not connect in time (err=$callerRelayErrA)", callerRelay!!.isConnected)
             assertTrue("Callee DevRelay WS A did not connect in time", voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true)
+            assertTrue("Callee STT WS A did not connect in time", voipAct!!.viewModel.isRemoteSttConnected())
             delay(400L)
 
             val audioStartMsA = System.currentTimeMillis()
@@ -444,10 +445,11 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             val wsReadyDeadlineB = System.currentTimeMillis() + 12_000L
             while (System.currentTimeMillis() < wsReadyDeadlineB) {
                 if (callerRelayErrB != null) fail("Caller DevRelay WS B failed: $callerRelayErrB")
-                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true) break
+                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true && voipAct!!.viewModel.isRemoteSttConnected()) break
                 delay(100L)
             }
             assertTrue("Caller DevRelay WS B not connected (err=$callerRelayErrB)", callerRelay!!.isConnected)
+            assertTrue("Callee STT WS B not connected", voipAct!!.viewModel.isRemoteSttConnected())
             delay(400L)
 
             streamWavToRelay(callerRelay!!, convBFile, chunkDelayMs = 75L, trailingSilenceChunks = 24)
@@ -506,10 +508,11 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
             val wsReadyDeadlineC = System.currentTimeMillis() + 12_000L
             while (System.currentTimeMillis() < wsReadyDeadlineC) {
                 if (callerRelayErrC != null) fail("Caller DevRelay WS C failed: $callerRelayErrC")
-                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true) break
+                if (callerRelay!!.isConnected && voipAct!!.viewModel.currentDevRelayClient()?.isConnected == true && voipAct!!.viewModel.isRemoteSttConnected()) break
                 delay(100L)
             }
             assertTrue("Caller DevRelay WS C not connected (err=$callerRelayErrC)", callerRelay!!.isConnected)
+            assertTrue("Callee STT WS C not connected", voipAct!!.viewModel.isRemoteSttConnected())
             delay(400L)
 
             // Turn 1: Ambiguous / Low greeting

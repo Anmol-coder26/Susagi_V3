@@ -198,6 +198,7 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
                 explicitOwnerConsent = true,
                 protectionSettingEnabled = true,
                 inspectSubmittedContentAllowed = true,
+                retainIncidentEvidenceAllowed = true,
                 remoteInferenceAllowed = false
             )
             val orchA = SgiGuardianRuntime.getOrchestrator(ctx)

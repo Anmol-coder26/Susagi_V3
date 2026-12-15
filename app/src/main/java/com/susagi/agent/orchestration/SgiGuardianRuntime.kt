@@ -861,6 +861,7 @@ object SgiGuardianRuntime {
     fun releaseResources() {
         synchronized(initLock) {
             generationEpoch.incrementAndGet()
+            persistenceRestoredForProcess = false
             scheduler.stopWorker()
             runCatching { sharedLlamaEngine?.close() }
             sharedLlamaEngine = null
