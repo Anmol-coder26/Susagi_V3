@@ -303,6 +303,9 @@ def build_app(
                 await done_evt
 
         last_binary_at = time.monotonic()
+        total_rx_bytes = 0
+        total_rx_frames = 0
+        logged_first_binary = False
 
         async def idle_watcher() -> None:
             while not ws.closed:
@@ -332,9 +335,14 @@ def build_app(
                     chunk = msg.data
                     if not chunk:
                         continue
+                    total_rx_bytes += len(chunk)
+                    total_rx_frames += 1
                     last_binary_at = time.monotonic()
                     pcm_buf.extend(chunk)
                     rms = _pcm16_rms(chunk)
+                    if not logged_first_binary:
+                        logged_first_binary = True
+                        print(f"[whisper_stt_server] ws first_binary conn={conn_id} bytes={len(chunk)} rms={rms:.1f}", flush=True)
                     if rms >= vad_rms_threshold:
                         speech_bytes += len(chunk)
                         trailing_silence_bytes = 0
@@ -357,6 +365,7 @@ def build_app(
         await infer_queue.join()
         infer_queue.put_nowait(("stop",))
         await worker_task
+        print(f"[whisper_stt_server] ws close conn={conn_id} rx_bytes={total_rx_bytes} rx_frames={total_rx_frames}", flush=True)
         return ws
 
     app.router.add_get("/v1/health", handle_health)

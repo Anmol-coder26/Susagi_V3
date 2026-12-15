@@ -460,7 +460,10 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 delay(250L)
             }
             val stB = voipAct!!.viewModel.uiState.value
-            assertTrue("Scenario B must produce final transcript", stB.transcriptLines.any { it.isFinal })
+            assertTrue(
+                "Scenario B must produce final transcript (remotePcmFramesRx=${stB.remotePcmFramesRx}, sttPartials=${stB.sttPartialCount}, lines=${stB.transcriptLines.size}, paused=${stB.isMediaPaused}, callState=${stB.callState}, banner=${stB.connectionBanner})",
+                stB.transcriptLines.any { it.isFinal }
+            )
             assertTrue(
                 "Scenario B benign awareness call must NOT trigger HIGH risk (got=${stB.sgiRiskBand})",
                 stB.sgiRiskBand == "LOW" || stB.sgiRiskBand == "REVIEW"
