@@ -229,12 +229,48 @@ class SgiDir013UnseenContextualBenchmarkTest {
             }
         }
 
+        val h4BenignResults = JSONArray()
+        if (rootSpec.has("h4_benign_call_turns")) {
+            val bArr = rootSpec.getJSONArray("h4_benign_call_turns")
+            val bSess = "dir014-h4-benign-call"
+            val bHistory = mutableListOf<String>()
+            for (i in 0 until bArr.length()) {
+                val turn = bArr.getJSONObject(i)
+                val tid = turn.getString("id")
+                val speaker = turn.optString("speaker", "REMOTE_SUPPORT")
+                val utt = turn.getString("text")
+                bHistory.add("$speaker: $utt")
+                SgiGuardianRuntime.memorySystem.appendSessionTurn(
+                    SessionTurnMemory(
+                        sessionId = bSess,
+                        speaker = speaker,
+                        redactedUtterance = utt,
+                        timestampMs = System.currentTimeMillis(),
+                        observedRiskBand = "UNKNOWN"
+                    )
+                )
+                val trace = orchestrator.investigate(
+                    SecurityObservation(
+                        sessionId = bSess,
+                        inputChannel = CanonicalInputType.CALL_TRANSCRIPT,
+                        source = "dir014_gate_h4_benign_turn",
+                        language = turn.optString("language", "en"),
+                        rawContent = bHistory.joinToString("\n"),
+                        conversationContext = bHistory.toList(),
+                        authorizationContext = authCtx
+                    )
+                )
+                h4BenignResults.put(serializeTrace(tid, turn, trace))
+            }
+        }
+
         val outRoot = JSONObject().apply {
             put("health", health)
             put("isPretrainedOnly", isPretrainedOnly)
             put("expectedAdapterSha256", expectedAdapterSha ?: "")
             put("h3_unseen_results", h3Results)
             put("h4_evolving_call_results", h4Results)
+            put("h4_benign_call_results", h4BenignResults)
             put("h4_fixture_transcript_results", h4FixtureResults)
         }
         val outFile = File(outPath).let { f ->

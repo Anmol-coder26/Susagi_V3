@@ -655,6 +655,7 @@ object SgiGuardianRuntime {
 
     const val APPROVED_V33_RESEARCH_MODEL_ID = "qwen2.5-1.5b-qlora-v33-dir011"
     const val APPROVED_V33_ADAPTER_SHA256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"
+    const val APPROVED_V34_MODEL_ID = "qwen2.5-1.5b-qlora-v34-dir014"
 
     /**
      * Configures an authorized remote reference inference model cleanly while honoring explicit owner consent
@@ -788,8 +789,11 @@ object SgiGuardianRuntime {
                 }
             )
             val isRemoteRef = resolvedClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE
-            val orchConfig = if (isRemoteRef) {
-                AgentInvestigationConfig(
+            val isActiveLocalSpecialized = resolvedClient.currentStatus() == InferenceStatus.READY &&
+                !isRemoteRef &&
+                !resolvedClient.capability.isPretrainedOnly
+            val orchConfig = when {
+                isRemoteRef -> AgentInvestigationConfig(
                     maxIterations = 7,
                     maxToolCalls = 7,
                     maxMalformedRetries = 2,
@@ -797,8 +801,15 @@ object SgiGuardianRuntime {
                     overallDeadlineMs = customRemoteDeadlineMs,
                     networkAvailable = true
                 )
-            } else {
-                AgentInvestigationConfig()
+                isActiveLocalSpecialized -> AgentInvestigationConfig(
+                    maxIterations = 5,
+                    maxToolCalls = 6,
+                    maxMalformedRetries = 2,
+                    maxReflectionCorrections = 2,
+                    overallDeadlineMs = 120_000L,
+                    networkAvailable = false
+                )
+                else -> AgentInvestigationConfig()
             }
             val capturedEpoch = if (modelClient == null) generationEpoch.incrementAndGet() else generationEpoch.get()
             val orch = GuardianAgentOrchestrator(

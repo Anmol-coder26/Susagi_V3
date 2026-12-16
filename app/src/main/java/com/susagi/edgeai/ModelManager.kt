@@ -213,6 +213,7 @@ class ModelManager(
     }
 
     fun removeActiveModelAndReset(): Boolean {
+        clearCapabilityCache()
         return try {
             var deleted = false
             if (modelFile.exists() && modelFile.delete()) deleted = true
@@ -1075,6 +1076,7 @@ class ModelManager(
             runCatching {
                 File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME).writeText(manifestJson)
             }
+            clearCapabilityCache()
         }
         return report
     }
@@ -1085,60 +1087,95 @@ class ModelManager(
         return runCatching { ModelHandoverVerifier.parseManifestJson(manifestFile.readText()).getOrNull() }.getOrNull()
     }
 
+    @Volatile
+    private var cachedCapabilityKey: String? = null
+
+    @Volatile
+    private var cachedCapabilityValue: com.susagi.agent.contracts.ModelCapability? = null
+
+    private fun clearCapabilityCache() {
+        cachedCapabilityKey = null
+        cachedCapabilityValue = null
+    }
+
     /**
      * Resolves the runtime [ModelCapability] dynamically from any verified staged handover manifest
      * (e.g. Harsh's trained Qwen 2.5 1.5B `.pte` using ChatML), preserving exact specialized vs
      * pretrained distinction, falling back cleanly to the pinned Llama 3.2 1B SpinQuant baseline.
+     * Caches the verified manifest capability keyed by artifact, tokenizer, manifest file metadata,
+     * and device ABIs to avoid re-hashing multi-GB `.pte` files on every orchestrator loop iteration.
      */
     fun resolveActiveModelCapability(): com.susagi.agent.contracts.ModelCapability {
         val manifestFile = File(modelsDir, ACTIVE_HANDOVER_MANIFEST_NAME)
-        if (manifestFile.exists()) {
-            val manifest = runCatching {
-                ModelHandoverVerifier.parseManifestJson(manifestFile.readText()).getOrNull()
-            }.getOrNull()
-            if (manifest != null) {
-                val activeFile = modelFile
-                val report = ModelHandoverVerifier.verifyCandidate(
-                    manifest = manifest,
-                    artifactFile = activeFile.takeIf { it.exists() },
-                    supportedDeviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") },
-                    tokenizerFile = tokenizerFile.takeIf { it.exists() }
-                )
-                val specializedOk = manifest.isSpecializedModel &&
-                    !manifest.adapterRevision.startsWith("NONE", ignoreCase = true)
-                if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
-                    return com.susagi.agent.contracts.ModelCapability(
-                        modelId = manifest.modelIdentifier,
-                        revision = manifest.adapterRevision.ifBlank { manifest.baseModelRevision },
-                        chatTemplate = manifest.chatTemplate,
-                        supportsNativeToolCalling = true,
-                        supportsStructuredJson = manifest.structuredOutputVerified,
-                        maxContextTokens = manifest.contextLimit.coerceIn(1024, 4096),
-                        runtimeBackend = manifest.targetRuntime.ifBlank { ModelHandoverVerifier.SUPPORTED_RUNTIME },
-                        isPretrainedOnly = !specializedOk,
-                        originClassification = if (specializedOk) {
-                            com.susagi.agent.contracts.ModelOriginClassification.FINE_TUNED_VALIDATED
-                        } else {
-                            com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
-                        },
-                        adapterSha256 = manifest.adapterRevision.takeIf { it.length == 64 },
-                        isSpecializedModel = specializedOk
+        val activeFile = modelFile
+        val tokFile = tokenizerFile
+        val supportedAbis = Build.SUPPORTED_ABIS?.toList().orEmpty().ifEmpty { listOf("arm64-v8a") }
+        val cacheKey = buildString {
+            append(manifestFile.absolutePath).append(':').append(manifestFile.exists()).append(':')
+                .append(manifestFile.length()).append(':').append(manifestFile.lastModified()).append('|')
+            append(activeFile.absolutePath).append(':').append(activeFile.exists()).append(':')
+                .append(activeFile.length()).append(':').append(activeFile.lastModified()).append('|')
+            append(tokFile.absolutePath).append(':').append(tokFile.exists()).append(':')
+                .append(tokFile.length()).append(':').append(tokFile.lastModified()).append('|')
+            append(supportedAbis.joinToString(","))
+        }
+        val existingKey = cachedCapabilityKey
+        val existingCap = cachedCapabilityValue
+        if (existingKey == cacheKey && existingCap != null) {
+            return existingCap
+        }
+
+        val resolved: com.susagi.agent.contracts.ModelCapability = run {
+            if (manifestFile.exists()) {
+                val manifest = runCatching {
+                    ModelHandoverVerifier.parseManifestJson(manifestFile.readText()).getOrNull()
+                }.getOrNull()
+                if (manifest != null) {
+                    val report = ModelHandoverVerifier.verifyCandidate(
+                        manifest = manifest,
+                        artifactFile = activeFile.takeIf { it.exists() },
+                        supportedDeviceAbis = supportedAbis,
+                        tokenizerFile = tokFile.takeIf { it.exists() }
                     )
+                    val specializedOk = manifest.isSpecializedModel &&
+                        !manifest.adapterRevision.startsWith("NONE", ignoreCase = true)
+                    if (report.status == ManifestActivationStatus.VERIFIED_FOR_ACTIVATION) {
+                        return@run com.susagi.agent.contracts.ModelCapability(
+                            modelId = manifest.modelIdentifier,
+                            revision = manifest.adapterRevision.ifBlank { manifest.baseModelRevision },
+                            chatTemplate = manifest.chatTemplate,
+                            supportsNativeToolCalling = true,
+                            supportsStructuredJson = manifest.structuredOutputVerified,
+                            maxContextTokens = manifest.contextLimit.coerceIn(1024, 4096),
+                            runtimeBackend = manifest.targetRuntime.ifBlank { ModelHandoverVerifier.SUPPORTED_RUNTIME },
+                            isPretrainedOnly = !specializedOk,
+                            originClassification = if (specializedOk) {
+                                com.susagi.agent.contracts.ModelOriginClassification.FINE_TUNED_VALIDATED
+                            } else {
+                                com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
+                            },
+                            adapterSha256 = manifest.adapterRevision.takeIf { it.length == 64 },
+                            isSpecializedModel = specializedOk
+                        )
+                    }
                 }
             }
+            val baseline = ModelManifest.LLAMA_3_2_1B_SPINQUANT
+            com.susagi.agent.contracts.ModelCapability(
+                modelId = baseline.profileId,
+                revision = baseline.commitRevision,
+                chatTemplate = com.susagi.agent.contracts.ModelChatTemplate.LLAMA3_INSTRUCT,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 2048,
+                runtimeBackend = ModelHandoverVerifier.SUPPORTED_RUNTIME,
+                isPretrainedOnly = true,
+                originClassification = com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
+            )
         }
-        val baseline = ModelManifest.LLAMA_3_2_1B_SPINQUANT
-        return com.susagi.agent.contracts.ModelCapability(
-            modelId = baseline.profileId,
-            revision = baseline.commitRevision,
-            chatTemplate = com.susagi.agent.contracts.ModelChatTemplate.LLAMA3_INSTRUCT,
-            supportsNativeToolCalling = true,
-            supportsStructuredJson = true,
-            maxContextTokens = 2048,
-            runtimeBackend = ModelHandoverVerifier.SUPPORTED_RUNTIME,
-            isPretrainedOnly = true,
-            originClassification = com.susagi.agent.contracts.ModelOriginClassification.PRETRAINED_REFERENCE
-        )
+        cachedCapabilityKey = cacheKey
+        cachedCapabilityValue = resolved
+        return resolved
     }
 
     suspend fun installFromHandoverManifestJson(
@@ -1232,6 +1269,7 @@ class ModelManager(
      * Rolls back from a staged handover candidate to the preserved `.rollback` baseline artifacts.
      */
     fun rollbackToBaseline(): Boolean {
+        clearCapabilityCache()
         return try {
             var restoredAny = false
             modelsDir.listFiles { _, name -> name.endsWith(".rollback") }?.forEach { backup ->

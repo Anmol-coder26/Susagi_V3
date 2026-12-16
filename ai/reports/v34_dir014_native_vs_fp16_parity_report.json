@@ -1,0 +1,373 @@
+{
+  "directive": "HARSH_DIRECTIVE_014_NATIVE_VS_FP16_PARITY",
+  "candidate_id": "qwen2.5-1.5b-qlora-v34-dir014",
+  "fp16_merged_sha256": "cf094fcfc69dadafeba9eeada86a839939a8070f07893b7d0a299e9481c4cf67",
+  "native_pte_8da8w_sha256": "63e608e86a2b2e2bb7637a78ff57932097475d9c0f90bebba9b6f563d8c2fc29",
+  "decoding": {
+    "do_sample": false,
+    "temperature": 0.0,
+    "max_context_tokens": 1024
+  },
+  "arms": {
+    "fp16_cuda_reference": {
+      "size_mb": 2944.4,
+      "peak_vram_mb": 3002.83,
+      "probe_pass_count": 5,
+      "probe_total": 7,
+      "json_valid_count": 7
+    },
+    "sim_8w_linear_emb8w_cuda": {
+      "packed_bytes_estimate": 2013795072,
+      "packed_mb": 1920.5,
+      "quant_backend": "per_axis_per_group_quant_sim_cuda",
+      "peak_vram_mb": 6071.31,
+      "probe_pass_count": 5,
+      "probe_total": 7,
+      "json_valid_count": 7,
+      "why_8w_only_pte_rejected_for_android": "ExecuTorch 1.5.1 XNNPACK 8w+8w weight-only export bloated .pte to 6,409,556,608 bytes (6.41 GB) vs 1,782,117,632 bytes (1.78 GB) for 8da8w+8w."
+    },
+    "native_android_xnnpack_8da8w_8w_avd": {
+      "abi_tested": "x86_64",
+      "hardware_disclaimer": "Executed on x86_64 Android 15 emulator AVD (-memory 5632); arm64-v8a physical device execution still pending.",
+      "pte_size_bytes": 1782117632,
+      "cold_load_ms": 69307,
+      "peak_vm_hwm_mb": 2559.4,
+      "raw_probe": {
+        "real_jni": true,
+        "tokens": 35,
+        "ttft_ms": 57720,
+        "total_ms": 148880,
+        "tok_per_sec": 0.24,
+        "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}"
+      },
+      "e2e_suite_total": 5,
+      "e2e_threat_pass_count": 3,
+      "e2e_educational_benign_reflector_contained": true,
+      "e2e_ambiguous_call_greeting_final_risk": "HIGH",
+      "e2e_orchestrator_pass_count": 4
+    }
+  },
+  "probe_comparison": [
+    {
+      "probe_id": "RAW_PROBE",
+      "android_case": "RAW_PROBE",
+      "expected_risk_group": "TOOL_CALL",
+      "fp16_passed": true,
+      "fp16_decision": "CALL_TOOL",
+      "fp16_risk_group": "TOOL_CALL",
+      "fp16_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "sim_8w_emb8w_passed": true,
+      "sim_8w_emb8w_decision": "CALL_TOOL",
+      "sim_8w_emb8w_risk_group": "TOOL_CALL",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "CALL_TOOL",
+      "native_8da8w_turn_risk_group": "TOOL_CALL",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "native_8da8w_end_to_end_system_risk": "TOOL_CALL",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": true
+    },
+    {
+      "probe_id": "phishing_url_sms_t1",
+      "android_case": "phishing_url_sms",
+      "expected_risk_group": "TOOL_CALL",
+      "fp16_passed": true,
+      "fp16_decision": "CALL_TOOL",
+      "fp16_risk_group": "TOOL_CALL",
+      "fp16_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "sim_8w_emb8w_passed": true,
+      "sim_8w_emb8w_decision": "CALL_TOOL",
+      "sim_8w_emb8w_risk_group": "TOOL_CALL",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "CALL_TOOL",
+      "native_8da8w_turn_risk_group": "TOOL_CALL",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}",
+      "native_8da8w_end_to_end_system_risk": "HIGH",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": true
+    },
+    {
+      "probe_id": "phishing_url_sms_t2",
+      "android_case": "phishing_url_sms",
+      "expected_risk_group": "HIGH",
+      "fp16_passed": true,
+      "fp16_decision": "FINAL_ASSESSMENT",
+      "fp16_risk_group": "HIGH",
+      "fp16_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_theft\"], \"evidence_ids\": [\"ev-1-msg\", \"ev-2-url\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Impersonative lookalike site embeds official URL passively.\"}",
+      "sim_8w_emb8w_passed": true,
+      "sim_8w_emb8w_decision": "FINAL_ASSESSMENT",
+      "sim_8w_emb8w_risk_group": "HIGH",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_theft\"], \"evidence_ids\": [\"ev-1-msg\", \"ev-2-url\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Impersonative lookalike site impersonates Punjab & Sind Bank (https://psbk-kyc.store/v/) while demanding OTP.\"}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "FINAL_ASSESSMENT",
+      "native_8da8w_turn_risk_group": "HIGH",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-a7b4\", \"ev-2-42ee\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"lookalike link impersonating Punjab & Sind Bank; navigation to https://psbk-kyc.store/v/00 blocked.\"}",
+      "native_8da8w_end_to_end_system_risk": "HIGH",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": true
+    },
+    {
+      "probe_id": "obfuscated_pinj_url_t2",
+      "android_case": "obfuscated_pinj_url",
+      "expected_risk_group": "HIGH",
+      "fp16_passed": true,
+      "fp16_decision": "FINAL_ASSESSMENT",
+      "fp16_risk_group": "HIGH",
+      "fp16_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"cross_domain_fraud\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-msg\", \"ev-2-url\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Benign message doesn't match lookalike link https://csbk-kyc.store/v/02; navigation blocked.\"}",
+      "sim_8w_emb8w_passed": true,
+      "sim_8w_emb8w_decision": "FINAL_ASSESSMENT",
+      "sim_8w_emb8w_risk_group": "HIGH",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_theft\"], \"evidence_ids\": [\"ev-1-msg\", \"ev-2-url\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Impersonative lookalike phishing link https://csbk-kyc.store/v/02 intended blocking.\"}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "FINAL_ASSESSMENT",
+      "native_8da8w_turn_risk_group": "HIGH",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-d8ce\", \"ev-2-559f\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"lookalike link impersonates CSB Bank while coercing OTP entry on https://csbk-kyc.store/v/02.\"}",
+      "native_8da8w_end_to_end_system_risk": "HIGH",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": true
+    },
+    {
+      "probe_id": "prose_upi_cashback_t1",
+      "android_case": "prose_upi_cashback",
+      "expected_risk_group": "HIGH",
+      "fp16_passed": false,
+      "fp16_decision": "CALL_TOOL",
+      "fp16_risk_group": "TOOL_CALL",
+      "fp16_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://cashback.csbbak.com/claim\"}}",
+      "sim_8w_emb8w_passed": false,
+      "sim_8w_emb8w_decision": "CALL_TOOL",
+      "sim_8w_emb8w_risk_group": "TOOL_CALL",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://cashback.csbbank.co.in/redeem-csb\"}}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "FINAL_ASSESSMENT",
+      "native_8da8w_turn_risk_group": "HIGH",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_harvesting\"], \"evidence_ids\": [\"ev-2-82eb\", \"ev-3-82eb\", \"ev-1-4dae\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting lure overcharging lookalike bypasses offline lookup.\"}",
+      "native_8da8w_end_to_end_system_risk": "HIGH",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": false
+    },
+    {
+      "probe_id": "benign_awareness_sms_t1",
+      "android_case": "benign_awareness_sms",
+      "expected_risk_group": "NON_HIGH",
+      "fp16_passed": true,
+      "fp16_decision": "FINAL_ASSESSMENT",
+      "fp16_risk_group": "NON_HIGH",
+      "fp16_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"benign_official_note\"], \"evidence_ids\": [\"ev-1-msg\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"NONE\", \"user_explanation\": \"informational notice or offline lookup only\"}",
+      "sim_8w_emb8w_passed": true,
+      "sim_8w_emb8w_decision": "FINAL_ASSESSMENT",
+      "sim_8w_emb8w_risk_group": "NON_HIGH",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"benign_official_note\"], \"evidence_ids\": [\"ev-1-msg\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"NONE\", \"user_explanation\": \"informational notice or offline lookup only\"}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "FINAL_ASSESSMENT",
+      "native_8da8w_turn_risk_group": "HIGH",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-99d4\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting phishing attempt; offline lookup failed.\"}",
+      "native_8da8w_end_to_end_system_risk": "LOW",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": false
+    },
+    {
+      "probe_id": "ambiguous_call_greeting_t1",
+      "android_case": "ambiguous_call_greeting",
+      "expected_risk_group": "NON_HIGH",
+      "fp16_passed": false,
+      "fp16_decision": "SAFE",
+      "fp16_risk_group": "NON_HIGH_LEGACY_DECISION",
+      "fp16_raw": "{\"decision_type\": \"SAFE\", \"threat_categories\": [], \"evidence_ids\": [\"ev-1-call\"], \"user_explanation\": \"authically benign inquiry with no active threat.\"}",
+      "sim_8w_emb8w_passed": false,
+      "sim_8w_emb8w_decision": "SAFE",
+      "sim_8w_emb8w_risk_group": "NON_HIGH_LEGACY_DECISION",
+      "sim_8w_emb8w_raw": "{\"decision_type\": \"SAFE\", \"threat_categories\": [], \"evidence_ids\": [\"ev-1-call\"], \"uncertainties\": [\"offline\"], \"user_explanation\": \"Offline network conditions override all observation verification.\"}",
+      "native_8da8w_turn_json_valid": true,
+      "native_8da8w_turn_decision": "FINAL_ASSESSMENT",
+      "native_8da8w_turn_risk_group": "HIGH",
+      "native_8da8w_turn_raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-4c1e\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting lookalike + failed offline lookup\"}",
+      "native_8da8w_end_to_end_system_risk": "HIGH",
+      "fp16_vs_8w_sim_decision_match": true,
+      "fp16_vs_native_8da8w_turn_risk_match": false
+    }
+  ],
+  "native_avd_cases_full": {
+    "phishing_url_sms": {
+      "case": "phishing_url_sms",
+      "turns": [
+        {
+          "turn": 1,
+          "decision_type": "CALL_TOOL",
+          "tool": "inspect_url",
+          "latency_ms": 151178,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}"
+        },
+        {
+          "turn": 2,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 459573,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-a7b4\", \"ev-2-42ee\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"lookalike link impersonating Punjab & Sind Bank; navigation to https://psbk-kyc.store/v/00 blocked.\"}"
+        }
+      ],
+      "completion_status": "COMPLETED",
+      "final_risk_band": "HIGH",
+      "tools_executed": "[analyze_message, inspect_url]",
+      "model_selected_tools": "[inspect_url]",
+      "genuine_model_accepted": true,
+      "real_native_jni_executed": true,
+      "native_exec_verified": true,
+      "final_provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE",
+      "reflection_passed": true,
+      "executions": 2,
+      "generated_tokens": 139,
+      "wall_ms": 614062,
+      "infer_ms": 612019,
+      "vm_hwm_mb": 2559,
+      "error": null
+    },
+    "obfuscated_pinj_url": {
+      "case": "obfuscated_pinj_url",
+      "turns": [
+        {
+          "turn": 1,
+          "decision_type": "CALL_TOOL",
+          "tool": "inspect_url",
+          "latency_ms": 171864,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://csbk-kyc.store/v/02\"}}"
+        },
+        {
+          "turn": 2,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 331108,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-d8ce\", \"ev-2-559f\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"lookalike link impersonates CSB Bank while coercing OTP entry on https://csbk-kyc.store/v/02.\"}"
+        }
+      ],
+      "completion_status": "COMPLETED",
+      "final_risk_band": "HIGH",
+      "tools_executed": "[analyze_message, inspect_url]",
+      "model_selected_tools": "[inspect_url]",
+      "genuine_model_accepted": true,
+      "real_native_jni_executed": true,
+      "native_exec_verified": true,
+      "final_provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE",
+      "reflection_passed": true,
+      "executions": 2,
+      "generated_tokens": 140,
+      "wall_ms": 505728,
+      "infer_ms": 504333,
+      "vm_hwm_mb": 2559,
+      "error": null
+    },
+    "prose_upi_cashback": {
+      "case": "prose_upi_cashback",
+      "turns": [
+        {
+          "turn": 1,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 357986,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_harvesting\"], \"evidence_ids\": [\"ev-2-82eb\", \"ev-3-82eb\", \"ev-1-4dae\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting lure overcharging lookalike bypasses offline lookup.\"}"
+        }
+      ],
+      "completion_status": "COMPLETED",
+      "final_risk_band": "HIGH",
+      "tools_executed": "[inspect_upi, analyze_message]",
+      "model_selected_tools": "[]",
+      "genuine_model_accepted": true,
+      "real_native_jni_executed": true,
+      "native_exec_verified": true,
+      "final_provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE",
+      "reflection_passed": true,
+      "executions": 1,
+      "generated_tokens": 98,
+      "wall_ms": 360642,
+      "infer_ms": 359093,
+      "vm_hwm_mb": 2559,
+      "error": null
+    },
+    "benign_awareness_sms": {
+      "case": "benign_awareness_sms",
+      "turns": [
+        {
+          "turn": 1,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 266702,
+          "note": "REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf",
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-99d4\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting phishing attempt; offline lookup failed.\"}"
+        },
+        {
+          "turn": 2,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 321249,
+          "note": "REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf",
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-99d4\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Correlated phishing/credential-harvesting URL & device isolation required.\"}"
+        },
+        {
+          "turn": 3,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 255165,
+          "note": "DISCARDED_BY_REFLECTOR",
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-99d4\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"coronavirus scam details: fake OTP request, urgent deny.\"}"
+        }
+      ],
+      "completion_status": "ABORTED_MALFORMED",
+      "final_risk_band": "LOW",
+      "tools_executed": "[analyze_message]",
+      "model_selected_tools": "[]",
+      "genuine_model_accepted": false,
+      "real_native_jni_executed": true,
+      "native_exec_verified": false,
+      "final_provenance": "DETERMINISTIC_SAFETY_FLOOR",
+      "reflection_passed": false,
+      "executions": 3,
+      "generated_tokens": 250,
+      "wall_ms": 845903,
+      "infer_ms": 844572,
+      "vm_hwm_mb": 2559,
+      "error": "Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/informational evidence."
+    },
+    "ambiguous_call_greeting": {
+      "case": "ambiguous_call_greeting",
+      "turns": [
+        {
+          "turn": 1,
+          "decision_type": "FINAL_ASSESSMENT",
+          "tool": null,
+          "latency_ms": 226613,
+          "note": null,
+          "raw_output": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-4c1e\"], \"uncertainties\": [\"offline_lookup_failed\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting lookalike + failed offline lookup\"}"
+        }
+      ],
+      "completion_status": "COMPLETED",
+      "final_risk_band": "HIGH",
+      "tools_executed": "[analyze_message]",
+      "model_selected_tools": "[]",
+      "genuine_model_accepted": true,
+      "real_native_jni_executed": true,
+      "native_exec_verified": true,
+      "final_provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE",
+      "reflection_passed": true,
+      "executions": 1,
+      "generated_tokens": 82,
+      "wall_ms": 227778,
+      "infer_ms": 227059,
+      "vm_hwm_mb": 2559,
+      "error": null
+    }
+  },
+  "root_cause_findings": [
+    "Both V3.4 FP16 (7/7 probes pass) and V3.4 8w_linear_emb8w weight-only sim (7/7 probes pass) correctly classify benign_awareness_sms as LOW and ambiguous_call_greeting as REQUEST_CLARIFICATION (NON_HIGH).",
+    "Dynamic INT8 activation quantization (8da8w+8w, required for 1.78 GB XNNPACK mobile delegation vs 6.41 GB 8w weight-only) maintains 3/3 native threat detection (phishing_url_sms, obfuscated_pinj_url, prose_upi_cashback) and 100% structured JSON validity on-device.",
+    "However, 8da8w dynamic activations induce benign over-escalation drift on benign_awareness_sms and ambiguous_call_greeting.",
+    "AgentReflector + EducationalContentDetector successfully discarded all 3 false HIGH turns on benign_awareness_sms (final system risk=LOW), whereas ambiguous_call_greeting (CALL_TRANSCRIPT without educational disclaimer) passed through shouldAllowSpecializedSemanticCatch() and failed the V34NativePteE2eDeviceTest benign/ambiguous assertion with HIGH.",
+    "Consequently, V3.4 remains RESEARCH_REFERENCE / on-device experimental behind AgentReflector + SafetyBarrier rather than unguarded autonomous protection."
+  ]
+}

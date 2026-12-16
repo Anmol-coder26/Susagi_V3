@@ -1,0 +1,273 @@
+{
+  "directive": "HARSH_DIRECTIVE_014_V34_RECOVERY",
+  "candidate_id": "qwen2.5-1.5b-qlora-v34-dir014",
+  "base_model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+  "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "resumed_from_checkpoint": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011",
+  "resumed_from_sha256_verified": "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1",
+  "output_checkpoint": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v34-dir014",
+  "adapter_safetensors_sha256": "39c8ba07345c4a37e52f17ba34bd039c3af58ec02c24b831de09ca736a8a9560",
+  "best_model_checkpoint": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\checkpoints\\_work_v34_dir014\\checkpoint-82",
+  "best_eval_metric": 0.022270724177360535,
+  "final_eval": {
+    "eval_loss": 0.022270724177360535,
+    "eval_runtime": 395.9429,
+    "eval_samples_per_second": 0.485,
+    "eval_steps_per_second": 0.485,
+    "epoch": 1.0
+  },
+  "train_runtime_sec": 10307.34,
+  "final_train_loss": 0.08063304942192101,
+  "weight_delta_verification": {
+    "total_trainable_lora_tensors": 392,
+    "changed_lora_tensors": 392,
+    "adapter_l2_delta": 1.452698
+  },
+  "gpu_telemetry": {
+    "device_name": "NVIDIA GeForce RTX 3050 4GB Laptop GPU",
+    "pytorch_peak_allocated_mb": 2749.82,
+    "pytorch_peak_reserved_mb": 7454.0,
+    "final_nvidia_smi": {
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 63,
+      "gpu_util_pct": 0
+    }
+  },
+  "training_config": {
+    "max_steps": 82,
+    "eval_steps": 41,
+    "learning_rate": 4.5e-05,
+    "max_tok_len": 1440,
+    "micro_batch_size": 1,
+    "gradient_accumulation_steps": 16,
+    "optim": "paged_adamw_8bit",
+    "seed": 42
+  },
+  "tokenization_stats": {
+    "train": {
+      "split": "v34_train",
+      "count": 1312,
+      "max_tokens": 1419,
+      "p95_tokens": 1235,
+      "mean_tokens": 983.0,
+      "truncated_count": 0,
+      "origin_counts": {
+        "v33_replay": 256,
+        "v34_android": 144,
+        "v34_traj": 592,
+        "v33_android": 192,
+        "v32_replay": 128
+      }
+    },
+    "val": {
+      "split": "v34_val",
+      "count": 192,
+      "max_tokens": 1431,
+      "p95_tokens": 1226,
+      "mean_tokens": 966.1,
+      "truncated_count": 0,
+      "origin_counts": {
+        "v34_val_traj": 104,
+        "v34_val_android": 24,
+        "v33_val_replay": 64
+      }
+    }
+  },
+  "train_logs": [
+    {
+      "step": 6,
+      "loss": 0.364,
+      "grad_norm": 2.0122933387756348,
+      "learning_rate": 3.857142857142857e-05,
+      "epoch": 0.07317073170731707,
+      "nvidia_smi_used_mb": 3941,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 69,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 12,
+      "loss": 0.213,
+      "grad_norm": 1.0716127157211304,
+      "learning_rate": 4.450832101651063e-05,
+      "epoch": 0.14634146341463414,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 69,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 18,
+      "loss": 0.151,
+      "grad_norm": 0.7012835741043091,
+      "learning_rate": 4.265351460538679e-05,
+      "epoch": 0.21951219512195122,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 64,
+      "gpu_util_pct": 1
+    },
+    {
+      "step": 24,
+      "loss": 0.1077,
+      "grad_norm": 0.629077672958374,
+      "learning_rate": 3.953238875216452e-05,
+      "epoch": 0.2926829268292683,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 68,
+      "gpu_util_pct": 65
+    },
+    {
+      "step": 30,
+      "loss": 0.0697,
+      "grad_norm": 0.5733070373535156,
+      "learning_rate": 3.534105527289972e-05,
+      "epoch": 0.36585365853658536,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 69,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 36,
+      "loss": 0.0447,
+      "grad_norm": 0.5524847507476807,
+      "learning_rate": 3.0342871064740844e-05,
+      "epoch": 0.43902439024390244,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 66,
+      "gpu_util_pct": 1
+    },
+    {
+      "step": 42,
+      "loss": 0.0327,
+      "grad_norm": 0.4370429515838623,
+      "learning_rate": 2.4851890423522207e-05,
+      "epoch": 0.5121951219512195,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 67,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 48,
+      "loss": 0.0235,
+      "grad_norm": 0.44049134850502014,
+      "learning_rate": 1.921313185734574e-05,
+      "epoch": 0.5853658536585366,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 67,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 54,
+      "loss": 0.0172,
+      "grad_norm": 0.31185221672058105,
+      "learning_rate": 1.3780899304827686e-05,
+      "epoch": 0.6585365853658537,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 71,
+      "gpu_util_pct": 3
+    },
+    {
+      "step": 60,
+      "loss": 0.0164,
+      "grad_norm": 0.3821260631084442,
+      "learning_rate": 8.896519915596567e-06,
+      "epoch": 0.7317073170731707,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 58,
+      "gpu_util_pct": 7
+    },
+    {
+      "step": 66,
+      "loss": 0.0141,
+      "grad_norm": 0.24516992270946503,
+      "learning_rate": 4.866897210168607e-06,
+      "epoch": 0.8048780487804879,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 62,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 72,
+      "loss": 0.0222,
+      "grad_norm": 0.35312873125076294,
+      "learning_rate": 1.945227203041478e-06,
+      "epoch": 0.8780487804878049,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 1
+    },
+    {
+      "step": 78,
+      "loss": 0.0152,
+      "grad_norm": 0.21240024268627167,
+      "learning_rate": 3.1508916591364043e-07,
+      "epoch": 0.9512195121951219,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 68,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 82,
+      "train_runtime": 9843.335,
+      "train_samples_per_second": 0.133,
+      "train_steps_per_second": 0.008,
+      "total_flos": 1.0210731772234752e+16,
+      "train_loss": 0.08063304942192101,
+      "epoch": 1.0,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 63,
+      "gpu_util_pct": 4
+    }
+  ],
+  "eval_logs": [
+    {
+      "step": 41,
+      "eval_loss": 0.03538098186254501,
+      "eval_runtime": 380.0585,
+      "eval_samples_per_second": 0.505,
+      "eval_steps_per_second": 0.505,
+      "epoch": 0.5,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 67,
+      "gpu_util_pct": 12
+    },
+    {
+      "step": 82,
+      "eval_loss": 0.022270724177360535,
+      "eval_runtime": 400.5379,
+      "eval_samples_per_second": 0.479,
+      "eval_steps_per_second": 0.479,
+      "epoch": 1.0,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 68,
+      "gpu_util_pct": 100
+    },
+    {
+      "step": 82,
+      "eval_loss": 0.022270724177360535,
+      "eval_runtime": 395.9429,
+      "eval_samples_per_second": 0.485,
+      "eval_steps_per_second": 0.485,
+      "epoch": 1.0,
+      "nvidia_smi_used_mb": 3945,
+      "nvidia_smi_total_mb": 4096,
+      "gpu_temp_c": 68,
+      "gpu_util_pct": 100
+    }
+  ]
+}

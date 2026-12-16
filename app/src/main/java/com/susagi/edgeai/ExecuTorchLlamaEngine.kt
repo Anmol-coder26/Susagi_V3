@@ -25,7 +25,7 @@ enum class LlamaEngineState {
 
 interface NativeLlmRuntimeBackend : AutoCloseable {
     val isRealHardwareJni: Boolean
-    fun load(modelPath: String, tokenizerPath: String, temperature: Float = 0.2f)
+    fun load(modelPath: String, tokenizerPath: String, temperature: Float = 0.0f)
     fun generate(
         prompt: String,
         maxSeqLen: Int,
@@ -257,7 +257,7 @@ class ExecuTorchLlamaEngine(
 
             try {
                 val backend = backendFactory()
-                backend.load(modelPath, tokenizerPath, 0.2f)
+                backend.load(modelPath, tokenizerPath, 0.0f)
                 nativeLlmModule = backend
                 logI(
                     "LOCAL_EXECUTORCH_OFFLINE_EXECUTION loaded model=${activeCap.modelId} " +
@@ -829,7 +829,7 @@ class ExecuTorchLlamaEngine(
                 val prevState = engineState
                 engineState = LlamaEngineState.GENERATING
                 try { module.resetContext() } catch (_: Throwable) {}
-                val effectiveSeqLen = maxSeqLen.coerceIn(256, 4096)
+                val effectiveSeqLen = maxSeqLen.coerceIn(32, 4096)
                 logI(
                     "LOCAL_EXECUTORCH_OFFLINE_EXECUTION starting generate model=${activeCap?.modelId ?: "unknown"} " +
                         "seqLen=$effectiveSeqLen realJni=${module.isRealHardwareJni} bearerRequired=false"
