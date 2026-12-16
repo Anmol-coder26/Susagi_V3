@@ -1,0 +1,58 @@
+{
+  "dataset_revision": "sgi_agentic_v3.4.0-directive014",
+  "preserves_untouched": [
+    "ai/dataset/sgi_agentic_v3_1",
+    "ai/dataset/sgi_agentic_v3_2",
+    "ai/dataset/sgi_agentic_v3_3"
+  ],
+  "review_status": "SYNTHETIC_TOOL_VALIDATED_PENDING_HUMAN_REVIEW",
+  "human_reviewed_count": 0,
+  "anti_leakage_audit": {
+    "exact_overlap_with_prior_evals": 0,
+    "max_3gram_jaccard_with_prior_evals": 0.4146,
+    "shared_hosts_with_prior_evals": 0,
+    "shared_vpas_with_prior_evals": 0,
+    "cross_split_exact_overlap": 0,
+    "schema_errors": 0,
+    "cjk_leaks": 0,
+    "forbidden_field_hits": 0
+  },
+  "splits": {
+    "train_v34": {
+      "file": "train_v34.jsonl",
+      "count": 736,
+      "sha256": "3a1d8d8de04fa73704374382d4a9bdee7da1c566c4d5dc4b954eaa10d6aa2186",
+      "languages": {
+        "en": 184,
+        "hi": 184,
+        "hinglish": 184,
+        "roman_hi": 184
+      },
+      "family_count": 16
+    },
+    "val_v34": {
+      "file": "val_v34.jsonl",
+      "count": 128,
+      "sha256": "1a76d680b7e30a25cff5d4ba6558bdaabb7b5e0a72941099c299cf3a2a683a7b",
+      "languages": {
+        "en": 32,
+        "hi": 32,
+        "hinglish": 32,
+        "roman_hi": 32
+      },
+      "family_count": 16
+    },
+    "eval_v34_fresh": {
+      "file": "eval_v34_fresh.jsonl",
+      "count": 112,
+      "sha256": "f866c1b421ad719ec724fb62ba22cc31c22e7653c06e1295990df1dbfe1a7de3",
+      "languages": {
+        "en": 28,
+        "hi": 28,
+        "hinglish": 28,
+        "roman_hi": 28
+      },
+      "family_count": 14
+    }
+  }
+}

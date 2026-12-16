@@ -594,7 +594,8 @@ object AgentReflector {
             }
             val hasValidSucceededCitation = allowSpecializedSemanticCatch &&
                 citedRecords.isNotEmpty() &&
-                citedRecords.all {
+                citedRecords.none { it.verificationStatus == EvidenceVerificationStatus.FAILED } &&
+                citedRecords.any {
                     it.verificationStatus != EvidenceVerificationStatus.FAILED &&
                         it.threatRelevance != ThreatRelevance.UNCERTAIN
                 }

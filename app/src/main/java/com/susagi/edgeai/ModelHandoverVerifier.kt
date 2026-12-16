@@ -33,7 +33,7 @@ data class ModelVerificationReport(
 object ModelHandoverVerifier {
     const val SUPPORTED_RUNTIME = "executorch-android-1.5.1"
     const val SUPPORTED_RUNTIME_VERSION = "1.5.1"
-    private val recognizedQuantTokens = listOf("spinquant", "xnnpack", "8da4w", "8w", "int8", "int4", "q4", "fp16", "bf16")
+    private val recognizedQuantTokens = listOf("spinquant", "xnnpack", "8da8w", "8da4w", "8w", "int8", "int4", "q4", "fp16", "bf16")
 
     fun parseManifestJson(rawJson: String): Result<ModelHandoverManifest> = try {
         val root = JSONObject(rawJson)
@@ -346,8 +346,8 @@ object ModelHandoverVerifier {
 
     fun computeSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buf = ByteArray(8192)
+        val buf = ByteArray(256 * 1024)
+        file.inputStream().buffered(256 * 1024).use { input ->
             while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break

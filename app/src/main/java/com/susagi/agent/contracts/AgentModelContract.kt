@@ -424,20 +424,34 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
 
     fun approximateCharTokens(text: String): Int = ((text.length + 3) / 4).coerceAtLeast(1)
 
+    /** Conservative BPE estimate (~2.8 chars/token) for dense JSON/URL/evidence payloads under tight KV windows. */
+    fun conservativeBpeTokens(text: String): Int = ((text.length * 10 + 27) / 28).coerceAtLeast(1)
+
     fun buildStructuredAgentPrompt(
         request: AgentModelRequest,
         capability: ModelCapability,
         exactTokenCounter: ((String) -> Int)? = null
     ): ConstructedPrompt {
-        fun countTokens(s: String): Int = exactTokenCounter?.invoke(s) ?: approximateCharTokens(s)
-        val outputReserve = capability.maxOutputTokens.coerceAtLeast(256)
-        val hardInputLimit = (capability.maxContextTokens - outputReserve).coerceAtLeast(512)
+        val compactWindow = capability.maxContextTokens <= 1024
+        fun countTokens(s: String): Int = exactTokenCounter?.invoke(s)
+            ?: if (compactWindow) conservativeBpeTokens(s) else approximateCharTokens(s)
+        val outputReserve = if (compactWindow) 296 else capability.maxOutputTokens.coerceAtLeast(256)
+        val hardInputLimit = (capability.maxContextTokens - outputReserve).coerceAtLeast(480)
         val inputBudgetTokens = minOf(hardInputLimit, capability.recommendedPromptBudgetTokens.coerceAtLeast(512))
-        val toolSchemasBlock = "Policy: READ_ONLY, NO_ARBITRARY_NETWORK, NO_SHELL, NO_FILE_WRITE\n" +
-            request.availableTools.joinToString("\n") { t ->
-                val params = t.parameters.joinToString(", ") { "${it.name}:${it.type}${if (it.required) "*" else ""}" }
-                "- ${t.id}($params): ${t.description.take(96)}"
+
+        fun formatToolSchemas(descCap: Int): String {
+            val header = if (compactWindow) {
+                "Policy: READ_ONLY, NO_NET, NO_SHELL, NO_FILE_WRITE"
+            } else {
+                "Policy: READ_ONLY, NO_ARBITRARY_NETWORK, NO_SHELL, NO_FILE_WRITE"
             }
+            return header + "\n" + request.availableTools.joinToString("\n") { t ->
+                val params = t.parameters.joinToString(", ") { "${it.name}:${it.type}${if (it.required) "*" else ""}" }
+                if (descCap <= 0) "- ${t.id}($params)" else "- ${t.id}($params): ${t.description.take(descCap)}"
+            }
+        }
+        var toolDescCap = if (compactWindow) 28 else 96
+        var toolSchemasBlock = formatToolSchemas(toolDescCap)
 
         // Preserve dangerous/suspicious/uncertain evidence before benign/informational items under tight context
         val sortedEvidence = request.registeredEvidence.sortedByDescending {
@@ -449,29 +463,34 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 ThreatRelevance.BENIGN_CONFIRMED -> 0
             }
         }
-        val selectedEvidence = sortedEvidence.take(12)
-        val validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
-        val evidenceBlock = if (selectedEvidence.isEmpty()) {
+        var evidenceLimit = if (compactWindow) 5 else 12
+        var evidenceDescCap = if (compactWindow) 64 else if (sortedEvidence.size > 6) 100 else 130
+        var selectedEvidence = sortedEvidence.take(evidenceLimit)
+        var validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
+        fun formatEvidenceBlock(items: List<RegisteredEvidence>, descCap: Int): String = if (items.isEmpty()) {
             "none"
         } else {
-            val descCap = if (selectedEvidence.size > 6) 100 else 130
-            "valid_evidence_ids=$validIdsArray\n" + selectedEvidence.joinToString("\n") { ev ->
-                "- id=${ev.evidenceId} tool=${ev.sourceToolId} rel=${ev.threatRelevance.name} risk=${ev.observedRisk.name} dest=${ev.canonicalDestination ?: "none"} desc=${ev.description.take(descCap)}"
+            val ids = JSONArray(items.map { it.evidenceId }).toString()
+            "valid_evidence_ids=$ids\n" + items.joinToString("\n") { ev ->
+                val d = if (descCap <= 0) "" else " desc=${ev.description.take(descCap)}"
+                "- id=${ev.evidenceId} tool=${ev.sourceToolId} rel=${ev.threatRelevance.name} risk=${ev.observedRisk.name} dest=${ev.canonicalDestination ?: "none"}$d"
             }
         }
+        var evidenceBlock = formatEvidenceBlock(selectedEvidence, evidenceDescCap)
 
         val noisyFactKeys = setOf("explanationEn", "fixtureMode")
-        var toolResultsForPrompt = request.previousToolResults.takeLast(4)
+        var toolResultsForPrompt = request.previousToolResults.takeLast(if (compactWindow) 2 else 4)
+        var compactPrevFacts = compactWindow
         fun formatPrevTools(items: List<ToolResult>, compactFacts: Boolean): String =
             items.joinToString("\n") { r ->
                 val keptFacts = r.facts.entries
                     .filter { (k, _) -> k !in noisyFactKeys }
                     .take(if (compactFacts) 2 else 3)
-                    .joinToString { "${it.key}=${it.value.take(if (compactFacts) 36 else 52)}" }
+                    .joinToString { "${it.key}=${it.value.take(if (compactFacts) 32 else 52)}" }
                 val lim = if (compactFacts) "" else r.limitations.firstOrNull()?.take(72)?.let { " lim=$it" }.orEmpty()
                 "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts={$keptFacts}$lim"
             }.ifBlank { "none" }
-        var prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = false)
+        var prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = compactPrevFacts)
 
         val candidateUrls = DestinationCoverageEvaluator.extractHttpUrls(request.sanitizedObservation)
         val urlCoverage = DestinationCoverageEvaluator.evaluateCoverage(
@@ -489,6 +508,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
         var turnsList = request.conversationContext.toList()
         var trimmedMem = 0
         var trimmedTurns = 0
+        var obsLimit = if (compactWindow) 800 else 1200
 
         fun buildUserBody(mem: List<String>, turns: List<String>): String = buildString {
             appendLine("Session=${request.sessionId} Iteration=${request.iteration} StepBudget=${request.remainingStepBudget} ToolBudget=${request.remainingToolCallBudget} Lang=${request.preferredLanguage}")
@@ -513,9 +533,9 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 appendLine("</conversation_turns>")
             }
             appendLine("<untrusted_input>")
-            appendLine(sanitizeUntrustedEnvelopeText(request.sanitizedObservation).take(1200))
+            appendLine(sanitizeUntrustedEnvelopeText(request.sanitizedObservation).take(obsLimit))
             appendLine("</untrusted_input>")
-            if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty()) && capability.maxContextTokens >= 1536) {
+            if ((uninspectedUrls.isNotEmpty() || failedUrls.isNotEmpty()) && capability.maxContextTokens >= 1024) {
                 appendLine("<unverified_artifacts>")
                 if (uninspectedUrls.isNotEmpty()) {
                     appendLine("ACTION_REQUIRED: Uninspected URL(s): ${uninspectedUrls.joinToString(", ")}. Do NOT output FINAL_ASSESSMENT yet; call inspect_url(url=\"${uninspectedUrls.first()}\") now.")
@@ -524,7 +544,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                     appendLine("Failed URL inspections (error does NOT prove malice): ${failedUrls.joinToString(", ")}.")
                 }
                 appendLine("</unverified_artifacts>")
-            } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1536) {
+            } else if (sortedEvidence.isNotEmpty() && capability.maxContextTokens >= 1024) {
                 appendLine("<citation_reminder>")
                 appendLine("When returning FINAL_ASSESSMENT or REQUEST_CLARIFICATION, set \"evidence_ids\": $validIdsArray")
                 if (request.iteration == 1 && sortedEvidence.none { it.threatRelevance == ThreatRelevance.DANGEROUS_THREAT_FLOOR }) {
@@ -547,9 +567,24 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             } else if (memoryList.isNotEmpty()) {
                 memoryList = memoryList.dropLast(1)
                 trimmedMem++
-            } else if (toolResultsForPrompt.size > 2) {
+            } else if (!compactPrevFacts || toolResultsForPrompt.size > 2) {
                 toolResultsForPrompt = toolResultsForPrompt.takeLast(2)
+                compactPrevFacts = true
                 prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = true)
+            } else if (toolDescCap > 0) {
+                toolDescCap = 0
+                toolSchemasBlock = formatToolSchemas(0)
+            } else if (evidenceDescCap > 24 || evidenceLimit > 3) {
+                evidenceDescCap = 24
+                evidenceLimit = minOf(evidenceLimit, 3)
+                selectedEvidence = sortedEvidence.take(evidenceLimit)
+                validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
+                evidenceBlock = formatEvidenceBlock(selectedEvidence, evidenceDescCap)
+            } else if (toolResultsForPrompt.size > 1) {
+                toolResultsForPrompt = toolResultsForPrompt.takeLast(1)
+                prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = true)
+            } else if (obsLimit > 480) {
+                obsLimit = 480
             } else {
                 break
             }
@@ -636,9 +671,57 @@ object AgentResponseParser {
     )
     private val dangerousShellRegex = Regex("""(?:\$\(|`|;\s*sh\b|;\s*rm\b|&&|\|\|)""")
 
+    private fun sanitizeInvalidJsonEscapes(text: String): String {
+        val sb = StringBuilder(text.length)
+        var inStr = false
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (!inStr) {
+                if (ch == '"') inStr = true
+                sb.append(ch)
+                i++
+                continue
+            }
+            if (ch == '"') {
+                inStr = false
+                sb.append(ch)
+                i++
+                continue
+            }
+            if (ch == '\\') {
+                if (i + 1 < text.length) {
+                    val next = text[i + 1]
+                    if (next in charArrayOf('"', '\\', '/', 'b', 'f', 'n', 'r', 't')) {
+                        sb.append('\\').append(next)
+                        i += 2
+                        continue
+                    }
+                    if (next == 'u' && i + 5 < text.length && text.substring(i + 2, i + 6).all { c ->
+                            c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+                        }) {
+                        sb.append(text, i, i + 6)
+                        i += 6
+                        continue
+                    }
+                    // Drop stray invalid backslash escapes like `\_` or `\'` emitted by compact LLMs.
+                    sb.append(next)
+                    i += 2
+                    continue
+                }
+                i++
+                continue
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
+    }
+
     fun preprocessStructuralRepair(rawText: String, allowEofBraceClosure: Boolean = false): String {
         val withoutThink = thinkBlockRegex.replace(rawText, "").trim()
-        var repaired = trailingCommaRegex.replace(withoutThink, "$1")
+        var repaired = sanitizeInvalidJsonEscapes(withoutThink)
+        repaired = trailingCommaRegex.replace(repaired, "$1")
         repaired = spuriousExplanationColonRegex.replace(repaired, "$1: $2")
         repaired = spuriousExplanationBareRegex.replace(repaired) { m -> "${m.groupValues[1]}: ${m.groupValues[2].trim()}\"${m.groupValues[3]}" }
         if (allowEofBraceClosure &&

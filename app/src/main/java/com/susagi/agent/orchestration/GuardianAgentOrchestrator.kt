@@ -346,7 +346,7 @@ object AgenticVerificationEvaluator {
     private val scriptedMarkers = listOf("scripted", "test-double", "mock", "stub", "fake", "kotlin_unit_test")
 
     fun isFastOrFallbackCall(call: ToolCall): Boolean =
-        call.callId == "fast-0" || call.callId.startsWith("fallback-")
+        call.callId.startsWith("fast-") || call.callId.startsWith("fallback-")
 
     fun isScriptedOrControlledDouble(
         capability: ModelCapability,
@@ -864,6 +864,27 @@ class GuardianAgentOrchestrator(
         callsExecuted.add(fastScreenCall)
         recordToolResult(fastResult)
 
+        // When a UPI_PAYMENT observation lacks a `upi://` URI (e.g., PIN-harvest prose), run
+        // message-level screening as well so evidence isn't left solely as INSPECTION_LIMITATION.
+        if (observation.inputChannel == CanonicalInputType.UPI_PAYMENT &&
+            (!observation.rawContent.contains("upi://", ignoreCase = true) ||
+                fastResult.status == ToolResultStatus.INSPECTION_LIMITATION)
+        ) {
+            val fastMsgCall = ToolCall(
+                callId = "fast-msg-0",
+                toolId = "analyze_message",
+                arguments = mapOf("text" to observation.rawContent),
+                purpose = "Complementary message screen for prose UPI observation"
+            )
+            if (seenSignatures.add(fastMsgCall.canonicalSignature())) {
+                val msgStartMs = clockMs()
+                val msgRes = toolRegistry.execute(fastMsgCall, registeredEvidence.size)
+                cumulativeToolExecutionMs += (clockMs() - msgStartMs).coerceAtLeast(0L)
+                callsExecuted.add(fastMsgCall)
+                recordToolResult(msgRes)
+            }
+        }
+
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
         val discoveredVpasInitial = extractUniqueVpas(observation)
         val bareDomainsInitial = Regex("""\b[a-z0-9._-]+\.(?:com|in|org|net|top|xyz|info|click|link)\b""", RegexOption.IGNORE_CASE)
@@ -1238,7 +1259,13 @@ class GuardianAgentOrchestrator(
                                     it.status == DestinationCoverageStatus.DOMAIN_ONLY_ANALYZED
                             }
                             .map { it.rawUrl }
-                        if (modelClient.capability.originClassification == ModelOriginClassification.REMOTE_REFERENCE &&
+                        val supportsReflectionDeferral = modelClient.capability.originClassification in setOf(
+                            ModelOriginClassification.REMOTE_REFERENCE,
+                            ModelOriginClassification.NATIVE_RUNTIME_VERIFIED,
+                            ModelOriginClassification.FINE_TUNED_VALIDATED,
+                            ModelOriginClassification.FINE_TUNED_EXPERIMENTAL
+                        )
+                        if (supportsReflectionDeferral &&
                             uninspectedHttpUrls.isNotEmpty() &&
                             reflectionRetries < config.maxReflectionCorrections &&
                             iteration < config.maxIterations

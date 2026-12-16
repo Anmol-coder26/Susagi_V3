@@ -10,8 +10,8 @@ object CredentialIntent {
 
     private val boundary = Regex("""[.!?;।\n]+|\b(?:instead|however|but|lekin)\b""")
     private val credential = Regex("""\b(?:otp|cvv|upi pin|atm pin|verification code|authentication code|one.time password|six.digit code|bank credentials|digits from (?:the|your) bank (?:message|sms|text))\b|ओटीपी|यूपीआई पिन|एटीएम पिन""")
-    private val directHumanDisclosure = Regex("""\b(?:read (?:me |us )?back|read out|read\b[^.!?;\n]{1,80}\b(?:aloud|out loud)|dictate|send (?:me|us)|send\b[^.!?\n]{1,60}\bto (?:me|us)|tell (?:me|us)|tell\b[^.!?\n]{1,60}\bto (?:me|us)|give (?:me|us)|forward|share|batao|bhejo|batana|bataye)\b|बताओ|भेजो|बताएं|बताइए""")
-    private val verifyOrEnterAction = Regex("""\b(?:verify|confirm|provide|enter|submit|type|needed)\b|दर्ज""")
+    private val directHumanDisclosure = Regex("""\b(?:read (?:me |us )?back|read out|read\b[^.!?;\n]{1,80}\b(?:aloud|out loud)|dictate|send(?:ing)? (?:me|us)|send(?:ing)?\b[^.!?\n]{1,60}\bto (?:me|us)|tell(?:ing)? (?:me|us)|tell(?:ing)?\b[^.!?\n]{1,60}\bto (?:me|us)|giv(?:e|ing) (?:me|us)|forward(?:ing)?|shar(?:e|ing)|batao|bhejo|batana|bataye)\b|बताओ|भेजो|बताएं|बताइए""")
+    private val verifyOrEnterAction = Regex("""\b(?:verif(?:y|ying)|confirm(?:ing)?|provid(?:e|ing)|enter(?:ing)?|submit(?:ting)?|typ(?:e|ing)|needed)\b|दर्ज""")
     private val verifiedSelfAppFrame = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
     private val externalLure = Regex("""https?://|www\.|\blink\b|\bform\b|\bwhatsapp\b|\bcaller\b|\bagent\b|\bofficer\b|\bfreeze\b|\bblock\b|\bunauthorized\b|\bstop (?:the |this )?transaction\b""")
     private val caution = Regex("""\b(?:never|do not|don't|must not|mat|nahi)\b|मत|नहीं|(?:^|(?<=[\s।,;!?]))न(?=\s)""")

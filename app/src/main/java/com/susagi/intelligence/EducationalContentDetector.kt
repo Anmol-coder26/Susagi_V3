@@ -41,7 +41,7 @@ object EducationalContentDetector {
     private val quotedScamPatterns = listOf(
         Regex("""(?i)\b(?:scammers? (?:say|claim|ask|write|use|told me)|example(?: of)?(?: a)? scam|user reported|received a message|reported that)\s*:?\s*["'“][^"'”\n]+["'”]"""),
         Regex("""(?i)\b(?:if (?:someone|a caller|an unknown person) (?:calls|asks|demands))\b"""),
-        Regex("""(?i)\b(?:never|do not|don't|must not)\s+(?:give|share|send|transfer|verify|confirm|provide|enter)(?:\s+(?:or|and)\s+(?:give|share|send|transfer|verify|confirm|provide|enter))*\b""")
+        Regex("""(?i)\b(?:never|do not|don't|must not|will never)\s+(?:ask(?:\s+you\s+to|\s+for)?|demand|request|collect|give|share|send|transfer|verify|confirm|provide|enter|download|install)(?:\s+(?:or|and)\s+(?:ask(?:\s+for)?|demand|request|collect|give|share|send|transfer|verify|confirm|provide|enter|download|install))*\b""")
     )
 
     private val externalUriWithCallToAction = Regex(

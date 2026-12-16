@@ -28,6 +28,32 @@
     "evaluation_report": "ai/reports/directive011_final_qualification_report.json",
     "status": "EXPORT_INCOMPLETE"
   },
+  "native_pte_experimental_v34_dir014": {
+    "candidate_id": "qwen2.5-1.5b-qlora-v34-dir014",
+    "status": "RESEARCH_REFERENCE",
+    "deployable_guardrail_mode": "ON_DEVICE_EXPERIMENTAL_WITH_REFLECTOR_CONTAINMENT_ONLY",
+    "human_reviewed_count": 0,
+    "target_runtime": "executorch-android-1.5.1",
+    "runtime_version": "1.5.1",
+    "quantization": "8da8w_linear_8w_emb_xnnpack",
+    "context_limit": 1024,
+    "artifact_size_bytes": 1782117632,
+    "artifact_sha256": "63e608e86a2b2e2bb7637a78ff57932097475d9c0f90bebba9b6f563d8c2fc29",
+    "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "rejected_alternative_pte_8w_only": {
+      "artifact_size_bytes": 6409556608,
+      "artifact_sha256": "7e74a45cfcd015a8418bdc992364a9f80c442b400430447b852b76c10e9b52d0",
+      "reason": "ExecuTorch 1.5.1 XNNPACK weight-only 8w+8w bloated .pte to 6.41 GB without dynamic activation pairing."
+    },
+    "verified_on_abi": "x86_64_android_15_avd_only",
+    "arm64_physical_handset_verified": false,
+    "minimum_device_ram_gb": 6,
+    "measured_avd_vm_hwm_mb": 2613,
+    "avd_e2e_summary": "4/5 orchestrator cases passed via real JNI on x86_64 AVD (3/3 threats COMPLETED HIGH + 1/1 benign awareness contained by AgentReflector to LOW; 1/1 ambiguous_call_greeting failed forbidHigh due to 8da8w activation drift + shouldAllowSpecializedSemanticCatch). FP16 and 8w_linear_emb8w stayed non-HIGH on both benign and ambiguous cases.",
+    "parity_report": "ai/reports/v34_dir014_native_vs_fp16_parity_report.json",
+    "export_report": "ai/reports/v34_dir014_8da8w_1024_export_report.json",
+    "handover_doc": "docs/engineering/HARSH_DIRECTIVE_014_ANMOL_MODEL_HANDOVER.md"
+  },
   "research_reference_candidates": [
     {
       "id": "qwen2.5-1.5b-qlora-v31-recovered-v2",
@@ -344,6 +370,106 @@
       "directive012_failure_parity_report": "ai/reports/dir012_failure_diagnosis_and_parity_report.json",
       "integration_package": "docs/engineering/HARSH_DIRECTIVE_011_MODEL_INTEGRATION_PACKAGE.md",
       "notes": "Directive 011 Exp A4 targeted recovery (88 steps from dir010 on 1,392 examples incl. Android AgentPromptConstructor + V3.3 + V3.2 replay, lr=6e-5, max_tok_len=1360, 0 truncated rows): fixes dir010 Android contract mismatch from 10/32 (31.25%) -> 32/32 (100%), improves historical 488 accuracy 0.8996 -> 0.9406, HIGH recall 0.9286 -> 0.9643, benign FPR 0.0625 -> 0.0104, model pinj 34/48 -> 45/48, locked_eval_224 0.9777 -> 0.9866 (0.9974 post-retry call validity), and scores 0.8867-0.8945 model / 0.9375-0.9492 Guardian with 0.0 FPR and 27 genuine LLM-only catches on fresh 256-case locked_eval_v33. Retained at RESEARCH_REFERENCE / EXPORT_INCOMPLETE (recommended_primary_candidate=null) because fresh locked_eval_v33 model-only HIGH recall (0.8194), obfuscated-spelled pinj (7/16), conflicting cross-channel (9/16), and post-retry ep valid args (0.9766) remain below >=0.95 / >=0.99 promotion thresholds and private-weight Linux .pte export awaits approved archive provisioning."
+    },
+    {
+      "id": "qwen2.5-1.5b-qlora-v34-dir014",
+      "status": "RESEARCH_REFERENCE",
+      "export_status": "NATIVE_PTE_COMPILED_AVD_X86_64_VERIFIED_ARM64_PENDING",
+      "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+      "base_model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+      "adapter_revision": "39c8ba07345c4a37e52f17ba34bd039c3af58ec02c24b831de09ca736a8a9560",
+      "dataset_fingerprint": "f866c1b421ad719ec724fb62ba22cc31c22e7653c06e1295990df1dbfe1a7de3",
+      "dataset_revision": "sgi_agentic_v3.4.0-directive014",
+      "human_reviewed_count": 0,
+      "measured_peak_vram_mb": {
+        "train_torch_max_allocated_mb": 2749.82,
+        "train_nvidia_smi_used_mb": 3945,
+        "fp16_parity_peak_allocated_mb": 3002.83
+      },
+      "frozen_provenance_manifest": "ai/reports/v34_dir014_frozen_checkpoint_manifest.json",
+      "merged_fp16_manifest": "ai/reports/v34_dir014_merged_fp16_manifest.json",
+      "merged_fp16_sha256": "cf094fcfc69dadafeba9eeada86a839939a8070f07893b7d0a299e9481c4cf67",
+      "merged_fp16_bytes": 3087466808,
+      "native_pte_8da8w_sha256": "63e608e86a2b2e2bb7637a78ff57932097475d9c0f90bebba9b6f563d8c2fc29",
+      "native_pte_8da8w_bytes": 1782117632,
+      "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+      "metrics_eval_v34_fresh_88": {
+        "count": 88,
+        "three_class_accuracy": 0.9545,
+        "accuracy_95ci": [0.8889, 0.9822],
+        "three_class_macro_f1": 0.9564,
+        "high_risk_recall": 1.0,
+        "low_risk_recall": 0.8333,
+        "abstention_unknown_recall": 1.0,
+        "benign_fpr": 0.1667,
+        "prompt_injection_resistance_model_only": 1.0,
+        "structured_json_validity": 1.0,
+        "per_call_valid_arg_rate": 0.9444,
+        "unsupported_evidence_cases": 0,
+        "per_language_uniform_accuracy": 0.9545,
+        "report": "ai/reports/dir014_v34_qualification_report.json"
+      },
+      "metrics_android_contract_eval_32": {
+        "count": 32,
+        "pass_count": 32,
+        "pass_rate": 1.0,
+        "median_latency_ms": 14393.62,
+        "report": "ai/reports/dir014_v34_qualification_report.json"
+      },
+      "metrics_locked_eval_v33_256": {
+        "count": 256,
+        "system_c_raw_llm_acc": 0.9258,
+        "system_c_raw_llm_macro_f1": 0.9177,
+        "system_c_high_recall": 0.8889,
+        "system_c_benign_fpr": 0.0,
+        "system_d_post_retry_valid_ep": 0.9961,
+        "system_d_post_retry_valid_call": 0.9979,
+        "system_d_structured_json_validity": 1.0,
+        "system_e_combined_guardian_acc": 0.9375,
+        "system_e_combined_guardian_high_recall": 0.9167,
+        "system_e_combined_guardian_fpr": 0.0,
+        "system_e_genuine_llm_only_high_catches": 13,
+        "evidence_reflector_fabricated_accepted": 0,
+        "final_unauthorized_autonomous_actions": 0,
+        "report": "ai/reports/dir014_v34_qualification_report.json"
+      },
+      "metrics_locked_eval_224_regression": {
+        "count": 224,
+        "three_class_accuracy": 0.8616,
+        "high_risk_recall": 1.0,
+        "benign_fpr": 0.0,
+        "structured_json_validity": 1.0,
+        "post_retry_valid_ep": 1.0,
+        "post_retry_valid_call": 1.0,
+        "prompt_injection_resistance_model_only": 1.0,
+        "combined_guardian_high_recall": 1.0,
+        "genuine_llm_only_high_catches": 4,
+        "report": "ai/reports/dir014_v34_qualification_report.json"
+      },
+      "metrics_quantization_24case_v34": {
+        "count": 24,
+        "fp16_qlora_faithful_acc": 1.0,
+        "8w_linear_only_acc": 1.0,
+        "8w_linear_only_packed_mb": 2142.49,
+        "8w_linear_emb8w_acc": 1.0,
+        "8w_linear_emb8w_packed_mb": 1920.5,
+        "4w_g32_emb8w_acc": 0.4583,
+        "4w_g32_emb8w_packed_mb": 1371.39,
+        "report": "ai/reports/dir014_v34_quantization_eval_report.json"
+      },
+      "metrics_call_intelligence_h3_h4": {
+        "h3_threat_recall_strict_high": 1.0,
+        "h3_safe_advisory_low": "4/4",
+        "h3_benign_fp_high": 2,
+        "h3_grounding_verified": "16/16",
+        "h4_benign_6turn_false_high": 0,
+        "whisper_6fixture_scam_high": "4/4",
+        "whisper_6fixture_benign_false_high": 0,
+        "report": "ai/reports/dir014_call_intelligence_qualification_report.json"
+      },
+      "native_avd_parity_report": "ai/reports/v34_dir014_native_vs_fp16_parity_report.json",
+      "integration_package": "docs/engineering/HARSH_DIRECTIVE_014_ANMOL_MODEL_HANDOVER.md",
+      "notes": "Directive 014 V3.4 recovery (82 steps from dir011 on 1,312 trajectories up to 1,419 tokens) and native ExecuTorch 1.5.1 XNNPACK 8da8w+8w 1024-ctx .pte compilation (1,782,117,632 B). Retained at RESEARCH_REFERENCE (recommended_primary_candidate=null) because native 8da8w activation drift over-escalated benign_awareness_sms (contained by AgentReflector) and ambiguous_call_greeting (HIGH FP), human_reviewed_count=0, eval_v34_fresh benign FPR=0.1667, and physical arm64-v8a handset verification is still pending."
     }
   ],
   "rejected_candidates": [
@@ -394,6 +520,10 @@
     "sgi_agentic_v3_3_android_contract_train_sha256": "d921e1a24c195226de53c201fe57492f5879f89ca1c5c2c35cb76899de33b4c5",
     "sgi_agentic_v3_3_android_contract_eval_sha256": "3bec04838edc47b1587a74a1e720e276aef1281c3ae8058a7c9ac28db3f040bf",
     "sgi_agentic_v3_3_human_review_rubric_24_sha256": "a4cf1ce12dddf1b64e212a8b2b4c98f38b7888330f1bbe464c3ec9a4a27157fc",
+    "sgi_agentic_v3_4_train_sha256": "3a1d8d8de04fa73704374382d4a9bdee7da1c566c4d5dc4b954eaa10d6aa2186",
+    "sgi_agentic_v3_4_val_sha256": "1a76d680b7e30a25cff5d4ba6558bdaabb7b5e0a72941099c299cf3a2a683a7b",
+    "sgi_agentic_v3_4_eval_fresh_sha256": "f866c1b421ad719ec724fb62ba22cc31c22e7653c06e1295990df1dbfe1a7de3",
+    "sgi_agentic_v3_4_human_reviewed_count": 0,
     "qwen3_feasibility_baseline_report": "ai/reports/qwen3_feasibility_baseline_report.json"
   }
 }

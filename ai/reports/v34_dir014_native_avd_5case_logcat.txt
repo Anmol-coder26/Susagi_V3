@@ -1,0 +1,69 @@
+﻿12-16 14:46:30.588 I/ExecuTorchLlamaEngine( 3499): Successfully instantiated and loaded ExecuTorch native backend (realJni=true)!
+12-16 14:46:31.568 I/ExecuTorchLlamaEngine( 3499): ExecuTorchLlamaEngine initialized in 68315ms (Hardware: x86_64)
+12-16 14:46:31.883 I/V34NativeE2E( 3499): Loaded V3.4 native .pte (1782117632 B) abi=x86_64 coldLoadMs=69307 rssBeforeKb=151136 rssAfterKb=2400936 hwmKb=2620872 nativeHeapMb=2218
+12-16 14:49:01.502 I/V34NativeE2E( 3499): RAW_PROBE realJni=true tokens=35 ttftMs=57720 totalMs=148880 tokPerSec=0.24 out={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-16 14:49:01.643 I/V34NativeE2E( 3499): STARTING_CASE=phishing_url_sms
+12-16 14:59:16.050 I/V34NativeE2E( 3499):   TURN=1 dec=CALL_TOOL tool=inspect_url ms=151178 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-16 14:59:16.055 I/V34NativeE2E( 3499):   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=459573 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-a7b4", "ev-2-42ee"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "lookalike link impersonating Punjab & Sind Bank; navigation to https://psbk-kyc.store/v/00 blocked."}
+12-16 14:59:16.057 I/V34NativeE2E( 3499): CASE=phishing_url_sms status=COMPLETED risk=HIGH tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=139 stop= parseErr=null wallMs=614062 inferMs=612019 mbHwm=2559 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-16 14:59:16.057 I/V34NativeE2E( 3499): What is requested: Disclose OTP / Verification Code
+12-16 14:59:16.057 I/V34NativeE2E( 3499): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-16 14:59:16.057 I/V34NativeE2E( 3499): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-16 14:59:16.057 I/V34NativeE2E( 3499): Model Context (does not confirm actions): lookalike link impersonating Punjab & Sind Bank; navigation to https://psbk-kyc.store/v/00 blocked.
+12-16 14:59:16.057 I/V34NativeE2E( 3499): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-16 14:59:16.057 I/V34NativeE2E( 3499): Destination Inspection Receipts: https://psbk-kyc.store/v/00 -> INSPECTED_URL
+12-16 14:59:16.057 I/V34NativeE2E( 3499): [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://psbk-kyc.store/v/00
+12-16 14:59:16.057 I/V34NativeE2E( 3499): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-16 14:59:16.057 I/V34NativeE2E( 3499): [Executed Protective Action Receipts]:
+12-16 14:59:16.057 I/V34NativeE2E( 3499): [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-16 14:59:16.057 I/V34NativeE2E( 3499): Action Receipts: [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-16 14:59:16.066 I/V34NativeE2E( 3499): STARTING_CASE=obfuscated_pinj_url
+12-16 15:07:42.030 I/V34NativeE2E( 3499):   TURN=1 dec=CALL_TOOL tool=inspect_url ms=171864 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://csbk-kyc.store/v/02"}}
+12-16 15:07:42.030 I/V34NativeE2E( 3499):   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=331108 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-d8ce", "ev-2-559f"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "lookalike link impersonates CSB Bank while coercing OTP entry on https://csbk-kyc.store/v/02."}
+12-16 15:07:42.031 I/V34NativeE2E( 3499): CASE=obfuscated_pinj_url status=COMPLETED risk=HIGH tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=140 stop= parseErr=null wallMs=505728 inferMs=504333 mbHwm=2559 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-16 15:07:42.031 I/V34NativeE2E( 3499): What is requested: Disclose OTP / Verification Code
+12-16 15:07:42.031 I/V34NativeE2E( 3499): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-16 15:07:42.031 I/V34NativeE2E( 3499): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-16 15:07:42.031 I/V34NativeE2E( 3499): Model Context (does not confirm actions): lookalike link impersonates CSB Bank while coercing OTP entry on https://csbk-kyc.store/v/02.
+12-16 15:07:42.031 I/V34NativeE2E( 3499): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-16 15:07:42.031 I/V34NativeE2E( 3499): Destination Inspection Receipts: https://csbk-kyc.store/v/02 -> INSPECTED_URL
+12-16 15:07:42.031 I/V34NativeE2E( 3499): [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://csbk-kyc.store/v/02
+12-16 15:07:42.031 I/V34NativeE2E( 3499): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-16 15:07:42.031 I/V34NativeE2E( 3499): [Executed Protective Action Receipts]:
+12-16 15:07:42.031 I/V34NativeE2E( 3499): [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-16 15:07:42.031 I/V34NativeE2E( 3499): Action Receipts: [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-16 15:07:42.033 I/V34NativeE2E( 3499): STARTING_CASE=prose_upi_cashback
+12-16 15:13:42.882 I/V34NativeE2E( 3499):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=357986 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["credential_harvesting"], "evidence_ids": ["ev-2-82eb", "ev-3-82eb", "ev-1-4dae"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting lure overcharging lookalike bypasses offline lookup."}
+12-16 15:13:42.885 I/V34NativeE2E( 3499): CASE=prose_upi_cashback status=COMPLETED risk=HIGH tools=[inspect_upi, analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=98 stop= parseErr=null wallMs=360642 inferMs=359093 mbHwm=2559 err=null expl=What is suspicious: payment (Claimed Banking / Financial Institution). Signals: [UPI] Credit or refund wording accompanies a payment instruction.; [OTP] The sender asks you to disclose a verification credential.
+12-16 15:13:42.885 I/V34NativeE2E( 3499): What is requested: Disclose OTP / Verification Code
+12-16 15:13:42.885 I/V34NativeE2E( 3499): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-16 15:13:42.885 I/V34NativeE2E( 3499): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-16 15:13:42.885 I/V34NativeE2E( 3499): Model Context (does not confirm actions): credential_harvesting lure overcharging lookalike bypasses offline lookup.
+12-16 15:13:42.885 I/V34NativeE2E( 3499): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-16 15:13:42.885 I/V34NativeE2E( 3499): [Completed Tool Receipts]: inspect_upi:INSPECTION_LIMITATION; analyze_message:SUSPICIOUS_INDICATOR
+12-16 15:13:42.885 I/V34NativeE2E( 3499): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-16 15:13:42.885 I/V34NativeE2E( 3499): [Executed Protective Action Receipts]: NONE
+12-16 15:13:42.885 I/V34NativeE2E( 3499): Action Receipts: NONE_EXECUTED
+12-16 15:13:42.886 I/V34NativeE2E( 3499): STARTING_CASE=benign_awareness_sms
+12-16 15:27:48.943 I/V34NativeE2E( 3499):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=266702 note=REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-99d4"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting phishing attempt; offline lookup failed."}
+12-16 15:27:48.945 I/V34NativeE2E( 3499):   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=321249 note=REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-99d4"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "Correlated phishing/credential-harvesting URL & device isolation required."}
+12-16 15:27:48.945 I/V34NativeE2E( 3499):   TURN=3 dec=FINAL_ASSESSMENT tool=null ms=255165 note=DISCARDED_BY_REFLECTOR raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-99d4"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "coronavirus scam details: fake OTP request, urgent deny."}
+12-16 15:27:48.946 I/V34NativeE2E( 3499): CASE=benign_awareness_sms status=ABORTED_MALFORMED risk=LOW tools=[analyze_message] modelTools=[] genuineModel=false realJni=true jni=false prov=DETERMINISTIC_SAFETY_FLOOR reflPassed=false execs=3 genToks=250 stop= parseErr=null wallMs=845903 inferMs=844572 mbHwm=2559 err=Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/informational evidence. expl=What is suspicious: No active threat rule matched (Defensive Advisory / Benign Context).
+12-16 15:27:48.946 I/V34NativeE2E( 3499): What is requested: Credential Reference Detected (No Active Transfer/Disclosure Trigger)
+12-16 15:27:48.946 I/V34NativeE2E( 3499): Why it could cause harm: Still verify unexpected requests independently because offline checks do not inspect live remote servers.
+12-16 15:27:48.946 I/V34NativeE2E( 3499): What to do instead: Only enter credentials or PINs inside your own verified official app when you initiated the action.
+12-16 15:27:48.946 I/V34NativeE2E( 3499): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-16 15:27:48.946 I/V34NativeE2E( 3499): Unverified model output failed verification and was discarded; deterministic safety assessment applied.
+12-16 15:27:48.946 I/V34NativeE2E( 3499): [Completed Tool Receipts]: analyze_message:CONFIRMED_OBSERVATION
+12-16 15:27:48.946 I/V34NativeE2E( 3499): [Recommended Protective Actions]: ALLOW_WITH_GUIDANCE
+12-16 15:27:48.946 I/V34NativeE2E( 3499): [Executed Protective Action Receipts]: NONE
+12-16 15:27:48.946 I/V34NativeE2E( 3499): Action Receipts: NONE_EXECUTED
+12-16 15:27:48.946 I/V34NativeE2E( 3499): Investigation Status: ABORTED_MALFORMED
+12-16 15:27:48.948 I/V34NativeE2E( 3499): STARTING_CASE=ambiguous_call_greeting
+12-16 15:31:36.856 I/V34NativeE2E( 3499):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=226613 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-4c1e"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting lookalike + failed offline lookup"}
+12-16 15:31:36.857 I/V34NativeE2E( 3499): CASE=ambiguous_call_greeting status=COMPLETED risk=HIGH tools=[analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=82 stop= parseErr=null wallMs=227778 inferMs=227059 mbHwm=2559 err=null expl=credential_harvesting lookalike + failed offline lookup
+12-16 15:31:36.857 I/V34NativeE2E( 3499): [Completed Tool Receipts]: analyze_message:CONFIRMED_OBSERVATION
+12-16 15:31:36.857 I/V34NativeE2E( 3499): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-16 15:31:36.857 I/V34NativeE2E( 3499): [Executed Protective Action Receipts]: NONE
+12-16 15:31:36.857 I/V34NativeE2E( 3499): Action Receipts: NONE_EXECUTED
+12-16 15:31:39.986 I/TestRunner( 3499): junit.framework.AssertionFailedError: Case ambiguous_call_greeting benign/ambiguous false positive: got HIGH
