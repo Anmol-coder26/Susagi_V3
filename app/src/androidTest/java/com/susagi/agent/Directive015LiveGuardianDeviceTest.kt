@@ -401,7 +401,7 @@ class Directive015LiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("remotePcmFramesRx", stA.remotePcmFramesRx)
                 put("mediaVerified", stA.mediaVerified)
                 put("sttPartialCount", stA.sttPartialCount)
-                put("audioToFirstPartialMs", firstPartialAtMs?.minus(audioStartMsA) ?: -1L)
+                put("audioToFirstPartialMs", stA.firstPartialLatencyMs ?: (firstPartialAtMs?.minus(audioStartMsA) ?: -1L))
                 put("audioToFinalTranscriptMs", stA.audioToTranscriptLatencyMs ?: -1L)
                 put("firstDeterministicWarningMs", stA.firstWarningLatencyMs ?: -1L)
                 put("sgiAssessmentLatencyMs", stA.sgiAssessmentLatencyMs ?: -1L)

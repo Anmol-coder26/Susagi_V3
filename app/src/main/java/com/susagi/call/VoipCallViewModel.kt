@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,6 +69,7 @@ data class VoipUiState(
     val immediateDeterministicWarning: String? = null,
     val firstWarningLatencyMs: Long? = null,
     val sgiAssessmentLatencyMs: Long? = null,
+    val firstPartialLatencyMs: Long? = null,
     val audioToTranscriptLatencyMs: Long? = null,
     val sgiActionReceipt: String? = null,
     val isMediaPaused: Boolean = false,
@@ -151,6 +153,11 @@ class VoipCallViewModel @JvmOverloads constructor(
     @Volatile private var devRelayChannelName: String = ""
     @Volatile private var devRelayRemoteSubscribed: Boolean = true
     private val partialLinesBySpeaker = java.util.concurrent.ConcurrentHashMap<Speaker, TranscriptLine>()
+    private val protectiveActionExecutor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "susagi-protective-ctrl").apply { priority = Thread.MAX_PRIORITY }
+    }
+    private val protectiveActionDispatcher: kotlinx.coroutines.ExecutorCoroutineDispatcher =
+        protectiveActionExecutor.asCoroutineDispatcher()
 
     fun setPeerInfo(number: String) {
         if (number.isNotBlank()) {
@@ -616,7 +623,17 @@ class VoipCallViewModel @JvmOverloads constructor(
                     rebuildTranscriptUi()
                 } else if (line.text.isNotBlank()) {
                     partialLinesBySpeaker[line.speaker] = line
-                    _uiState.update { it.copy(sttPartialCount = it.sttPartialCount + 1) }
+                    val partialElapsed = if (_uiState.value.firstPartialLatencyMs == null && callAudioStartMs > 0L) {
+                        (line.timestampMs - callAudioStartMs).coerceAtLeast(0L)
+                    } else {
+                        null
+                    }
+                    _uiState.update { cur ->
+                        cur.copy(
+                            sttPartialCount = cur.sttPartialCount + 1,
+                            firstPartialLatencyMs = cur.firstPartialLatencyMs ?: partialElapsed
+                        )
+                    }
                     rebuildTranscriptUi()
                 }
             }
@@ -871,7 +888,7 @@ class VoipCallViewModel @JvmOverloads constructor(
     fun notifyDevRelayEndBestEffort() {
         val client = devRelayClient ?: return
         val ch = devRelayChannelName.ifBlank { return }
-        vmScope.launch(Dispatchers.IO) {
+        vmScope.launch(protectiveActionDispatcher) {
             runCatching { client.sendAction(ch, "end") }
         }
     }
@@ -931,7 +948,7 @@ class VoipCallViewModel @JvmOverloads constructor(
             )
             return
         }
-        vmScope.launch(Dispatchers.IO) {
+        vmScope.launch(protectiveActionDispatcher) {
             val nowMs = System.currentTimeMillis()
             val expMs = nowMs + 60_000L
             val idempKey = "$sess:${actionType.name}:$nowMs"
@@ -1462,7 +1479,7 @@ class VoipCallViewModel @JvmOverloads constructor(
         scamType: String,
         transcriptSummary: String
     ) {
-        vmScope.launch(Dispatchers.IO) {
+        vmScope.launch(protectiveActionDispatcher) {
             val app = getApplication<Application>()
             val effectiveCaller = callerNumber.ifBlank { _uiState.value.channelName.ifBlank { "VoIP Caller" } }
             val backendUrl = resolveBackendBaseUrl()
@@ -1566,6 +1583,7 @@ class VoipCallViewModel @JvmOverloads constructor(
     override fun onCleared() {
         super.onCleared()
         if (_uiState.value.isCallActive) manager.endCall()
+        runCatching { protectiveActionDispatcher.close() }
         if (customDispatcher != null) vmScope.cancel()
     }
 }

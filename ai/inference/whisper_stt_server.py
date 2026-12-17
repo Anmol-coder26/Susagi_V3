@@ -152,8 +152,8 @@ def build_app(
         active_segment_id = f"{conn_id}-SEG-1"
         segment_counter = 1
         min_speech_bytes = 16000 * 2 * 1 // 2  # 0.5s active speech before trailing-silence split
-        partial_min_speech_bytes = int(16000 * 2 * 1.2)  # emit first rolling partial at ~1.2s of active speech
-        partial_stride_bytes = int(16000 * 2 * 2.2)  # re-emit updated partial every ~2.2s while talking
+        partial_min_speech_bytes = int(16000 * 2 * 0.6)  # emit first rolling partial at ~0.6s of active speech
+        partial_stride_bytes = int(16000 * 2 * 1.2)  # re-emit updated partial every ~1.2s while talking
         silence_trigger_bytes = int(16000 * 2 * 0.55)  # 0.55s trailing silence finalizes turn
         max_buffer_bytes = 16000 * 2 * 12  # 12s max rolling window cap so long monologues emit finals steadily
         vad_rms_threshold = 220.0
@@ -410,6 +410,10 @@ def main() -> int:
         cpu_threads=args.cpu_threads,
     )
     load_s = round(time.perf_counter() - t0, 2)
+    try:
+        _transcribe_sync(model, args.model_size, np.zeros(16000, dtype="<i2").tobytes(), "en", beam_size=1)
+    except Exception:
+        pass
 
     telemetry_path = Path(args.telemetry_out) if args.telemetry_out else None
     telemetry = WhisperTelemetry(telemetry_path, args.model_size, args.compute_type)

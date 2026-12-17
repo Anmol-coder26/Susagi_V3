@@ -834,6 +834,9 @@ class ExecuTorchLlamaEngine(
                     "LOCAL_EXECUTORCH_OFFLINE_EXECUTION starting generate model=${activeCap?.modelId ?: "unknown"} " +
                         "seqLen=$effectiveSeqLen realJni=${module.isRealHardwareJni} bearerRequired=false"
                 )
+                val prevThreadPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                try {
                 module.generate(prompt, effectiveSeqLen, object : org.pytorch.executorch.extension.llm.LlmCallback {
                     override fun onResult(token: String) {
                         if (earlyStopped) return
@@ -866,6 +869,11 @@ class ExecuTorchLlamaEngine(
                         nativeError = "ExecuTorch runtime error ($code): $error"
                     }
                 }, false)
+                } finally {
+                    if (prevThreadPriority != null) {
+                        runCatching { android.os.Process.setThreadPriority(prevThreadPriority) }
+                    }
+                }
 
                 val totalLatency = System.currentTimeMillis() - start
                 val completedAtMs = System.currentTimeMillis()

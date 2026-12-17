@@ -44,6 +44,12 @@ class DevRelayAudioClient(
         .readTimeout(0, TimeUnit.SECONDS)
         .build()
 
+    private val actionHttp = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
+
     @Volatile
     private var webSocket: WebSocket? = null
 
@@ -146,7 +152,7 @@ class DevRelayAudioClient(
 
     private fun executeJson(req: Request): JSONObject? {
         return try {
-            http.newCall(req).execute().use { resp ->
+            actionHttp.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (resp.isSuccessful && raw.isNotBlank()) JSONObject(raw) else null
             }
