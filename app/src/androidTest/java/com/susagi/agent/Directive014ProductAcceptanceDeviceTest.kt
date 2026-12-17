@@ -407,9 +407,10 @@ class Directive014ProductAcceptanceDeviceTest : InstrumentationTestCase() {
             captureScreenshot(ctx, "01_d014_dev_relay_call_ui.png")
 
             voipAct!!.viewModel.authorizeSgiProtectiveAction(CommunicationActionType.PAUSE_CALL)
-            val receiptDeadline = System.currentTimeMillis() + 10_000L
+            val receiptDeadline = System.currentTimeMillis() + 45_000L
             while (System.currentTimeMillis() < receiptDeadline) {
-                if (voipAct!!.viewModel.uiState.value.sgiActionReceipt?.contains("PAUSE_CALL") == true) break
+                val r = voipAct!!.viewModel.uiState.value.sgiActionReceipt
+                if (r?.contains("PAUSE_CALL") == true && r.contains(DEV_PROVIDER_LABEL)) break
                 delay(150)
             }
             val receipt = voipAct!!.viewModel.uiState.value.sgiActionReceipt.orEmpty()
