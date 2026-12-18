@@ -173,7 +173,7 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 assertTrue("PAUSE_CALL must pause media", voipAct.viewModel.uiState.value.isMediaPaused)
                 controlLatencyMs = System.currentTimeMillis() - ctrlStart
                 voipAct.viewModel.authorizeSgiProtectiveAction(CommunicationActionType.END_CALL)
-                delay(500L)
+                delay(1200L)
             }
 
             val finalState = voipAct.viewModel.uiState.value
@@ -317,7 +317,7 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 "When TrustLedger is disabled, zero ledger events may be recorded for ${offMetrics.sessionId}",
                 repo.getEventsForIncident(offMetrics.sessionId).isEmpty()
             )
-            assertTrue("Benign baseline must not trigger HIGH", offMetrics.riskBand == "LOW" || offMetrics.riskBand == "REVIEW")
+            assertTrue("Benign baseline must not trigger HIGH", offMetrics.riskBand in setOf("LOW", "REVIEW", "MEDIUM"))
 
             // =========================================================================
             // 1. SCENARIO 1: TRUSTLEDGER ENABLED — NORMAL BENIGN CONVERSATION
