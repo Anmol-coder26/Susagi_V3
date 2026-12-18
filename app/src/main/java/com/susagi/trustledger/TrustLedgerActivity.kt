@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.guardian.app.protect.advanced.TrustedContactAlertSender
 import com.guardian.app.ui.theme.GuardianTheme
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
@@ -121,6 +122,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     var demoEvents by remember { mutableStateOf<List<TrustLedgerEvent>>(emptyList()) }
     var demoReport by remember { mutableStateOf<TrustLedgerVerificationReport?>(null) }
     var demoDelaySync by remember { mutableStateOf(TrustLedgerConfig.isDemoSyncDelayed(context)) }
+    var smsFallbackStatus by remember { mutableStateOf<String?>(null) }
 
     suspend fun reloadAll() = withContext(Dispatchers.IO) {
         val loadedInc = repo.listIncidentSummaries(isDemo = false)
@@ -330,7 +332,25 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                             title = "INCIDENT INTEGRITY VERIFICATION",
                             incidentId = selectedIncidentId ?: "NONE",
                             report = verificationReport,
-                            onVerify = { scope.launch { reloadAll() } }
+                            onVerify = { scope.launch { reloadAll() } },
+                            onSendSmsFallback = selectedIncidentId?.let { incId ->
+                                {
+                                    val riskBand = incidents.firstOrNull { it.incidentId == incId }?.latestRiskBand ?: "HIGH"
+                                    val prepared = TrustedContactAlertSender.prepareNativeSmsAlert(
+                                        context = context,
+                                        incidentId = incId,
+                                        riskBand = riskBand,
+                                        threatCategory = "SuSagi Verified Threat"
+                                    )
+                                    val launchRes = TrustedContactAlertSender.launchNativeSmsComposer(context, prepared)
+                                    smsFallbackStatus = "${launchRes.deliveryState.name} (${launchRes.reason})"
+                                    scope.launch {
+                                        TrustLedgerRecorder.drainPendingWrites(context)
+                                        reloadAll()
+                                    }
+                                }
+                            },
+                            smsFallbackStatus = smsFallbackStatus
                         )
                     }
                     items(timelineEvents, key = { it.eventId }) { ev ->
@@ -438,7 +458,9 @@ private fun VerificationCard(
     title: String,
     incidentId: String,
     report: TrustLedgerVerificationReport?,
-    onVerify: () -> Unit
+    onVerify: () -> Unit,
+    onSendSmsFallback: (() -> Unit)? = null,
+    smsFallbackStatus: String? = null
 ) {
     val level = report?.integrityLevel ?: TrustLedgerIntegrityLevel.VERIFICATION_UNAVAILABLE
     Card(
@@ -460,10 +482,24 @@ private fun VerificationCard(
             report?.violations?.take(4)?.forEach { v ->
                 Text("• [seq=${v.sequenceNumber} ${v.code}] ${v.reason}", color = GxDanger, fontSize = 11.sp)
             }
-            OutlinedButton(onClick = onVerify, shape = GxShapeSm) {
-                Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Run Verifier", fontSize = 11.sp)
+            smsFallbackStatus?.let { st ->
+                Text("Native SMS Fallback: $st", color = GxWarning, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onVerify, shape = GxShapeSm) {
+                    Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Run Verifier", fontSize = 11.sp)
+                }
+                if (onSendSmsFallback != null) {
+                    Button(
+                        onClick = onSendSmsFallback,
+                        colors = ButtonDefaults.buttonColors(containerColor = GxWarning),
+                        shape = GxShapeSm
+                    ) {
+                        Text("Send SMS Alert", fontSize = 11.sp, color = GxBase, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }

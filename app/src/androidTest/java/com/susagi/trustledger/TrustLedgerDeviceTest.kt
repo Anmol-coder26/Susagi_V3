@@ -88,6 +88,50 @@ class TrustLedgerDeviceTest : InstrumentationTestCase() {
         instrumentation.waitForIdleSync()
         instrumentation.runOnMainSync { if (act?.isFinishing == false) act?.finish() }
 
+        // 6. Native SMS Composer Fallback enforces ALERT_PREPARED -> SMS_COMPOSER_OPENED -> DELIVERY_UNVERIFIED (never DELIVERED/CONFIRMED)
+        com.guardian.app.protect.advanced.TrustedContactManager.save(
+            ctx,
+            com.guardian.app.protect.advanced.TrustedContactManager.TrustedContact(
+                name = "Sister",
+                phone = "+919876543210",
+                enabled = true,
+                ownerOptIn = true,
+                consentStatus = com.guardian.app.protect.advanced.ConsentStatus.VERIFIED
+            )
+        )
+        val smsInc = "inc-native-sms-smoke"
+        val prepared = com.guardian.app.protect.advanced.TrustedContactAlertSender.prepareNativeSmsAlert(
+            context = ctx,
+            incidentId = smsInc,
+            riskBand = "HIGH",
+            threatCategory = "Phishing Link OTP 112233"
+        )
+        assertTrue(prepared.success)
+        assertFalse(prepared.messageBody.contains("112233"))
+        val smsIntent = com.guardian.app.protect.advanced.TrustedContactAlertSender.buildNativeSmsIntent(prepared)
+        assertEquals(Intent.ACTION_SENDTO, smsIntent.action)
+        assertEquals("smsto:%2B919876543210", smsIntent.dataString)
+        assertEquals(prepared.messageBody, smsIntent.getStringExtra("sms_body"))
+        var capturedIntentAction: String? = null
+        val launched = com.guardian.app.protect.advanced.TrustedContactAlertSender.launchNativeSmsComposer(
+            context = ctx,
+            prepared = prepared,
+            startActivityOverride = { intent ->
+                capturedIntentAction = intent.action
+                true
+            }
+        )
+        assertEquals(Intent.ACTION_SENDTO, capturedIntentAction)
+        assertTrue(launched.composerOpened)
+        assertEquals(com.guardian.app.protect.advanced.NativeSmsDeliveryState.DELIVERY_UNVERIFIED, launched.deliveryState)
+        TrustLedgerRecorder.drainPendingWrites(ctx)
+        val smsEvents = repo.getEventsForIncident(smsInc)
+        assertEquals(3, smsEvents.size)
+        assertTrue(smsEvents.any { it.summary.contains("ALERT_PREPARED") })
+        assertTrue(smsEvents.any { it.summary.contains("SMS_COMPOSER_OPENED") })
+        assertTrue(smsEvents.any { it.summary.contains("DELIVERY_UNVERIFIED") })
+        assertTrue(smsEvents.none { it.summary.contains("DELIVERY_CONFIRMED") })
+
         TrustLedgerConfig.resetForTests(ctx, enabled = false)
     }
 }

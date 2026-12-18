@@ -101,6 +101,7 @@ class VoipCallActivity : ComponentActivity() {
                     onStopSimulation = { viewModel.stopSimulation() },
                     onDismissSgiWarning = { viewModel.dismissSgiWarning() },
                     onAuthorizeSgiAction = { act -> viewModel.authorizeSgiProtectiveAction(act) },
+                    onOpenNativeSmsAlert = { viewModel.openNativeSmsAlertFallback() },
                     onEndCall = {
                         viewModel.notifyDevRelayEndBestEffort()
                         endVoipCall()

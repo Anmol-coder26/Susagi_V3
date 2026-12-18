@@ -1,6 +1,11 @@
 package com.guardian.app.protect.advanced
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.susagi.trustledger.TrustLedgerCanonicalizer
+import com.susagi.trustledger.TrustLedgerEventType
+import com.susagi.trustledger.TrustLedgerRecorder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,6 +32,32 @@ enum class DeliveryStatus {
     FAILED,
     UNKNOWN
 }
+
+enum class NativeSmsDeliveryState {
+    ALERT_PREPARED,
+    SMS_COMPOSER_OPENED,
+    DELIVERY_UNVERIFIED,
+    DELIVERY_CONFIRMED
+}
+
+data class PreparedNativeSmsAlert(
+    val success: Boolean,
+    val recipientPhone: String = "",
+    val contactName: String = "",
+    val incidentRef: String = "",
+    val riskBand: String = "HIGH",
+    val threatCategory: String = "",
+    val messageBody: String = "",
+    val deliveryState: NativeSmsDeliveryState = NativeSmsDeliveryState.ALERT_PREPARED,
+    val reason: String = ""
+)
+
+data class NativeSmsLaunchResult(
+    val composerOpened: Boolean,
+    val deliveryState: NativeSmsDeliveryState,
+    val preparedAlert: PreparedNativeSmsAlert,
+    val reason: String = ""
+)
 
 data class SmsDispatchRequest(
     val idempotencyKey: String,
@@ -462,6 +493,190 @@ object TrustedContactAlertSender {
                 )
             }
         }.getOrNull()
+    }
+
+    /**
+     * Prepare a user-authorized native SMS composer alert without requiring Twilio/MSG91
+     * or restricted SEND_SMS permissions. Never includes conversation transcripts, OTPs,
+     * passwords, or financial details. Records ALERT_PREPARED in TrustLedger.
+     */
+    fun prepareNativeSmsAlert(
+        context: Context,
+        incidentId: String,
+        riskBand: String = "HIGH",
+        threatCategory: String = "Suspicious Activity"
+    ): PreparedNativeSmsAlert {
+        val cleanIncId = TrustLedgerCanonicalizer.sanitizeFreeField(incidentId.ifBlank { "inc-manual" }, 64)
+        val cleanRisk = TrustLedgerCanonicalizer.normalizeRiskBand(riskBand)
+        val cleanCat = redactText(threatCategory.ifBlank { "Suspicious Activity" }).take(48)
+            .ifBlank { "Suspicious Activity" }
+
+        val contact = TrustedContactManager.load(context)
+            ?: return PreparedNativeSmsAlert(
+                success = false,
+                incidentRef = cleanIncId,
+                riskBand = cleanRisk,
+                threatCategory = cleanCat,
+                reason = "NO_TRUSTED_CONTACT_CONFIGURED"
+            )
+
+        if (!contact.enabled || !contact.ownerOptIn) {
+            return PreparedNativeSmsAlert(
+                success = false,
+                incidentRef = cleanIncId,
+                riskBand = cleanRisk,
+                threatCategory = cleanCat,
+                reason = "OWNER_OPT_IN_REQUIRED"
+            )
+        }
+
+        if (contact.consentStatus == ConsentStatus.REVOKED) {
+            return PreparedNativeSmsAlert(
+                success = false,
+                incidentRef = cleanIncId,
+                riskBand = cleanRisk,
+                threatCategory = cleanCat,
+                reason = "RECIPIENT_REVOKED"
+            )
+        }
+
+        val normalizedPhone = normalizePhoneOrNull(contact.phone)
+            ?: return PreparedNativeSmsAlert(
+                success = false,
+                incidentRef = cleanIncId,
+                riskBand = cleanRisk,
+                threatCategory = cleanCat,
+                reason = "INVALID_OR_EMERGENCY_RECIPIENT"
+            )
+
+        val body = redactText(
+            "SuSagi Security Alert [Ref: $cleanIncId | Risk: $cleanRisk]: " +
+                "Potential $cleanCat threat detected. Please check in immediately. " +
+                "No transcript or financial details included."
+        )
+
+        TrustLedgerRecorder.recordAsync(
+            context = context.applicationContext,
+            incidentId = cleanIncId,
+            sessionId = cleanIncId,
+            eventType = TrustLedgerEventType.NOTIFICATION_DISPATCHED,
+            actor = "TrustedContactSmsFallback",
+            riskBand = cleanRisk,
+            summary = "deliveryState=${NativeSmsDeliveryState.ALERT_PREPARED.name} channel=NATIVE_SMS_INTENT ref=$cleanIncId"
+        )
+
+        return PreparedNativeSmsAlert(
+            success = true,
+            recipientPhone = normalizedPhone,
+            contactName = contact.name.ifBlank { "Trusted Contact" },
+            incidentRef = cleanIncId,
+            riskBand = cleanRisk,
+            threatCategory = cleanCat,
+            messageBody = body,
+            deliveryState = NativeSmsDeliveryState.ALERT_PREPARED,
+            reason = "ALERT_PREPARED"
+        )
+    }
+
+    fun buildNativeSmsIntent(prepared: PreparedNativeSmsAlert): Intent {
+        return Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(prepared.recipientPhone)}")).apply {
+            putExtra("sms_body", prepared.messageBody)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    /**
+     * Launches Android's messaging composer via ACTION_SENDTO. Never records SENT or
+     * DELIVERED on composer launch alone; emits SMS_COMPOSER_OPENED and DELIVERY_UNVERIFIED.
+     */
+    fun launchNativeSmsComposer(
+        context: Context,
+        prepared: PreparedNativeSmsAlert,
+        startActivityOverride: ((Intent) -> Boolean)? = null
+    ): NativeSmsLaunchResult {
+        if (!prepared.success || prepared.recipientPhone.isBlank()) {
+            return NativeSmsLaunchResult(
+                composerOpened = false,
+                deliveryState = NativeSmsDeliveryState.DELIVERY_UNVERIFIED,
+                preparedAlert = prepared,
+                reason = prepared.reason.ifBlank { "ALERT_NOT_PREPARED" }
+            )
+        }
+        val intent = buildNativeSmsIntent(prepared)
+        val launched = runCatching {
+            if (startActivityOverride != null) {
+                startActivityOverride(intent)
+            } else {
+                val resolved = intent.resolveActivity(context.packageManager)
+                if (resolved == null) false
+                else {
+                    context.startActivity(intent)
+                    true
+                }
+            }
+        }.getOrDefault(false)
+
+        if (!launched) {
+            return NativeSmsLaunchResult(
+                composerOpened = false,
+                deliveryState = NativeSmsDeliveryState.DELIVERY_UNVERIFIED,
+                preparedAlert = prepared.copy(deliveryState = NativeSmsDeliveryState.DELIVERY_UNVERIFIED),
+                reason = "NO_SMS_APP_AVAILABLE"
+            )
+        }
+
+        TrustLedgerRecorder.recordAsync(
+            context = context.applicationContext,
+            incidentId = prepared.incidentRef,
+            sessionId = prepared.incidentRef,
+            eventType = TrustLedgerEventType.NOTIFICATION_DISPATCHED,
+            actor = "TrustedContactSmsFallback",
+            riskBand = prepared.riskBand,
+            summary = "deliveryState=${NativeSmsDeliveryState.SMS_COMPOSER_OPENED.name} channel=NATIVE_SMS_INTENT ref=${prepared.incidentRef}"
+        )
+        TrustLedgerRecorder.recordAsync(
+            context = context.applicationContext,
+            incidentId = prepared.incidentRef,
+            sessionId = prepared.incidentRef,
+            eventType = TrustLedgerEventType.NOTIFICATION_DISPATCHED,
+            actor = "TrustedContactSmsFallback",
+            riskBand = prepared.riskBand,
+            summary = "deliveryState=${NativeSmsDeliveryState.DELIVERY_UNVERIFIED.name} reason=EXTERNAL_SMS_APP_USER_SEND ref=${prepared.incidentRef}"
+        )
+
+        return NativeSmsLaunchResult(
+            composerOpened = true,
+            deliveryState = NativeSmsDeliveryState.DELIVERY_UNVERIFIED,
+            preparedAlert = prepared.copy(deliveryState = NativeSmsDeliveryState.DELIVERY_UNVERIFIED),
+            reason = "SMS_COMPOSER_OPENED_DELIVERY_UNVERIFIED"
+        )
+    }
+
+    /**
+     * Records DELIVERY_CONFIRMED into TrustLedger ONLY when independent provider delivery
+     * evidence (receiptId) has been received and validated.
+     */
+    fun recordConfirmedDeliveryEvidence(
+        context: Context,
+        incidentId: String,
+        receiptId: String,
+        provider: String,
+        riskBand: String = "HIGH"
+    ): Boolean {
+        if (receiptId.isBlank()) return false
+        val cleanInc = TrustLedgerCanonicalizer.sanitizeFreeField(incidentId.ifBlank { "inc-unknown" }, 64)
+        val cleanProv = TrustLedgerCanonicalizer.sanitizeFreeField(provider.ifBlank { "sms" }, 32)
+        val cleanRcpt = TrustLedgerCanonicalizer.sanitizeFreeField(receiptId, 32)
+        return TrustLedgerRecorder.recordAsync(
+            context = context.applicationContext,
+            incidentId = cleanInc,
+            sessionId = cleanInc,
+            eventType = TrustLedgerEventType.NOTIFICATION_DISPATCHED,
+            actor = "TrustedContactAlertSender",
+            riskBand = TrustLedgerCanonicalizer.normalizeRiskBand(riskBand),
+            summary = "deliveryState=${NativeSmsDeliveryState.DELIVERY_CONFIRMED.name} provider=$cleanProv receipt=$cleanRcpt",
+            evidenceRefs = listOf(receiptId)
+        )
     }
 
     fun clearLedgerForTests(context: Context) {

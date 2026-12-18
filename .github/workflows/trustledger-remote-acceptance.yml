@@ -303,7 +303,7 @@ jobs:
           adb pull /sdcard/Download/d018_tl_demo.mp4 build_evidence/d018_tl_demo.mp4 >/dev/null 2>&1 || true
 
           adb exec-out run-as com.susagi.guardian2 cat files/directive018_trustledger_e2e_report.json > build_evidence/directive018_trustledger_e2e_report.json 2>/dev/null || true
-          for s in 01_d018_tl_overview.png 02_d018_tl_demo_restored.png; do
+          for s in 01_d018_tl_overview.png 02_d018_tl_demo_restored.png 03_d018_sms_fallback.png; do
             if adb shell "run-as com.susagi.guardian2 test -s 'files/d018_tl_screenshots/$s'" 2>/dev/null; then
               adb exec-out run-as com.susagi.guardian2 cat "files/d018_tl_screenshots/$s" > "build_evidence/d018_screenshots/$s" 2>/dev/null || rm -f "build_evidence/d018_screenshots/$s"
             fi
@@ -331,6 +331,8 @@ jobs:
           print(f"::notice::D018_TL_OVERHEAD {json.dumps(rep.get('overheadComparison_offVsOn', {}))}")
           print(f"::notice::D018_TL_S1 {json.dumps(rep.get('scenario1_benign', {}))}")
           print(f"::notice::D018_TL_S2 {json.dumps(rep.get('scenario2_suspicious', {}))}")
+          print(f"::notice::D018_TL_MSG {json.dumps(rep.get('scenario7_nonVoipMessageInvestigation', {}))}")
+          print(f"::notice::D018_TL_SMS {json.dumps(rep.get('scenario8_nativeSmsFallback', {}))}")
           print(f"::notice::D018_TL_SYNC {json.dumps(rep.get('syncAndVerification', {}))}")
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
               print("::error::DIRECTIVE018_TRUSTLEDGER_LAB_FAILED reason=%s" % rep.get("failureReason"))
