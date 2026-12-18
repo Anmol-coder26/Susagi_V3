@@ -967,6 +967,28 @@ class VoipCallViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(sgiWarningDismissed = true) }
     }
 
+    fun openNativeSmsAlertFallback(): com.guardian.app.protect.advanced.NativeSmsLaunchResult {
+        val appCtx = getApplication<Application>().applicationContext
+        val incId = manager.currentCallSessionId() ?: _uiState.value.channelName.ifBlank { "active-call" }
+        val risk = _uiState.value.sgiRiskBand ?: if (_uiState.value.riskScore >= 75) "HIGH" else "MEDIUM"
+        val cat = _uiState.value.topSignals.firstOrNull() ?: "Suspicious Call"
+        val prepared = com.guardian.app.protect.advanced.TrustedContactAlertSender.prepareNativeSmsAlert(
+            context = appCtx,
+            incidentId = incId,
+            riskBand = risk,
+            threatCategory = cat
+        )
+        val launched = com.guardian.app.protect.advanced.TrustedContactAlertSender.launchNativeSmsComposer(appCtx, prepared)
+        _uiState.update { cur ->
+            cur.copy(
+                trustedContactName = prepared.contactName.ifBlank { cur.trustedContactName },
+                trustedContactStatus = if (launched.composerOpened) "SMS_COMPOSER_OPENED · DELIVERY_UNVERIFIED" else "SMS_FALLBACK: ${launched.reason}",
+                trustedContactDetail = launched.reason
+            )
+        }
+        return launched
+    }
+
     fun authorizeSgiProtectiveAction(actionType: com.susagi.policy.CommunicationActionType) {
         val sess = manager.currentCallSessionId() ?: "active-call"
         if (actionType == com.susagi.policy.CommunicationActionType.SEND_TRUSTED_ALERT) {
@@ -1601,6 +1623,15 @@ class VoipCallViewModel @JvmOverloads constructor(
                                 trustedContactReceiptId = polled.providerMessageId ?: cur.trustedContactReceiptId,
                                 trustedContactDetail = "${polled.provider.ifBlank { "sms" }}: ${polled.reason}",
                                 isSimulatedAlertDelivery = polled.isSimulated
+                            )
+                        }
+                        if (polled.status == com.guardian.app.protect.advanced.DeliveryStatus.DELIVERED && !polled.isSimulated && !polled.providerMessageId.isNullOrBlank()) {
+                            com.guardian.app.protect.advanced.TrustedContactAlertSender.recordConfirmedDeliveryEvidence(
+                                context = app.applicationContext,
+                                incidentId = tlSess,
+                                receiptId = polled.providerMessageId,
+                                provider = polled.provider,
+                                riskBand = "HIGH"
                             )
                         }
                         if (polled.status == com.guardian.app.protect.advanced.DeliveryStatus.DELIVERED ||

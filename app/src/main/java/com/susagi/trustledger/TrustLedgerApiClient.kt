@@ -156,6 +156,52 @@ class HttpTrustLedgerApiClient(
         }
     }
 
+    suspend fun fetchIncidentLedger(incidentId: String): JSONObject? {
+        val token = bearerTokenProvider()?.trim().orEmpty()
+        if (token.isBlank()) return null
+        return try {
+            val req = Request.Builder()
+                .url("${backendBaseUrl.trimEnd('/')}/api/trustledger/incidents/$incidentId")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun verifySubmittedOnBackend(
+        incidentId: String,
+        events: List<TrustLedgerEvent>,
+        checkpoint: JSONObject? = null
+    ): JSONObject? {
+        val token = bearerTokenProvider()?.trim().orEmpty()
+        if (token.isBlank()) return null
+        return try {
+            val arr = JSONArray()
+            events.forEach { arr.put(it.toJson()) }
+            val body = JSONObject().apply {
+                put("incidentId", incidentId)
+                put("events", arr)
+                if (checkpoint != null) put("checkpoint", checkpoint)
+            }.toString()
+            val req = Request.Builder()
+                .url("${backendBaseUrl.trimEnd('/')}/api/trustledger/verify")
+                .header("Authorization", "Bearer $token")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun jsonArrayToList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()
         return buildList {

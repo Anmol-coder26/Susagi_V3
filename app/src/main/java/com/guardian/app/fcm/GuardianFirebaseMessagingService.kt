@@ -246,19 +246,41 @@ class GuardianFirebaseMessagingService : FirebaseMessagingService() {
     fun sendTokenToBackend(token: String) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                val baseUrl = com.susagi.call.VoipCallViewModel.resolveBackendUrl(applicationContext).trim().trimEnd('/')
+                if (baseUrl.isEmpty()) {
+                    Log.w("GuardianFCM", "FCM registration skipped: calling backend URL not configured")
+                    return@launch
+                }
+                val uid = getUserId()
+                val bearer = com.susagi.call.VoipCallViewModel.resolveAuthBearerForActivity(
+                    applicationContext,
+                    uid,
+                    forceRefresh = false,
+                    backendBaseOverride = baseUrl
+                )
+                if (bearer.isNullOrBlank()) {
+                    Log.w("GuardianFCM", "FCM registration deferred: authenticated backend session token unavailable")
+                    return@launch
+                }
                 val payload = JSONObject().apply {
                     put("fcmToken", token)
-                    put("userId", getUserId())
+                    put("userId", uid)
                     put("timestamp", System.currentTimeMillis())
                 }
 
                 val request = Request.Builder()
-                    .url("${BuildConfig.BACKEND_URL}/family/register")
+                    .url("$baseUrl/family/register")
+                    .header("Authorization", "Bearer $bearer")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
-                OkHttpClient().newCall(request).execute()
-                Log.d("GuardianFCM", "Token registered with backend")
+                OkHttpClient().newCall(request).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        Log.d("GuardianFCM", "Token registered with authorized backend")
+                    } else {
+                        Log.w("GuardianFCM", "Backend FCM registration returned HTTP ${resp.code}")
+                    }
+                }
             } catch (e: Exception) {
                 Log.e("GuardianFCM", "Token registration failed", e)
             }

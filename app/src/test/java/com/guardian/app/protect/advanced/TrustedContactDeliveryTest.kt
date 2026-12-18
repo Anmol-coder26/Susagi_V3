@@ -148,4 +148,42 @@ class TrustedContactDeliveryTest {
         assertEquals(null, TrustedContactAlertSender.normalizePhoneOrNull("not-a-phone"))
         assertEquals("+919876543210", TrustedContactAlertSender.normalizePhoneOrNull("98765 43210"))
     }
+
+    @Test
+    fun testNativeSmsFallback_preparesRedactedAlertWithoutMarkingDelivered() {
+        val ctx = FakeContext()
+        // Without configured contact -> blocked cleanly
+        val unconfigured = TrustedContactAlertSender.prepareNativeSmsAlert(
+            context = ctx,
+            incidentId = "inc-sms-1",
+            riskBand = "HIGH",
+            threatCategory = "KYC Scam OTP 493821 https://bad.link"
+        )
+        assertFalse(unconfigured.success)
+        assertEquals("NO_TRUSTED_CONTACT_CONFIGURED", unconfigured.reason)
+
+        // With opted-in verified contact -> prepares concise redacted alert in ALERT_PREPARED state
+        TrustedContactManager.save(
+            ctx,
+            TrustedContactManager.TrustedContact(
+                name = "Sister",
+                phone = "9876543210",
+                enabled = true,
+                ownerOptIn = true,
+                consentStatus = ConsentStatus.VERIFIED
+            )
+        )
+        val prepared = TrustedContactAlertSender.prepareNativeSmsAlert(
+            context = ctx,
+            incidentId = "inc-sms-1",
+            riskBand = "HIGH",
+            threatCategory = "KYC Scam OTP 493821"
+        )
+        assertTrue(prepared.success)
+        assertEquals("+919876543210", prepared.recipientPhone)
+        assertEquals("inc-sms-1", prepared.incidentRef)
+        assertEquals(NativeSmsDeliveryState.ALERT_PREPARED, prepared.deliveryState)
+        assertTrue(prepared.messageBody.contains("inc-sms-1"))
+        assertFalse(prepared.messageBody.contains("493821"))
+    }
 }

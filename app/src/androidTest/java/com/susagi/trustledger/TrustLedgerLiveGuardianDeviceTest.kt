@@ -7,14 +7,17 @@ import android.os.Debug
 import android.test.InstrumentationTestCase
 import android.util.Log
 import com.guardian.app.protect.advanced.ConsentStatus
+import com.guardian.app.protect.advanced.NativeSmsDeliveryState
 import com.guardian.app.protect.advanced.TrustedContactAlertSender
 import com.guardian.app.protect.advanced.TrustedContactManager
 import com.guardian.app.voip.VoipCallActivity
 import com.susagi.agent.memory.VerifiedUserPreferences
 import com.susagi.agent.orchestration.GuardianOperatingMode
+import com.susagi.agent.orchestration.ProactiveTriggerType
 import com.susagi.agent.orchestration.SgiGuardianRuntime
 import com.susagi.call.DevRelayAudioClient
 import com.susagi.call.VoipCallViewModel
+import com.susagi.intelligence.CanonicalInputType
 import com.susagi.policy.CommunicationActionType
 import com.susagi.stt.SttEngineMode
 import kotlinx.coroutines.delay
@@ -439,7 +442,100 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
             instrumentation.runOnMainSync { if (tlAct?.isFinishing == false) tlAct?.finish() }
 
             // =========================================================================
-            // 5. SCENARIO 6: COLD RUNTIME/CACHE RESTART PERSISTENCE
+            // 5. SCENARIO 7 & 8 (DIR 018-B): NON-VOIP MESSAGE/URL AI -> HARSH VERIFY + NATIVE SMS FALLBACK
+            // =========================================================================
+            val msgIncId = "msg-d018b-${System.currentTimeMillis() % 100000}"
+            val msgTask = SgiGuardianRuntime.submitInputObservation(
+                context = ctx,
+                triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Urgent bank KYC suspended. Share OTP 884422 immediately and login at https://axis-kyc-verify-demo.invalid/update or your account freezes tonight.",
+                source = "sms-sender-01",
+                sessionId = msgIncId,
+                extractedUrls = listOf("https://axis-kyc-verify-demo.invalid/update")
+            )
+            assertNotNull("Non-VOIP SGI task must be accepted", msgTask)
+            var msgTrace: com.susagi.agent.orchestration.AgentExecutionTrace? = null
+            val msgDeadline = System.currentTimeMillis() + 240_000L
+            while (System.currentTimeMillis() < msgDeadline) {
+                msgTrace = SgiGuardianRuntime.recentTraces.value.firstOrNull { it.observation.sessionId == msgIncId }
+                if (msgTrace != null) break
+                delay(250L)
+            }
+            assertNotNull("Non-VOIP AI trace must complete", msgTrace)
+            val resolvedMsgTrace = msgTrace!!
+            assertTrue("Non-VOIP trace must select security tools", resolvedMsgTrace.toolCallsExecuted.isNotEmpty())
+            TrustLedgerRecorder.drainPendingWrites(ctx)
+
+            val msgPreSmsEvents = repo.getEventsForIncident(msgIncId)
+            assertTrue("Non-VOIP incident must record TOOL_EXECUTED", msgPreSmsEvents.any { it.eventType == TrustLedgerEventType.TOOL_EXECUTED })
+            assertTrue("Non-VOIP incident must record AI_ASSESSMENT", msgPreSmsEvents.any { it.eventType == TrustLedgerEventType.AI_ASSESSMENT })
+            assertTrue("Non-VOIP ledger must redact OTP/URL", msgPreSmsEvents.none { it.summary.contains("884422") || it.summary.contains("axis-kyc-verify-demo") })
+
+            // Native SMS Composer Fallback on non-VOIP incident -> ALERT_PREPARED -> SMS_COMPOSER_OPENED -> DELIVERY_UNVERIFIED
+            val preparedSms = TrustedContactAlertSender.prepareNativeSmsAlert(
+                context = ctx,
+                incidentId = msgIncId,
+                riskBand = resolvedMsgTrace.canonicalAssessment.riskBand.name,
+                threatCategory = resolvedMsgTrace.canonicalAssessment.threatCategory
+            )
+            assertTrue("Prepared native SMS must succeed", preparedSms.success)
+            assertEquals(NativeSmsDeliveryState.ALERT_PREPARED, preparedSms.deliveryState)
+            assertFalse("Native SMS body must not leak OTP", preparedSms.messageBody.contains("884422"))
+            val launchedSms = TrustedContactAlertSender.launchNativeSmsComposer(ctx, preparedSms)
+            delay(1500L)
+            captureScreenshot(ctx, "03_d018_sms_fallback.png")
+            TrustLedgerRecorder.drainPendingWrites(ctx)
+
+            val msgAllEvents = repo.getEventsForIncident(msgIncId)
+            assertTrue("Must record ALERT_PREPARED", msgAllEvents.any { it.summary.contains("ALERT_PREPARED") })
+            if (launchedSms.composerOpened) {
+                assertTrue("Must record SMS_COMPOSER_OPENED", msgAllEvents.any { it.summary.contains("SMS_COMPOSER_OPENED") })
+                assertTrue("Must record DELIVERY_UNVERIFIED", msgAllEvents.any { it.summary.contains("DELIVERY_UNVERIFIED") })
+            }
+            assertTrue("Opening SMS composer must NEVER emit DELIVERY_CONFIRMED", msgAllEvents.none { it.summary.contains("DELIVERY_CONFIRMED") })
+
+            val msgSyncRes = syncMgr.syncPendingEvents()
+            assertNull("Non-VOIP sync error unexpected: ${msgSyncRes.error}", msgSyncRes.error)
+            var backendPersistedCount = 0
+            var backendCleanVerified = false
+            var backendModifiedRejected = false
+            var backendMissingRejected = false
+            var backendReorderRejected = false
+            if (hasHarshBackend) {
+                val syncedMsgEvents = repo.getEventsForIncident(msgIncId)
+                val serverLedger = httpProbe.fetchIncidentLedger(msgIncId)
+                assertNotNull("Harsh server GET /incidents/:id must return persisted ledger", serverLedger)
+                backendPersistedCount = serverLedger?.optJSONArray("events")?.length() ?: 0
+                assertTrue("Server must persist >= ${syncedMsgEvents.size} events for $msgIncId", backendPersistedCount >= syncedMsgEvents.size)
+
+                val cleanServerVer = httpProbe.verifySubmittedOnBackend(msgIncId, syncedMsgEvents)
+                backendCleanVerified = cleanServerVer?.optBoolean("verified", false) == true
+                assertTrue("Harsh /verify must pass clean non-VOIP chain", backendCleanVerified)
+
+                val modEvents = syncedMsgEvents.toMutableList().apply {
+                    if (size >= 2) set(1, get(1).copy(summary = "TAMPERED_BY_TEST"))
+                }
+                backendModifiedRejected = httpProbe.verifySubmittedOnBackend(msgIncId, modEvents)?.optBoolean("verified", true) == false
+                assertTrue("Harsh /verify must reject modified event", backendModifiedRejected)
+
+                if (syncedMsgEvents.size >= 3) {
+                    val missEvents = syncedMsgEvents.filterIndexed { idx, _ -> idx != 1 }
+                    backendMissingRejected = httpProbe.verifySubmittedOnBackend(msgIncId, missEvents)?.optBoolean("verified", true) == false
+                    assertTrue("Harsh /verify must reject missing event", backendMissingRejected)
+
+                    val reordEvents = syncedMsgEvents.toMutableList().apply {
+                        val tmp = this[0]
+                        this[0] = this[1]
+                        this[1] = tmp
+                    }
+                    backendReorderRejected = httpProbe.verifySubmittedOnBackend(msgIncId, reordEvents)?.optBoolean("verified", true) == false
+                    assertTrue("Harsh /verify must reject reordered events", backendReorderRejected)
+                }
+            }
+
+            // =========================================================================
+            // 6. SCENARIO 6: COLD RUNTIME/CACHE RESTART PERSISTENCE
             // =========================================================================
             SgiGuardianRuntime.releaseResourcesAndAwait()
             TrustLedgerConfig.resetCacheForProcessRestartForTests()
@@ -465,6 +561,27 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("controlLatencyMs", scen2Metrics.controlLatencyMs)
                 put("toolsExecuted", JSONArray(scen2Metrics.toolsExecuted))
                 put("eventTypes", JSONArray(scen2Events.map { it.eventType.name }))
+            })
+            val msgAiModel = msgAllEvents.firstOrNull { it.eventType == TrustLedgerEventType.AI_ASSESSMENT }?.modelIdentity ?: ""
+            assertTrue("Non-VOIP TrustLedger AI_ASSESSMENT must carry genuine Qwen provenance", msgAiModel.contains("Qwen", ignoreCase = true))
+
+            report.put("scenario7_nonVoipMessageInvestigation", JSONObject().apply {
+                put("incidentId", msgIncId)
+                put("riskBand", resolvedMsgTrace.canonicalAssessment.riskBand.name)
+                put("toolsExecuted", JSONArray(resolvedMsgTrace.toolCallsExecuted.map { it.toolId }))
+                put("modelIdentity", msgAiModel)
+                put("eventCount", msgAllEvents.size)
+                put("backendPersistedCount", backendPersistedCount)
+                put("backendCleanVerified", backendCleanVerified)
+                put("backendModifiedRejected", backendModifiedRejected)
+                put("backendMissingRejected", backendMissingRejected)
+                put("backendReorderRejected", backendReorderRejected)
+            })
+            report.put("scenario8_nativeSmsFallback", JSONObject().apply {
+                put("prepared", preparedSms.success)
+                put("composerOpened", launchedSms.composerOpened)
+                put("deliveryState", launchedSms.deliveryState.name)
+                put("reason", launchedSms.reason)
             })
             report.put("syncAndVerification", JSONObject().apply {
                 put("harshBackendMounted", hasHarshBackend)

@@ -128,6 +128,7 @@ fun VoipCallScreen(
     onStopSimulation: () -> Unit = {},
     onDismissSgiWarning: () -> Unit = {},
     onAuthorizeSgiAction: (com.susagi.policy.CommunicationActionType) -> Unit = {},
+    onOpenNativeSmsAlert: () -> Unit = {},
     onEndCall: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -631,6 +632,17 @@ fun VoipCallScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 2
                             )
+                        }
+                        if (uiState.riskScore >= 60 || uiState.trustedContactStatus?.contains("FAILED") == true || uiState.trustedContactStatus?.contains("NOT_CONFIGURED") == true) {
+                            OutlinedButton(
+                                onClick = onOpenNativeSmsAlert,
+                                border = BorderStroke(1.dp, GxWarning.copy(alpha = 0.7f)),
+                                shape = GxShapeSm,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Send SMS Alert", color = GxWarning, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
