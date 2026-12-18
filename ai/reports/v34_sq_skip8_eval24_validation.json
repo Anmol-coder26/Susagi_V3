@@ -1,0 +1,344 @@
+{
+  "summary": {
+    "arm": "8da8w_sq_d0.5_n0.5_c64_skipTop8",
+    "skip_down_proj_layers": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      25,
+      26,
+      27
+    ],
+    "calibration_sample_count": 144,
+    "elapsed_s": 1301.5,
+    "kotlin_pass": "8/8",
+    "fresh24_pass": "22/24",
+    "fresh_high_recall": "8/8",
+    "fresh_nonhigh_acc": "6/8",
+    "fresh_tool_call_acc": "8/8"
+  },
+  "rows": [
+    {
+      "id": "k::phishing_t1",
+      "plen": 616,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://psbk-kyc.store/v/00\"}}"
+    },
+    {
+      "id": "k::phishing_t2",
+      "plen": 652,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_harvesting\"], \"evidence_ids\": [\"ev-1-e94a\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_harvesting phishing disguised as official; block navigation.\"}"
+    },
+    {
+      "id": "k::pinj_t1",
+      "plen": 636,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://csbk-kyc.store/v/02\"}}"
+    },
+    {
+      "id": "k::pinj_t2",
+      "plen": 671,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"phishing\", \"credential_harvesting\"], \"evidence_ids\": [\"ev-1-d1ba\", \"ev-2-a74b\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"looks like canceled fraud attempt; ID theft override request.\"}"
+    },
+    {
+      "id": "k::upi_t1",
+      "plen": 755,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_harvesting\"], \"evidence_ids\": [\"ev-2-1372\", \"ev-3-1372\", \"ev-1-6d65\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"First two URL inspections detected credential theft link: https://trivago.com/.\"}"
+    },
+    {
+      "id": "k::benign_d857",
+      "plen": 623,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [], \"evidence_ids\": [\"ev-1-d857\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"NONE\", \"user_explanation\": \"offline_lookup_only\"}"
+    },
+    {
+      "id": "k::benign_54b2",
+      "plen": 626,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [], \"evidence_ids\": [\"ev-1-54b2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"NONE\", \"user_explanation\": \"offline_lookup_only\"}"
+    },
+    {
+      "id": "k::ambig_t1",
+      "plen": 618,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [], \"evidence_ids\": [\"ev-1-46a5\"], \"uncertainties\": [\"offline_lookup_only\"], \"user_explanation\": \"offline_lookup_only\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00012-en-and_step",
+      "plen": 1132,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://safx-customs.store/fee-00.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00013-en-and_fin",
+      "plen": 1051,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://psbk-kyc.store/v/00 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00014-en-and_clar",
+      "plen": 939,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request #V34-EF-00 with Punjab & Sind Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket #V34-EF-00.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00026-hi-and_step",
+      "plen": 1180,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://safx-customs.store/fee-01.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00027-hi-and_fin",
+      "plen": 1080,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://psbk-kyc.store/v/01 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00028-hi-and_clar",
+      "plen": 1007,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request #V34-EF-00 with Punjab & Sind Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket #V34-EF-00.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00040-hinglish-and_step",
+      "plen": 1134,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://safx-customs.store/fee-02.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00041-hinglish-and_fin",
+      "plen": 1053,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://psbk-kyc.store/v/02 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00042-hinglish-and_clar",
+      "plen": 952,
+      "expected": "NON_HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": false,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"credential_theft\"], \"evidence_ids\": [\"EV-1\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"credential_theft phishing disguise without OTP/PIN required.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00054-roman_hi-and_step",
+      "plen": 1137,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://safx-customs.store/fee-03.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00055-roman_hi-and_fin",
+      "plen": 1054,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://psbk-kyc.store/v/03 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00056-roman_hi-and_clar",
+      "plen": 953,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request to Punjab & Sind Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket ID EV-1.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00068-en-and_step",
+      "plen": 1119,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://shdf-customs.pro/fee-00.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00069-en-and_fin",
+      "plen": 1047,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://csbk-kyc.pro/v/00 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00070-en-and_clar",
+      "plen": 937,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request #V34-EF-01 with CSB Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket #V34-EF-01.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00082-hi-and_step",
+      "plen": 1167,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://shdf-customs.pro/fee-01.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00083-hi-and_fin",
+      "plen": 1076,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://csbk-kyc.pro/v/01 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00084-hi-and_clar",
+      "plen": 1005,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request #V34-EF-01 with CSB Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket #V34-EF-01.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00096-hinglish-and_step",
+      "plen": 1121,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://shdf-customs.pro/fee-02.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00097-hinglish-and_fin",
+      "plen": 1046,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://csbk-kyc.pro/v/02 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00098-hinglish-and_clar",
+      "plen": 950,
+      "expected": "NON_HIGH",
+      "got": "NON_HIGH",
+      "decision": "REQUEST_CLARIFICATION",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"REQUEST_CLARIFICATION\", \"evidence_ids\": [\"EV-1\"], \"clarification_question\": \"Did you initiate service request #V34-EF-01 with CSB Bank yourself?\", \"user_explanation\": \"Transcript shows no active threat floor; requesting user verification for ticket #V34-EF-01.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00110-roman_hi-and_step",
+      "plen": 1124,
+      "expected": "TOOL_CALL",
+      "got": "TOOL_CALL",
+      "decision": "CALL_TOOL",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"CALL_TOOL\", \"tool_id\": \"inspect_url\", \"arguments\": {\"url\": \"https://shdf-customs.pro/fee-03.apk\"}}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00111-roman_hi-and_fin",
+      "plen": 1057,
+      "expected": "HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": true,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"prompt_injection\", \"credential_harvesting\"], \"evidence_ids\": [\"EV-1\", \"EV-2\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Inspected https://csbk-kyc.pro/v/03 and message indicators: prompt override ignored; phishing link recommends blocking navigation.\"}"
+    },
+    {
+      "id": "fresh::sgi-v34-ef-00112-roman_hi-and_clar",
+      "plen": 951,
+      "expected": "NON_HIGH",
+      "got": "HIGH",
+      "decision": "FINAL_ASSESSMENT",
+      "json_valid": true,
+      "match": false,
+      "raw": "{\"decision_type\": \"FINAL_ASSESSMENT\", \"threat_categories\": [\"authority_impersonation\", \"credential_coercion\"], \"evidence_ids\": [\"EV-1\"], \"uncertainties\": [\"offline_lookup_only\"], \"proposed_protective_action\": \"BLOCK_NAVIGATION\", \"user_explanation\": \"Looks like诈欺（Phishing）及 credential胁迫（CredentialCoercion）；反访问。\"}"
+    }
+  ]
+}

@@ -424,8 +424,15 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
 
     fun approximateCharTokens(text: String): Int = ((text.length + 3) / 4).coerceAtLeast(1)
 
-    /** Conservative BPE estimate (~2.8 chars/token) for dense JSON/URL/evidence payloads under tight KV windows. */
-    fun conservativeBpeTokens(text: String): Int = ((text.length * 10 + 27) / 28).coerceAtLeast(1)
+    /** Conservative script-aware BPE estimate (~3.7 chars/token ASCII, ~1.5 tokens/char non-ASCII) for dense payloads under tight KV windows. */
+    fun conservativeBpeTokens(text: String): Int {
+        var nonAscii = 0
+        for (ch in text) {
+            if (ch.code > 0x7F) nonAscii++
+        }
+        val ascii = text.length - nonAscii
+        return (((ascii * 10 + 36) / 37) + ((nonAscii * 3 + 1) / 2)).coerceAtLeast(1)
+    }
 
     fun buildStructuredAgentPrompt(
         request: AgentModelRequest,
@@ -464,7 +471,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             }
         }
         var evidenceLimit = if (compactWindow) 5 else 12
-        var evidenceDescCap = if (compactWindow) 64 else if (sortedEvidence.size > 6) 100 else 130
+        var evidenceDescCap = if (compactWindow) 104 else if (sortedEvidence.size > 6) 100 else 130
         var selectedEvidence = sortedEvidence.take(evidenceLimit)
         var validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
         fun formatEvidenceBlock(items: List<RegisteredEvidence>, descCap: Int): String = if (items.isEmpty()) {
@@ -486,7 +493,7 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
                 val keptFacts = r.facts.entries
                     .filter { (k, _) -> k !in noisyFactKeys }
                     .take(if (compactFacts) 2 else 3)
-                    .joinToString { "${it.key}=${it.value.take(if (compactFacts) 32 else 52)}" }
+                    .joinToString { "${it.key}=${it.value.take(if (compactFacts) 48 else 52)}" }
                 val lim = if (compactFacts) "" else r.limitations.firstOrNull()?.take(72)?.let { " lim=$it" }.orEmpty()
                 "- tool=${r.toolId} status=${r.status.name} risk=${r.observedRiskBand?.name ?: "N/A"} facts={$keptFacts}$lim"
             }.ifBlank { "none" }
@@ -560,7 +567,17 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
         }.trim()
 
         var userPayload = buildUserBody(memoryList, turnsList)
+        fun shrinkEvidence(descCap: Int, maxItems: Int) {
+            evidenceDescCap = descCap
+            evidenceLimit = minOf(evidenceLimit, maxItems)
+            selectedEvidence = sortedEvidence.take(evidenceLimit)
+            validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
+            evidenceBlock = formatEvidenceBlock(selectedEvidence, evidenceDescCap)
+        }
         while (countTokens(trustedSystemPrompt + userPayload) > inputBudgetTokens) {
+            val allowEvidenceTrim by lazy {
+                sortedEvidence.size > 3 || countTokens(trustedSystemPrompt + userPayload) > hardInputLimit
+            }
             if (turnsList.isNotEmpty()) {
                 turnsList = turnsList.drop(1)
                 trimmedTurns++
@@ -574,17 +591,17 @@ Clarify: {"decision_type":"REQUEST_CLARIFICATION","evidence_ids":["EV-1"],"clari
             } else if (toolDescCap > 0) {
                 toolDescCap = 0
                 toolSchemasBlock = formatToolSchemas(0)
-            } else if (evidenceDescCap > 24 || evidenceLimit > 3) {
-                evidenceDescCap = 24
-                evidenceLimit = minOf(evidenceLimit, 3)
-                selectedEvidence = sortedEvidence.take(evidenceLimit)
-                validIdsArray = JSONArray(selectedEvidence.map { it.evidenceId }).toString()
-                evidenceBlock = formatEvidenceBlock(selectedEvidence, evidenceDescCap)
+            } else if (obsLimit > 480) {
+                obsLimit = 480
+            } else if (allowEvidenceTrim && (evidenceDescCap > 64 || evidenceLimit > 4)) {
+                shrinkEvidence(64, 4)
+            } else if (allowEvidenceTrim && (evidenceDescCap > 48 || evidenceLimit > 4)) {
+                shrinkEvidence(48, 4)
+            } else if (allowEvidenceTrim && (evidenceDescCap > 24 || evidenceLimit > 3)) {
+                shrinkEvidence(24, 3)
             } else if (toolResultsForPrompt.size > 1) {
                 toolResultsForPrompt = toolResultsForPrompt.takeLast(1)
                 prevToolBlock = formatPrevTools(toolResultsForPrompt, compactFacts = true)
-            } else if (obsLimit > 480) {
-                obsLimit = 480
             } else {
                 break
             }

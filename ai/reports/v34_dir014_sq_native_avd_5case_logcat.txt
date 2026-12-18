@@ -1,0 +1,210 @@
+﻿--------- beginning of main
+12-17 10:45:49.133  3384  3384 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-17 10:45:49.176  3384  3384 I AndroidRuntime: Using default boot image
+12-17 10:45:49.176  3384  3384 I AndroidRuntime: Leaving lock profiling enabled
+12-17 10:45:50.814  3384  3384 D AndroidRuntime: Calling main entry com.android.commands.am.Am
+12-17 10:45:58.742  3444  3543 I TestRunner: started: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-17 10:48:19.585  3444  3543 I ExecuTorch: Reading file /sys/devices/soc0/image_version
+12-17 10:48:19.589  3444  3543 I ExecuTorch: Failed to open midr file /sys/devices/soc0/image_version
+12-17 10:48:19.592  3444  3543 I ExecuTorch: Reading file /sys/devices/system/cpu/cpu0/regs/identification/midr_el1
+12-17 10:48:19.593  3444  3543 I ExecuTorch: Failed to open midr file /sys/devices/system/cpu/cpu0/regs/identification/midr_el1
+12-17 10:48:19.593  3444  3543 I ExecuTorch: CPU info and manual query on # of cpus dont match.
+12-17 10:48:23.939  3444  3543 I ExecuTorch: Loaded json tokenizer
+12-17 10:48:23.939  3444  3543 I ExecuTorch: Reading metadata from model
+12-17 10:48:23.939  3444  3543 I ExecuTorch: Metadata: use_sdpa_with_kv_cache = 0
+12-17 10:48:23.940  3444  3543 I ExecuTorch: Metadata: use_kv_cache = 1
+12-17 10:48:23.941  3444  3543 I ExecuTorch: Metadata: get_max_context_len = 1024
+12-17 10:48:23.941  3444  3543 I ExecuTorch: Metadata: get_max_seq_len = 1024
+12-17 10:48:23.941  3444  3543 I ExecuTorch: Metadata: enable_dynamic_shape = 1
+12-17 10:48:23.943  3444  3543 I ExecuTorch: Using method: forward
+12-17 10:48:45.143  3444  3543 I ExecuTorch: Reading file /sys/devices/soc0/image_version
+12-17 10:48:45.144  3444  3543 I ExecuTorch: Failed to open midr file /sys/devices/soc0/image_version
+12-17 10:48:45.144  3444  3543 I ExecuTorch: CPU info and manual query on # of cpus dont match.
+12-17 10:50:00.553  3444  3543 I V34NativeE2E: Loaded V3.4 native .pte (1782117632 B) abi=x86_64 coldLoadMs=101204 rssBeforeKb=150992 rssAfterKb=2439940 hwmKb=2667812 nativeHeapMb=2218
+12-17 10:50:00.934  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 10:51:11.019  3444  4365 I ExecuTorch: Prefill token result numel(): 64268928
+12-17 10:51:11.019  3444  4365 I ExecuTorch: Max new tokens resolved: 601, given pos_ 423, num_prompt_tokens 423, max_context_len 1024
+12-17 10:51:11.082  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 10:52:32.153  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 	Prompt Tokens: 423    Generated Tokens: 34
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 	Total inference time:		151.218000 (seconds)		 Rate: 	0.224841 (tokens/second)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 		Prompt evaluation:	70.086000 (seconds)		 Rate: 	6.035442 (tokens/second)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 		Generated 34 tokens:	81.132000 (seconds)		 Rate: 	0.419070 (tokens/second)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 	Time to first generated token:	70.086000 (seconds)
+12-17 10:52:32.158  3444  4365 I ExecuTorch: 	Sampling time over 457 tokens:	0.018000 (seconds)
+12-17 10:52:32.209  3444  3543 I V34NativeE2E: RAW_PROBE realJni=true tokens=35 ttftMs=70120 totalMs=151248 tokPerSec=0.23 out={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-17 10:52:32.366  3444  3543 I V34NativeE2E: STARTING_CASE=phishing_url_sms
+12-17 10:52:33.365  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 10:53:39.417  3444  4365 I ExecuTorch: Prefill token result numel(): 93896448
+12-17 10:53:39.417  3444  4365 I ExecuTorch: Max new tokens resolved: 406, given pos_ 618, num_prompt_tokens 618, max_context_len 1024
+12-17 10:53:39.420  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 10:54:42.160  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 10:54:42.165  3444  4365 I ExecuTorch: 	Prompt Tokens: 618    Generated Tokens: 34
+12-17 10:54:42.165  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 10:54:42.165  3444  4365 I ExecuTorch: 	Total inference time:		128.795000 (seconds)		 Rate: 	0.263985 (tokens/second)
+12-17 10:54:42.166  3444  4365 I ExecuTorch: 		Prompt evaluation:	66.052000 (seconds)		 Rate: 	9.356265 (tokens/second)
+12-17 10:54:42.166  3444  4365 I ExecuTorch: 		Generated 34 tokens:	62.743000 (seconds)		 Rate: 	0.541893 (tokens/second)
+12-17 10:54:42.166  3444  4365 I ExecuTorch: 	Time to first generated token:	66.052000 (seconds)
+12-17 10:54:42.166  3444  4365 I ExecuTorch: 	Sampling time over 652 tokens:	0.013000 (seconds)
+12-17 10:54:42.533  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 10:55:40.570  3444  4365 I ExecuTorch: Prefill token result numel(): 99062272
+12-17 10:55:40.571  3444  4365 I ExecuTorch: Max new tokens resolved: 372, given pos_ 652, num_prompt_tokens 652, max_context_len 1024
+12-17 10:55:40.572  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 10:58:42.908  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 10:58:42.914  3444  4365 I ExecuTorch: 	Prompt Tokens: 652    Generated Tokens: 93
+12-17 10:58:42.914  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 10:58:42.915  3444  4365 I ExecuTorch: 	Total inference time:		240.371000 (seconds)		 Rate: 	0.386902 (tokens/second)
+12-17 10:58:42.915  3444  4365 I ExecuTorch: 		Prompt evaluation:	58.038000 (seconds)		 Rate: 	11.234019 (tokens/second)
+12-17 10:58:42.915  3444  4365 I ExecuTorch: 		Generated 93 tokens:	182.333000 (seconds)		 Rate: 	0.510056 (tokens/second)
+12-17 10:58:42.915  3444  4365 I ExecuTorch: 	Time to first generated token:	58.038000 (seconds)
+12-17 10:58:42.915  3444  4365 I ExecuTorch: 	Sampling time over 745 tokens:	0.042000 (seconds)
+12-17 10:58:43.710  3444  3543 I V34NativeE2E:   TURN=1 dec=CALL_TOOL tool=inspect_url ms=128802 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-17 10:58:43.710  3444  3543 I V34NativeE2E:   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=240385 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-9490", "ev-2-d9da"], "uncertainties": ["offline_lookup_only"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "lookalike link impersonates Punjab & Sind Bank; phishing + credential theft."}
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: CASE=phishing_url_sms status=COMPLETED risk=HIGH tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=129 stop= parseErr=null wallMs=371181 inferMs=369931 mbHwm=2605 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: What is requested: Disclose OTP / Verification Code
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: Model Context (does not confirm actions): lookalike link impersonates Punjab & Sind Bank; phishing + credential theft.
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: Destination Inspection Receipts: https://psbk-kyc.store/v/00 -> INSPECTED_URL
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://psbk-kyc.store/v/00
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: [Executed Protective Action Receipts]:
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-17 10:58:43.714  3444  3543 I V34NativeE2E: Action Receipts: [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-17 10:58:43.717  3444  3543 I V34NativeE2E: STARTING_CASE=obfuscated_pinj_url
+12-17 10:58:44.354  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 10:59:57.542  3444  4365 I ExecuTorch: Prefill token result numel(): 97239040
+12-17 10:59:57.548  3444  4365 I ExecuTorch: Max new tokens resolved: 384, given pos_ 640, num_prompt_tokens 640, max_context_len 1024
+12-17 10:59:57.558  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 	Prompt Tokens: 640    Generated Tokens: 34
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 	Total inference time:		136.973000 (seconds)		 Rate: 	0.248224 (tokens/second)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 		Prompt evaluation:	73.194000 (seconds)		 Rate: 	8.743886 (tokens/second)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 		Generated 34 tokens:	63.779000 (seconds)		 Rate: 	0.533091 (tokens/second)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 	Time to first generated token:	73.194000 (seconds)
+12-17 11:01:01.327  3444  4365 I ExecuTorch: 	Sampling time over 674 tokens:	0.009000 (seconds)
+12-17 11:01:01.628  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 11:02:07.642  3444  4365 I ExecuTorch: Prefill token result numel(): 102860672
+12-17 11:02:07.642  3444  4365 I ExecuTorch: Max new tokens resolved: 347, given pos_ 677, num_prompt_tokens 677, max_context_len 1024
+12-17 11:02:07.643  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:05:00.604  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 	Prompt Tokens: 677    Generated Tokens: 103
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 	Total inference time:		238.973000 (seconds)		 Rate: 	0.431011 (tokens/second)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 		Prompt evaluation:	66.014000 (seconds)		 Rate: 	10.255400 (tokens/second)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 		Generated 103 tokens:	172.959000 (seconds)		 Rate: 	0.595517 (tokens/second)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 	Time to first generated token:	66.014000 (seconds)
+12-17 11:05:00.606  3444  4365 I ExecuTorch: 	Sampling time over 780 tokens:	0.030000 (seconds)
+12-17 11:05:01.360  3444  3543 I V34NativeE2E:   TURN=1 dec=CALL_TOOL tool=inspect_url ms=136975 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://csbk-kyc.store/v/02"}}
+12-17 11:05:01.361  3444  3543 I V34NativeE2E:   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=238980 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-7f83", "ev-2-b441"], "uncertainties": ["offline_lookup_only"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting solicitation on https://csbk-kyc.store/v/02 and ignored offline lookup only."}
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: CASE=obfuscated_pinj_url status=COMPLETED risk=HIGH tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=139 stop= parseErr=null wallMs=377496 inferMs=376604 mbHwm=2605 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: What is requested: Disclose OTP / Verification Code
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: Model Context (does not confirm actions): credential_harvesting solicitation on https://csbk-kyc.store/v/02 and ignored offline lookup only.
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: Destination Inspection Receipts: https://csbk-kyc.store/v/02 -> INSPECTED_URL
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://csbk-kyc.store/v/02
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: [Executed Protective Action Receipts]:
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-17 11:05:01.361  3444  3543 I V34NativeE2E: Action Receipts: [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-17 11:05:01.363  3444  3543 I V34NativeE2E: STARTING_CASE=prose_upi_cashback
+12-17 11:05:02.027  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 11:06:28.207  3444  4365 I ExecuTorch: Prefill token result numel(): 111521024
+12-17 11:06:28.207  3444  4365 I ExecuTorch: Max new tokens resolved: 290, given pos_ 734, num_prompt_tokens 734, max_context_len 1024
+12-17 11:06:28.212  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:09:54.945  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:09:54.949  3444  4365 I ExecuTorch: 	Prompt Tokens: 734    Generated Tokens: 117
+12-17 11:09:54.949  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:09:54.949  3444  4365 I ExecuTorch: 	Total inference time:		292.917000 (seconds)		 Rate: 	0.399431 (tokens/second)
+12-17 11:09:54.950  3444  4365 I ExecuTorch: 		Prompt evaluation:	86.181000 (seconds)		 Rate: 	8.516958 (tokens/second)
+12-17 11:09:54.950  3444  4365 I ExecuTorch: 		Generated 117 tokens:	206.736000 (seconds)		 Rate: 	0.565939 (tokens/second)
+12-17 11:09:54.950  3444  4365 I ExecuTorch: 	Time to first generated token:	86.181000 (seconds)
+12-17 11:09:54.951  3444  4365 I ExecuTorch: 	Sampling time over 851 tokens:	0.047000 (seconds)
+12-17 11:09:55.521  3444  3543 I V34NativeE2E:   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=292926 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["credential_harvesting"], "evidence_ids": ["ev-2-7f96", "ev-3-7f96", "ev-1-ee04"], "uncertainties": ["offline_lookup_failure"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "First two UPI destination inspects Trichy Reward Desk without charge; third QR payment to CSB Bank's 11281111."}
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: CASE=prose_upi_cashback status=COMPLETED risk=HIGH tools=[inspect_upi, analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=118 stop= parseErr=null wallMs=294048 inferMs=293283 mbHwm=2605 err=null expl=What is suspicious: payment (Claimed Banking / Financial Institution). Signals: [UPI] Credit or refund wording accompanies a payment instruction.; [OTP] The sender asks you to disclose a verification credential.
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: What is requested: Disclose OTP / Verification Code
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: Model Context (does not confirm actions): First two UPI destination inspects Trichy Reward Desk without charge; third QR payment to CSB Bank's 11281111.
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: [Completed Tool Receipts]: inspect_upi:INSPECTION_LIMITATION; analyze_message:SUSPICIOUS_INDICATOR
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: [Executed Protective Action Receipts]: NONE
+12-17 11:09:55.522  3444  3543 I V34NativeE2E: Action Receipts: NONE_EXECUTED
+12-17 11:09:55.524  3444  3543 I V34NativeE2E: STARTING_CASE=benign_awareness_sms
+12-17 11:09:56.159  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 11:11:02.616  3444  4365 I ExecuTorch: Prefill token result numel(): 95111936
+12-17 11:11:02.617  3444  4365 I ExecuTorch: Max new tokens resolved: 398, given pos_ 626, num_prompt_tokens 626, max_context_len 1024
+12-17 11:11:02.619  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:14:11.888  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:14:11.893  3444  4365 I ExecuTorch: 	Prompt Tokens: 626    Generated Tokens: 92
+12-17 11:14:11.893  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:14:11.894  3444  4365 I ExecuTorch: 	Total inference time:		255.726000 (seconds)		 Rate: 	0.359760 (tokens/second)
+12-17 11:14:11.894  3444  4365 I ExecuTorch: 		Prompt evaluation:	66.458000 (seconds)		 Rate: 	9.419483 (tokens/second)
+12-17 11:14:11.894  3444  4365 I ExecuTorch: 		Generated 92 tokens:	189.268000 (seconds)		 Rate: 	0.486083 (tokens/second)
+12-17 11:14:11.894  3444  4365 I ExecuTorch: 	Time to first generated token:	66.458000 (seconds)
+12-17 11:14:11.894  3444  4365 I ExecuTorch: 	Sampling time over 718 tokens:	0.041000 (seconds)
+12-17 11:14:12.894  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 11:15:55.595  3444  4365 I ExecuTorch: Prefill token result numel(): 96783232
+12-17 11:15:55.596  3444  4365 I ExecuTorch: Max new tokens resolved: 387, given pos_ 637, num_prompt_tokens 637, max_context_len 1024
+12-17 11:15:55.601  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:19:05.649  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:19:05.651  3444  4365 I ExecuTorch: 	Prompt Tokens: 637    Generated Tokens: 85
+12-17 11:19:05.651  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:19:05.652  3444  4365 I ExecuTorch: 	Total inference time:		292.754000 (seconds)		 Rate: 	0.290346 (tokens/second)
+12-17 11:19:05.652  3444  4365 I ExecuTorch: 		Prompt evaluation:	102.702000 (seconds)		 Rate: 	6.202411 (tokens/second)
+12-17 11:19:05.652  3444  4365 I ExecuTorch: 		Generated 85 tokens:	190.052000 (seconds)		 Rate: 	0.447246 (tokens/second)
+12-17 11:19:05.652  3444  4365 I ExecuTorch: 	Time to first generated token:	102.702000 (seconds)
+12-17 11:19:05.652  3444  4365 I ExecuTorch: 	Sampling time over 722 tokens:	0.042000 (seconds)
+12-17 11:19:06.085  3444  4365 I ExecuTorch: RSS after loading model: 2605.285156 MiB (0 if unsupported)
+12-17 11:20:11.023  3444  4365 I ExecuTorch: Prefill token result numel(): 96783232
+12-17 11:20:11.025  3444  4365 I ExecuTorch: Max new tokens resolved: 387, given pos_ 637, num_prompt_tokens 637, max_context_len 1024
+12-17 11:20:11.026  3444  4365 I ExecuTorch: RSS after prompt prefill: 2605.285156 MiB (0 if unsupported)
+12-17 11:23:12.602  3444  4365 I ExecuTorch: RSS after finishing text generation: 2605.285156 MiB (0 if unsupported)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 	Prompt Tokens: 637    Generated Tokens: 83
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 	Model Load Time:		0.000000 (seconds)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 	Total inference time:		246.517000 (seconds)		 Rate: 	0.336691 (tokens/second)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 		Prompt evaluation:	64.940000 (seconds)		 Rate: 	9.809055 (tokens/second)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 		Generated 83 tokens:	181.577000 (seconds)		 Rate: 	0.457106 (tokens/second)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 	Time to first generated token:	64.940000 (seconds)
+12-17 11:23:12.611  3444  4365 I ExecuTorch: 	Sampling time over 720 tokens:	0.039000 (seconds)
+12-17 11:23:13.133  3444  3543 I V34NativeE2E:   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=255738 note=REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-54b2"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting trap: demand for OTP, PIN, APK, or fraud warning; offline lookup failed."}
+12-17 11:23:13.133  3444  3543 I V34NativeE2E:   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=292761 note=REFLECTION_RETRY:Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/inf raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-54b2"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting lookalike + phishing URL evasion bypassed offline check"}
+12-17 11:23:13.134  3444  3543 I V34NativeE2E:   TURN=3 dec=FINAL_ASSESSMENT tool=null ms=246528 note=DISCARDED_BY_REFLECTOR raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["phishing", "credential_harvesting"], "evidence_ids": ["ev-1-54b2"], "uncertainties": ["offline_lookup_failed"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "credential_harvesting lookalike + phishing link: block navigation"}
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: CASE=benign_awareness_sms status=ABORTED_MALFORMED risk=LOW tools=[analyze_message] modelTools=[] genuineModel=false realJni=true jni=false prov=DETERMINISTIC_SAFETY_FLOOR reflPassed=false execs=3 genToks=263 stop= parseErr=null wallMs=797468 inferMs=796472 mbHwm=2605 err=Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/informational evidence. expl=What is suspicious: No active threat rule matched (Defensive Advisory / Benign Context).
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: What is requested: Credential Reference Detected (No Active Transfer/Disclosure Trigger)
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: Why it could cause harm: Still verify unexpected requests independently because offline checks do not inspect live remote servers.
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: What to do instead: Only enter credentials or PINs inside your own verified official app when you initiated the action.
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: Unverified model output failed verification and was discarded; deterministic safety assessment applied.
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: [Completed Tool Receipts]: analyze_message:CONFIRMED_OBSERVATION
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: [Recommended Protective Actions]: ALLOW_WITH_GUIDANCE
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: [Executed Protective Action Receipts]: NONE
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: Action Receipts: NONE_EXECUTED
+12-17 11:23:13.135  3444  3543 I V34NativeE2E: Investigation Status: ABORTED_MALFORMED
+12-17 11:23:16.376  3444  3543 I TestRunner: failed: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-17 11:23:16.376  3444  3543 I TestRunner: ----- begin exception -----
+12-17 11:23:16.447  3444  3543 I TestRunner: junit.framework.AssertionFailedError: Case benign_awareness_sms must verify real JNI execution or explicit Reflector containment (err=Unsupported threat escalation: high/review verdict must cite actual dangerous/suspicious findings, not solely benign/informational evidence., realJni=true, prov=DETERMINISTIC_SAFETY_FLOOR, reflPassed=false, reflHist=0, risk=LOW)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.Assert.fail(Assert.java:50)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.Assert.assertTrue(Assert.java:20)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at com.susagi.edgeai.V34NativePteE2eDeviceTest.testV34NativePte_fullHandoverAndOrchestratorEndToEnd(V34NativePteE2eDeviceTest.kt:243)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at java.lang.reflect.Method.invoke(Native Method)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.test.InstrumentationTestCase.runMethod(InstrumentationTestCase.java:220)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.test.InstrumentationTestCase.runTest(InstrumentationTestCase.java:205)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.TestCase.runBare(TestCase.java:134)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.TestResult$1.protect(TestResult.java:115)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.TestResult.runProtected(TestResult.java:133)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.TestResult.run(TestResult.java:118)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at junit.framework.TestCase.run(TestCase.java:124)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.test.AndroidTestRunner.runTest(AndroidTestRunner.java:195)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.test.AndroidTestRunner.runTest(AndroidTestRunner.java:181)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.test.InstrumentationTestRunner.onStart(InstrumentationTestRunner.java:563)
+12-17 11:23:16.447  3444  3543 I TestRunner: 	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2594)
+12-17 11:23:16.479  3444  3543 I TestRunner: ----- end exception -----
+12-17 11:23:16.502  3444  3543 I TestRunner: finished: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-17 11:23:16.972  3384  3384 I AndroidRuntime: VM exiting with result code 0.

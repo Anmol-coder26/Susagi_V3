@@ -55,6 +55,11 @@ def export_pure_python_xnnpack(
     group_size: int,
     save_pt2: bool = False,
     check_edge_dialect: bool = False,
+    smoothquant_scales: Path | None = None,
+    sq_alpha_down: float | None = None,
+    sq_alpha_norm: float | None = None,
+    sq_clip: float | None = None,
+    skip_down_proj_layers: tuple[int, ...] = (),
 ) -> tuple[dict[str, Any], Path]:
     from executorch.backends.xnnpack.partition.xnnpack_partitioner import XnnpackPartitioner
     from executorch.exir import EdgeCompileConfig, ExecutorchBackendConfig, to_edge_transform_and_lower
@@ -109,6 +114,31 @@ def export_pure_python_xnnpack(
         eos_val = eager_model.config.eos_token_id
         metadata["get_eos_id"] = int(eos_val[0] if isinstance(eos_val, (list, tuple)) else eos_val)
 
+    smoothquant_meta: dict[str, Any] | None = None
+    skip_layers_set = set(skip_down_proj_layers)
+    if smoothquant_scales is not None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from ai.export.smoothquant_transform import (
+            apply_smoothquant_inplace,
+            load_smoothquant_scales,
+            sha256_file_bytes,
+        )
+
+        sq_payload = load_smoothquant_scales(smoothquant_scales)
+        if not skip_layers_set and sq_payload.get("skip_down_proj_layers"):
+            skip_layers_set = {int(x) for x in sq_payload["skip_down_proj_layers"]}
+        smoothquant_meta = apply_smoothquant_inplace(
+            eager_model,
+            sq_payload,
+            alpha_down=sq_alpha_down,
+            alpha_norm=sq_alpha_norm,
+            s_clip=sq_clip,
+        )
+        smoothquant_meta["scales_file"] = str(smoothquant_scales)
+        smoothquant_meta["scales_sha256"] = sha256_file_bytes(smoothquant_scales)
+        smoothquant_meta["skip_down_proj_layers"] = sorted(skip_layers_set)
+
     if qlinear == "8da8w":
         from torchao.quantization.granularity import PerAxis
         from torchao.quantization.quant_api import Int8DynamicActivationIntxWeightConfig, IntxWeightOnlyConfig, quantize_
@@ -125,12 +155,25 @@ def export_pure_python_xnnpack(
                 IntxWeightOnlyConfig(weight_dtype=torch.int4, granularity=PerAxis(0)),
                 lambda mod, _fqn: isinstance(mod, torch.nn.Embedding),
             )
+
+        def _linear_quant_filter(mod: torch.nn.Module, fqn: str) -> bool:
+            if not isinstance(mod, torch.nn.Linear):
+                return False
+            if skip_layers_set and fqn.endswith(".mlp.down_proj"):
+                parts = fqn.split(".")
+                if "layers" in parts:
+                    idx_pos = parts.index("layers") + 1
+                    if idx_pos < len(parts) and parts[idx_pos].isdigit() and int(parts[idx_pos]) in skip_layers_set:
+                        return False
+            return True
+
         quantize_(
             eager_model,
             Int8DynamicActivationIntxWeightConfig(
                 weight_dtype=torch.int8,
                 weight_granularity=PerAxis(0),
             ),
+            filter_fn=_linear_quant_filter if skip_layers_set else None,
         )
     else:
         quantize_model_(
@@ -221,6 +264,7 @@ def export_pure_python_xnnpack(
     return {
         "export_time_sec": round(time.perf_counter() - t0, 2),
         "constant_methods": {k: (v if not isinstance(v, bytes) else v.decode("utf-8", errors="replace")) for k, v in metadata.items()},
+        "smoothquant": smoothquant_meta,
         "pt2_saved": (
             {
                 "file": str(pt2_file),
@@ -252,12 +296,19 @@ def main() -> None:
     parser.add_argument("--group-size", type=int, default=32)
     parser.add_argument("--save-pt2", action="store_true")
     parser.add_argument("--check-edge-dialect", action="store_true")
+    parser.add_argument("--smoothquant-scales", default="")
+    parser.add_argument("--sq-alpha-down", type=float, default=None)
+    parser.add_argument("--sq-alpha-norm", type=float, default=None)
+    parser.add_argument("--sq-clip", type=float, default=None)
+    parser.add_argument("--skip-down-proj-layers", default="")
     parser.add_argument("--report", default="ai/reports/executorch_151_export_report.json")
     args = parser.parse_args()
 
     merged_dir = Path(args.merged_dir).resolve()
     pte_out_dir = Path(args.pte_out_dir).resolve()
     pte_out_dir.mkdir(parents=True, exist_ok=True)
+    sq_scales_path = (REPO_ROOT / args.smoothquant_scales).resolve() if args.smoothquant_scales else None
+    skip_layers = tuple(int(x.strip()) for x in args.skip_down_proj_layers.split(",") if x.strip())
 
     meta, pte_file = export_pure_python_xnnpack(
         merged_dir=merged_dir,
@@ -268,6 +319,11 @@ def main() -> None:
         group_size=args.group_size,
         save_pt2=args.save_pt2,
         check_edge_dialect=args.check_edge_dialect,
+        smoothquant_scales=sq_scales_path,
+        sq_alpha_down=args.sq_alpha_down,
+        sq_alpha_norm=args.sq_alpha_norm,
+        sq_clip=args.sq_clip,
+        skip_down_proj_layers=skip_layers,
     )
     pte_info = check_et12_magic(pte_file) if pte_file.exists() else {"file": str(pte_file), "exists": False}
 
@@ -282,10 +338,12 @@ def main() -> None:
         except Exception as exc:
             flatc_probe = {"path": str(flatc_candidate), "blocked_or_failed": f"{type(exc).__name__}: {exc}"}
 
+    applied_skip = (meta.get("smoothquant") or {}).get("skip_down_proj_layers") or list(skip_layers)
+    skip_suffix = f", skip_down={applied_skip}" if applied_skip else ""
     result: dict[str, Any] = {
         "executorch_version": "1.5.1",
         "android_runtime_target": "org.pytorch:executorch-android:1.5.1",
-        "recipe": f"xnnpack ({args.qlinear}, qembedding={args.qembedding}, group_size={args.group_size}, max_seq_len={args.max_seq_len})",
+        "recipe": f"xnnpack ({args.qlinear}, qembedding={args.qembedding}, group_size={args.group_size}, max_seq_len={args.max_seq_len}{skip_suffix})",
         "export_meta": meta,
         "flatc_host_probe": flatc_probe,
         "pte": pte_info,

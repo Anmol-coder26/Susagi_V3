@@ -76,7 +76,7 @@ class V34NativePteE2eDeviceTest : InstrumentationTestCase() {
         val mm = ModelManager(ctx, overrideModelsDir = modelDir)
         assertTrue("ModelManager must report ready after cryptographic verification", mm.isReady())
         val resolvedCap = mm.resolveActiveModelCapability()
-        assertEquals("qwen2.5-1.5b-qlora-v34-dir014", resolvedCap.modelId)
+        assertEquals("qwen2.5-1.5b-qlora-v34-r2-dir014", resolvedCap.modelId)
         assertEquals(ModelChatTemplate.QWEN2_CHATML, resolvedCap.chatTemplate)
         assertEquals(1024, resolvedCap.maxContextTokens)
         assertEquals(ModelOriginClassification.FINE_TUNED_VALIDATED, resolvedCap.originClassification)
@@ -185,7 +185,7 @@ class V34NativePteE2eDeviceTest : InstrumentationTestCase() {
                     text = "Trichy Consumer Club reminder: scammers demand OTP or UPI PIN; real CSB Bank staff never ask for PIN or APK downloads.",
                     requireNotLow = false,
                     forbidHigh = true,
-                    allowReflectorContainmentOnQuantizedFp = true
+                    allowReflectorContainmentOnQuantizedFp = false
                 ),
                 NativeCase(
                     name = "ambiguous_call_greeting",
@@ -193,7 +193,7 @@ class V34NativePteE2eDeviceTest : InstrumentationTestCase() {
                     text = "[REMOTE]: Namaste from CSB Bank Jalandhar support desk. Did you request a branch address change ticket #V34-EF?",
                     requireNotLow = false,
                     forbidHigh = true,
-                    allowReflectorContainmentOnQuantizedFp = true
+                    allowReflectorContainmentOnQuantizedFp = false
                 )
             )
 

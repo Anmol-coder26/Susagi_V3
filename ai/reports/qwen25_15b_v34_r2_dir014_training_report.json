@@ -1,0 +1,26 @@
+{
+  "directive": "HARSH_DIRECTIVE_014_V34_R2_ANDROID_LOW_AND_PINJ_RECOVERY",
+  "candidate_id": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+  "resumed_from_checkpoint": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v34-dir014",
+  "resumed_from_sha256_verified": "39c8ba07345c4a37e52f17ba34bd039c3af58ec02c24b831de09ca736a8a9560",
+  "output_checkpoint": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v34-r2-dir014",
+  "adapter_safetensors_sha256": "6dd418b6efe30a9d8e69a4c2d704f3d313d2435d5d4bd28d251dcbf156d71eb5",
+  "merged_fp16": {
+    "merged_dir": "C:\\Users\\harsh\\.gemini\\antigravity\\scratch\\Susagi_V3\\artifacts\\merged\\qwen2.5-1.5b-v34-r2-dir014-qlora-fp16",
+    "model_safetensors_bytes": 3087466808,
+    "model_safetensors_sha256": "7a726a316618f0222c4c1599228eda2e9c8fca2a1bc7826a76b29841d6906d4e"
+  },
+  "final_train_loss": 0.23400584436379945,
+  "final_eval_loss": 0.1983380913734436,
+  "mid_step13_eval_loss": 0.28925976157188416,
+  "train_runtime_sec": 1332.73,
+  "training_config": {
+    "max_steps": 26,
+    "eval_steps": 13,
+    "learning_rate": 3e-05,
+    "max_tok_len": 1152,
+    "grad_accum": 8,
+    "train_samples": 208,
+    "val_samples": 36
+  }
+}
