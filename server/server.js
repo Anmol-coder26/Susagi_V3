@@ -1212,6 +1212,13 @@ function createServerApp(options = {}) {
     const { mountProtectiveCallRoutes } = require('./routes/protective_calls');
     mountProtectiveCallRoutes(app, { authVerifier: verifyAuthToken });
 
+    const { mountTrustLedgerRoutes } = require('./routes/trustledger');
+    app.locals.trustLedgerEngine = mountTrustLedgerRoutes(app, {
+        authVerifier: verifyAuthToken,
+        storePath: options.trustledgerStorePath ?? env.TRUSTLEDGER_STORE_PATH,
+        checkpointSecret: options.trustledgerCheckpointSecret ?? env.TRUSTLEDGER_CHECKPOINT_SECRET,
+    });
+
     const devRelayAllowed = () => (!APP_ID || !APP_CERTIFICATE || String(env.ALLOW_DEV_AUDIO_RELAY ?? 'false').toLowerCase() === 'true');
     const devAudioRelay = createDevAudioRelay({
         verifyAuthToken,
