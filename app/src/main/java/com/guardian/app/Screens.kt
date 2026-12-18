@@ -1013,6 +1013,23 @@ fun HomeScreen(
                             Text("Call History", fontSize = 12.sp, color = GxTextHi, fontWeight = FontWeight.SemiBold)
                         }
                     }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            ctx.startActivity(Intent(ctx, com.susagi.trustledger.TrustLedgerActivity::class.java))
+                        },
+                        border = BorderStroke(1.dp, GxBorder),
+                        shape = GxShapeSm,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = GxPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("TrustLedger (Tamper-Evident Audit)", fontSize = 12.sp, color = GxTextHi, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

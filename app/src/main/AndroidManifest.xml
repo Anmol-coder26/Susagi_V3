@@ -45,6 +45,9 @@
             android:name=".voip.RoomCodeActivity"
             android:exported="false" />
         <activity
+            android:name="com.susagi.trustledger.TrustLedgerActivity"
+            android:exported="false" />
+        <activity
             android:name=".voip.IncomingCallActivity"
             android:exported="false"
             android:showWhenLocked="true"

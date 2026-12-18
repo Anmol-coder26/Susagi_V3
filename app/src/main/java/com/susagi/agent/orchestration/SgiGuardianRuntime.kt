@@ -182,6 +182,34 @@ object SgiGuardianRuntime {
         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
         persistTraceSummaryLocked(trace)
         refreshStatusLocked(trace)
+        val tlIncId = trace.observation.sessionId.ifBlank { trace.incidentId }
+        val tlModel = preferredModelId?.takeIf { it.isNotBlank() } ?: trace.routingDecision.mode.name
+        val tlRisk = trace.canonicalAssessment.riskBand.name
+        val tlEvRefs = trace.registeredEvidence.map { it.evidenceId }
+        if (trace.toolCallsExecuted.isNotEmpty()) {
+            com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                context = persistedAppContext,
+                incidentId = tlIncId,
+                sessionId = trace.observation.sessionId,
+                eventType = com.susagi.trustledger.TrustLedgerEventType.TOOL_EXECUTED,
+                actor = "GuardianAgentOrchestrator",
+                modelIdentity = tlModel,
+                riskBand = tlRisk,
+                summary = "Executed tools: ${trace.toolCallsExecuted.joinToString(", ") { it.toolId }}",
+                evidenceRefs = tlEvRefs
+            )
+        }
+        com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+            context = persistedAppContext,
+            incidentId = tlIncId,
+            sessionId = trace.observation.sessionId,
+            eventType = com.susagi.trustledger.TrustLedgerEventType.AI_ASSESSMENT,
+            actor = "SgiGuardianRuntime",
+            modelIdentity = tlModel,
+            riskBand = tlRisk,
+            summary = trace.canonicalAssessment.explanationEn,
+            evidenceRefs = tlEvRefs
+        )
     }
 
     private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()

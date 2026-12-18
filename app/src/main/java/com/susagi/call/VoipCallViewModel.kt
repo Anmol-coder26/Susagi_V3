@@ -621,6 +621,17 @@ class VoipCallViewModel @JvmOverloads constructor(
                     }
                     rawTranscriptLines.add(line)
                     rebuildTranscriptUi()
+                    val tlSess = manager.currentCallSessionId() ?: _uiState.value.channelName.ifBlank { "active-call" }
+                    com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                        context = getApplication(),
+                        incidentId = tlSess,
+                        sessionId = tlSess,
+                        eventType = com.susagi.trustledger.TrustLedgerEventType.TRANSCRIPT_CAPTURED,
+                        actor = roleLabelFor(line.speaker),
+                        riskBand = _uiState.value.sgiRiskBand ?: "UNKNOWN",
+                        summary = "${roleLabelFor(line.speaker)}: ${line.text}",
+                        evidenceRefs = listOf("stt-${line.timestampMs}")
+                    )
                 } else if (line.text.isNotBlank()) {
                     partialLinesBySpeaker[line.speaker] = line
                     val partialElapsed = if (_uiState.value.firstPartialLatencyMs == null && callAudioStartMs > 0L) {
@@ -716,6 +727,17 @@ class VoipCallViewModel @JvmOverloads constructor(
                             sgiWarningDismissed = false
                         )
                     }
+                    val tlSess = manager.currentCallSessionId() ?: _uiState.value.channelName.ifBlank { "active-call" }
+                    com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                        context = getApplication(),
+                        incidentId = tlSess,
+                        sessionId = tlSess,
+                        eventType = com.susagi.trustledger.TrustLedgerEventType.WARNING_PRESENTED,
+                        actor = "DeterministicShield",
+                        riskBand = warn.severity,
+                        summary = "${warn.severity} (${warn.riskScore}/100): ${warn.reason}",
+                        evidenceRefs = listOf("warn-${warn.observedAtMs}")
+                    )
                 }
             }
         }
@@ -902,6 +924,15 @@ class VoipCallViewModel @JvmOverloads constructor(
         callAudioStartMs = System.currentTimeMillis()
         lastRenderedSgiDigest = ""
         val sess = manager.currentPipelineCoordinator()?.startVirtualAudioSession(participantConsentGranted) ?: return null
+        com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+            context = getApplication(),
+            incidentId = sess,
+            sessionId = sess,
+            eventType = com.susagi.trustledger.TrustLedgerEventType.CALL_STARTED,
+            actor = "VoipCallViewModel",
+            riskBand = "LOW",
+            summary = "Controlled call session started on channel $channelName"
+        )
         _uiState.update {
             it.copy(
                 isCallActive = true,
@@ -1041,7 +1072,26 @@ class VoipCallViewModel @JvmOverloads constructor(
                     sgiActionReceipt = receiptStr
                 )
             }
+            com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                context = getApplication(),
+                incidentId = sess,
+                sessionId = sess,
+                eventType = com.susagi.trustledger.TrustLedgerEventType.ACTION_EXECUTED,
+                actor = "RtcProtectiveActionExecutor",
+                riskBand = _uiState.value.sgiRiskBand ?: "HIGH",
+                summary = receiptStr,
+                evidenceRefs = listOf(idempKey)
+            )
             if (actionType == com.susagi.policy.CommunicationActionType.END_CALL) {
+                com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                    context = getApplication(),
+                    incidentId = sess,
+                    sessionId = sess,
+                    eventType = com.susagi.trustledger.TrustLedgerEventType.CALL_ENDED,
+                    actor = "VoipCallViewModel",
+                    riskBand = _uiState.value.sgiRiskBand ?: "UNKNOWN",
+                    summary = "Call ended by user protective control"
+                )
                 endCall()
             }
         }
@@ -1513,6 +1563,17 @@ class VoipCallViewModel @JvmOverloads constructor(
                         isSimulatedAlertDelivery = dispatchRes.isSimulated
                     )
                 }
+                val tlSess = manager.currentCallSessionId() ?: _uiState.value.channelName.ifBlank { "active-call" }
+                com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                    context = app,
+                    incidentId = tlSess,
+                    sessionId = tlSess,
+                    eventType = com.susagi.trustledger.TrustLedgerEventType.NOTIFICATION_DISPATCHED,
+                    actor = "TrustedContactAlertSender",
+                    riskBand = "HIGH",
+                    summary = "Trusted contact alert status=${dispatchRes.status.name} simulated=${dispatchRes.isSimulated} provider=${dispatchRes.provider}",
+                    evidenceRefs = listOfNotNull(dispatchRes.providerMessageId)
+                )
                 if (dispatchRes.acceptedByTransport) {
                     CallDiagnostics.log("SIG", "Trusted contact alert accepted (${dispatchRes.status.name}, receipt=${dispatchRes.providerMessageId}).")
                     for (waitMs in listOf(350L, 900L)) {
