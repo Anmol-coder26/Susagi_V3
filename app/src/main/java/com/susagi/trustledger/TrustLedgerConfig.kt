@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Feature flag and safe rollback gate for SuSagi TrustLedger (Directive 017).
+ * Feature flag and safe rollback gate for SuSagi TrustLedger (Directive 017 / 018).
  *
  * Disabled by default in production-oriented builds until backend handover and full
  * regression verification complete. When disabled, all recorder hooks are immediate no-ops.
@@ -53,6 +53,11 @@ object TrustLedgerConfig {
             ?.putBoolean(KEY_ENABLED, enabled)
             ?.putBoolean(KEY_DELAY_SYNC_DEMO, false)
             ?.commit()
+    }
+
+    /** Clears only the in-memory cache so the next [isEnabled] read tests SharedPreferences cold-restart reload. */
+    fun resetCacheForProcessRestartForTests() {
+        cachedEnabled = null
     }
 
     fun isDemoSyncDelayed(context: Context): Boolean =

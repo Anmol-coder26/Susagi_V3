@@ -10,20 +10,24 @@ import java.util.UUID
 /**
  * Isolated persistent SQLite store for SuSagi TrustLedger (`trustledger_v1.db`).
  *
- * Strictly separated from `guardian_db` and `sgi_runtime_persistence` so existing
- * incident history and calling databases remain untouched. Demo tampering operations
- * operate exclusively on `trustledger_demo_events` (`is_demo = 1`) and can never
- * modify genuine user records (`trustledger_events`).
+ * Security & Integrity Guarantees (Directive 018):
+ * - Strictly separated from `guardian_db` and `sgi_runtime_persistence`.
+ * - Never prunes individual intermediate rows of a retained incident; bounded storage uses
+ *   atomic whole-incident removal for only the oldest completely-synced inactive incidents.
+ * - Explicitly persists queue overflow / DB write errors in `trustledger_incident_health`
+ *   so incomplete audit histories are never mislabeled verified across app restarts.
+ * - Isolated demo operations touch ONLY `trustledger_demo_events` / `trustledger_demo_checkpoints`.
  */
 class TrustLedgerRepository private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
     companion object {
         private const val DB_NAME = "trustledger_v1.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_EVENTS = "trustledger_events"
         private const val TABLE_DEMO_EVENTS = "trustledger_demo_events"
         private const val TABLE_CHECKPOINTS = "trustledger_checkpoints"
+        private const val TABLE_INCIDENT_HEALTH = "trustledger_incident_health"
         const val DEMO_INCIDENT_ID = "demo-incident-ps27"
 
         @Volatile
@@ -71,14 +75,39 @@ class TrustLedgerRepository private constructor(context: Context) :
                 root_hash TEXT NOT NULL,
                 verified_at_ms INTEGER NOT NULL,
                 provider_label TEXT NOT NULL,
-                is_production_backend INTEGER NOT NULL DEFAULT 0
+                is_production_backend INTEGER NOT NULL DEFAULT 0,
+                checkpoint_signature TEXT NOT NULL DEFAULT '',
+                checkpoint_key_mode TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_INCIDENT_HEALTH (
+                incident_id TEXT PRIMARY KEY,
+                missed_count INTEGER NOT NULL DEFAULT 0,
+                failed_write_count INTEGER NOT NULL DEFAULT 0,
+                last_error_reason TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive future migrations only.
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE $TABLE_CHECKPOINTS ADD COLUMN checkpoint_signature TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_CHECKPOINTS ADD COLUMN checkpoint_key_mode TEXT NOT NULL DEFAULT ''") }
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_INCIDENT_HEALTH (
+                    incident_id TEXT PRIMARY KEY,
+                    missed_count INTEGER NOT NULL DEFAULT 0,
+                    failed_write_count INTEGER NOT NULL DEFAULT 0,
+                    last_error_reason TEXT NOT NULL DEFAULT ''
+                )
+                """.trimIndent()
+            )
+        }
     }
 
     private fun tableFor(isDemo: Boolean): String = if (isDemo) TABLE_DEMO_EVENTS else TABLE_EVENTS
@@ -95,81 +124,158 @@ class TrustLedgerRepository private constructor(context: Context) :
         timestampMs: Long = System.currentTimeMillis(),
         eventId: String = "tl-" + UUID.randomUUID().toString().replace("-", "").take(16),
         isDemo: Boolean = false
-    ): TrustLedgerEvent? = synchronized(dbLock) {
-        val db = writableDatabase
-        val table = tableFor(isDemo)
+    ): Result<TrustLedgerEvent> = synchronized(dbLock) {
+        try {
+            val db = writableDatabase
+            val table = tableFor(isDemo)
 
-        // Duplicate prevention on explicit eventId
-        db.rawQuery("SELECT 1 FROM $table WHERE event_id = ? LIMIT 1", arrayOf(eventId)).use { c ->
-            if (c.moveToFirst()) return@synchronized null
+            // Idempotent duplicate check on explicit eventId
+            db.rawQuery("SELECT * FROM $table WHERE event_id = ? LIMIT 1", arrayOf(eventId)).use { c ->
+                if (c.moveToFirst()) return@synchronized Result.success(fromCursor(c))
+            }
+
+            val (prevSeq, prevHash) = db.rawQuery(
+                "SELECT sequence_number, event_hash FROM $table WHERE incident_id = ? ORDER BY sequence_number DESC LIMIT 1",
+                arrayOf(incidentId)
+            ).use { c ->
+                if (c.moveToFirst()) c.getLong(0) to c.getString(1) else 0L to TrustLedgerCanonicalizer.GENESIS_HASH
+            }
+
+            val nextSeq = prevSeq + 1L
+            val cleanActor = TrustLedgerCanonicalizer.sanitizeFreeField(actor, 128).ifBlank { "Guardian" }
+            val cleanModel = TrustLedgerCanonicalizer.sanitizeFreeField(modelIdentity, 256)
+            val cleanRisk = TrustLedgerCanonicalizer.normalizeRiskBand(riskBand)
+            val cleanSummary = if (isDemo) {
+                TrustLedgerCanonicalizer.sanitizeSummary(summary)
+            } else {
+                TrustLedgerCanonicalizer.redactSensitiveText(summary, 220)
+            }
+            val cleanRefs = TrustLedgerCanonicalizer.sanitizeEvidenceRefs(evidenceRefs)
+
+            val hash = TrustLedgerCanonicalizer.computeEventHash(
+                incidentId = incidentId,
+                sessionId = sessionId,
+                sequenceNumber = nextSeq,
+                eventType = eventType,
+                timestampMs = timestampMs,
+                actor = cleanActor,
+                modelIdentity = cleanModel,
+                riskBand = cleanRisk,
+                summary = cleanSummary,
+                evidenceRefs = cleanRefs,
+                prevHash = prevHash
+            )
+            val event = TrustLedgerEvent(
+                eventId = eventId,
+                incidentId = incidentId,
+                sessionId = sessionId,
+                sequenceNumber = nextSeq,
+                eventType = eventType,
+                timestampMs = timestampMs,
+                actor = cleanActor,
+                modelIdentity = cleanModel,
+                riskBand = cleanRisk,
+                summary = cleanSummary,
+                evidenceRefs = cleanRefs,
+                prevHash = prevHash,
+                eventHash = hash,
+                syncState = TrustLedgerSyncState.PENDING_SYNC,
+                verificationStatus = TrustLedgerVerificationStatus.PENDING_SYNC,
+                isDemoRecord = isDemo
+            )
+            db.insertOrThrow(table, null, toValues(event))
+            if (!isDemo) {
+                pruneWholeCompletedIncidentsLocked(db, activeIncidentId = incidentId)
+            }
+            Result.success(event)
+        } catch (t: Throwable) {
+            if (!isDemo) {
+                recordIncidentLossLocked(incidentId, isWriteFailure = true, reason = t.message ?: t.javaClass.simpleName)
+            }
+            Result.failure(t)
         }
+    }
 
-        val (prevSeq, prevHash) = db.rawQuery(
-            "SELECT sequence_number, event_hash FROM $table WHERE incident_id = ? ORDER BY sequence_number DESC LIMIT 1",
+    fun recordIncidentLoss(incidentId: String, isWriteFailure: Boolean, reason: String) = synchronized(dbLock) {
+        recordIncidentLossLocked(incidentId, isWriteFailure, reason)
+    }
+
+    private fun recordIncidentLossLocked(incidentId: String, isWriteFailure: Boolean, reason: String) {
+        runCatching {
+            val existing = getIncidentHealthLocked(incidentId)
+            val cv = ContentValues().apply {
+                put("incident_id", incidentId)
+                put("missed_count", existing.missedCount + if (isWriteFailure) 0 else 1)
+                put("failed_write_count", existing.failedWriteCount + if (isWriteFailure) 1 else 0)
+                put("last_error_reason", reason.take(180))
+            }
+            writableDatabase.insertWithOnConflict(TABLE_INCIDENT_HEALTH, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun getIncidentHealth(incidentId: String): TrustLedgerIncidentHealth = synchronized(dbLock) {
+        getIncidentHealthLocked(incidentId)
+    }
+
+    private fun getIncidentHealthLocked(incidentId: String): TrustLedgerIncidentHealth {
+        readableDatabase.rawQuery(
+            "SELECT missed_count, failed_write_count, last_error_reason FROM $TABLE_INCIDENT_HEALTH WHERE incident_id = ? LIMIT 1",
             arrayOf(incidentId)
         ).use { c ->
-            if (c.moveToFirst()) c.getLong(0) to c.getString(1) else 0L to TrustLedgerCanonicalizer.GENESIS_HASH
+            return if (c.moveToFirst()) {
+                TrustLedgerIncidentHealth(
+                    incidentId = incidentId,
+                    missedCount = c.getInt(0),
+                    failedWriteCount = c.getInt(1),
+                    lastErrorReason = c.getString(2).takeIf { it.isNotBlank() }
+                )
+            } else {
+                TrustLedgerIncidentHealth(incidentId = incidentId)
+            }
         }
-
-        val nextSeq = prevSeq + 1L
-        val cleanSummary = TrustLedgerCanonicalizer.sanitizeSummary(summary)
-        val hash = TrustLedgerCanonicalizer.computeEventHash(
-            incidentId = incidentId,
-            sessionId = sessionId,
-            sequenceNumber = nextSeq,
-            eventType = eventType,
-            timestampMs = timestampMs,
-            actor = actor,
-            modelIdentity = modelIdentity,
-            riskBand = riskBand,
-            summary = cleanSummary,
-            evidenceRefs = evidenceRefs,
-            prevHash = prevHash
-        )
-        val event = TrustLedgerEvent(
-            eventId = eventId,
-            incidentId = incidentId,
-            sessionId = sessionId,
-            sequenceNumber = nextSeq,
-            eventType = eventType,
-            timestampMs = timestampMs,
-            actor = actor,
-            modelIdentity = modelIdentity,
-            riskBand = riskBand,
-            summary = cleanSummary,
-            evidenceRefs = evidenceRefs,
-            prevHash = prevHash,
-            eventHash = hash,
-            syncState = TrustLedgerSyncState.PENDING_SYNC,
-            verificationStatus = TrustLedgerVerificationStatus.PENDING_SYNC,
-            isDemoRecord = isDemo
-        )
-        db.insertWithOnConflict(table, null, toValues(event), SQLiteDatabase.CONFLICT_IGNORE)
-        if (!isDemo) {
-            pruneBoundedProductionEventsLocked(db)
-        }
-        event
     }
 
-    private fun pruneBoundedProductionEventsLocked(db: SQLiteDatabase) {
-        val count = db.rawQuery("SELECT COUNT(*) FROM $TABLE_EVENTS", null).use { c ->
+    /**
+     * Bounded storage retention that NEVER deletes individual intermediate events of a retained incident.
+     * Removes only complete, oldest, fully-synced inactive incidents atomically.
+     */
+    private fun pruneWholeCompletedIncidentsLocked(db: SQLiteDatabase, activeIncidentId: String) {
+        var total = db.rawQuery("SELECT COUNT(*) FROM $TABLE_EVENTS", null).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
         }
-        if (count > TrustLedgerConfig.MAX_PRODUCTION_EVENTS) {
-            val excess = count - TrustLedgerConfig.MAX_PRODUCTION_EVENTS
-            db.execSQL(
-                """
-                DELETE FROM $TABLE_EVENTS WHERE event_id IN (
-                    SELECT event_id FROM $TABLE_EVENTS
-                    WHERE sync_state = 'SYNCED'
-                    ORDER BY timestamp_ms ASC LIMIT ?
-                )
-                """.trimIndent(),
-                arrayOf(excess)
-            )
+        if (total <= TrustLedgerConfig.MAX_PRODUCTION_EVENTS) return
+
+        val candidateIncidents = mutableListOf<String>()
+        db.rawQuery(
+            """
+            SELECT incident_id, MAX(timestamp_ms) AS last_ts,
+                   SUM(CASE WHEN sync_state != 'SYNCED' THEN 1 ELSE 0 END) AS unsynced_cnt
+            FROM $TABLE_EVENTS
+            WHERE incident_id != ?
+            GROUP BY incident_id
+            HAVING unsynced_cnt = 0
+            ORDER BY last_ts ASC
+            """.trimIndent(),
+            arrayOf(activeIncidentId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                candidateIncidents.add(c.getString(0))
+            }
+        }
+
+        for (incId in candidateIncidents) {
+            if (total <= TrustLedgerConfig.MAX_PRODUCTION_EVENTS) break
+            val deleted = db.delete(TABLE_EVENTS, "incident_id = ?", arrayOf(incId))
+            db.delete(TABLE_CHECKPOINTS, "incident_id = ?", arrayOf(incId))
+            db.delete(TABLE_INCIDENT_HEALTH, "incident_id = ?", arrayOf(incId))
+            total -= deleted
         }
     }
 
+    /**
+     * Returns stored events strictly in committed storage order (`ORDER BY rowid ASC`) so
+     * storage-level reordering cannot be concealed by sorting.
+     */
     fun getEventsForIncident(incidentId: String, isDemo: Boolean = false): List<TrustLedgerEvent> = synchronized(dbLock) {
         val db = readableDatabase
         val table = tableFor(isDemo)
@@ -187,7 +293,7 @@ class TrustLedgerRepository private constructor(context: Context) :
         val db = readableDatabase
         val table = tableFor(isDemo)
         val list = mutableListOf<TrustLedgerEvent>()
-        db.rawQuery("SELECT * FROM $table ORDER BY timestamp_ms DESC, sequence_number DESC", null).use { c ->
+        db.rawQuery("SELECT * FROM $table ORDER BY timestamp_ms DESC, rowid ASC", null).use { c ->
             while (c.moveToNext()) list.add(fromCursor(c))
         }
         list
@@ -232,6 +338,8 @@ class TrustLedgerRepository private constructor(context: Context) :
             put("verified_at_ms", checkpoint.verifiedAtMs)
             put("provider_label", checkpoint.providerLabel)
             put("is_production_backend", if (checkpoint.isProductionBackend) 1 else 0)
+            put("checkpoint_signature", checkpoint.checkpointSignature.orEmpty())
+            put("checkpoint_key_mode", checkpoint.checkpointKeyMode)
         }
         writableDatabase.insertWithOnConflict(TABLE_CHECKPOINTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -252,29 +360,45 @@ class TrustLedgerRepository private constructor(context: Context) :
                 rootHash = c.getString(c.getColumnIndexOrThrow("root_hash")),
                 verifiedAtMs = c.getLong(c.getColumnIndexOrThrow("verified_at_ms")),
                 providerLabel = c.getString(c.getColumnIndexOrThrow("provider_label")),
-                isProductionBackend = c.getInt(c.getColumnIndexOrThrow("is_production_backend")) == 1
+                isProductionBackend = c.getInt(c.getColumnIndexOrThrow("is_production_backend")) == 1,
+                checkpointSignature = c.getString(c.getColumnIndexOrThrow("checkpoint_signature")).takeIf { it.isNotBlank() },
+                checkpointKeyMode = c.getString(c.getColumnIndexOrThrow("checkpoint_key_mode"))
             )
         }
+    }
+
+    fun verifyIncident(incidentId: String, isDemo: Boolean = false): TrustLedgerVerificationReport {
+        val evs = getEventsForIncident(incidentId, isDemo = isDemo)
+        val ckpt = getLatestCheckpoint(incidentId)
+        val health = if (isDemo) null else getIncidentHealth(incidentId)
+        return TrustLedgerVerifier.verifyIncidentChain(evs, checkpoint = ckpt, health = health)
     }
 
     fun listIncidentSummaries(isDemo: Boolean = false): List<TrustLedgerIncidentSummary> = synchronized(dbLock) {
         val events = getAllEvents(isDemo)
         val grouped = events.groupBy { it.incidentId }
         return grouped.entries.map { (incId, evs) ->
-            val ordered = evs.sortedBy { it.sequenceNumber }
-            val report = TrustLedgerVerifier.verifyIncidentChain(ordered)
-            val latest = ordered.last()
-            val pending = ordered.count { it.syncState == TrustLedgerSyncState.PENDING_SYNC || it.syncState == TrustLedgerSyncState.FAILED }
+            val storedInOrder = getEventsForIncident(incId, isDemo = isDemo)
+            val ckpt = getLatestCheckpoint(incId)
+            val health = if (isDemo) null else getIncidentHealthLocked(incId)
+            val report = TrustLedgerVerifier.verifyIncidentChain(storedInOrder, checkpoint = ckpt, health = health)
+            val latest = storedInOrder.lastOrNull() ?: evs.first()
+            val pending = storedInOrder.count {
+                it.syncState == TrustLedgerSyncState.PENDING_SYNC || it.syncState == TrustLedgerSyncState.FAILED
+            }
             TrustLedgerIncidentSummary(
                 incidentId = incId,
                 sessionId = latest.sessionId,
-                eventCount = ordered.size,
-                latestRiskBand = ordered.lastOrNull { it.riskBand != "UNKNOWN" }?.riskBand ?: latest.riskBand,
-                latestTimestampMs = ordered.maxOf { it.timestampMs },
-                modelIdentity = ordered.lastOrNull { it.modelIdentity.isNotBlank() }?.modelIdentity ?: "Deterministic-Shield",
+                eventCount = storedInOrder.size,
+                latestRiskBand = storedInOrder.lastOrNull { it.riskBand != "UNKNOWN" }?.riskBand ?: latest.riskBand,
+                latestTimestampMs = storedInOrder.maxOf { it.timestampMs },
+                modelIdentity = storedInOrder.lastOrNull { it.modelIdentity.isNotBlank() }?.modelIdentity ?: "Deterministic-Shield",
                 verificationStatus = report.status,
+                integrityLevel = report.integrityLevel,
                 pendingSyncCount = pending,
                 violationCount = report.violationCount,
+                missedOrFailedCount = health?.totalLossCount ?: 0,
+                anchoredSequence = ckpt?.lastSequenceNumber ?: 0L,
                 isDemoRecord = isDemo
             )
         }.sortedByDescending { it.latestTimestampMs }
@@ -282,7 +406,8 @@ class TrustLedgerRepository private constructor(context: Context) :
 
     fun clearProductionForTests() = synchronized(dbLock) {
         writableDatabase.delete(TABLE_EVENTS, null, null)
-        writableDatabase.delete(TABLE_CHECKPOINTS, null, null)
+        writableDatabase.delete(TABLE_CHECKPOINTS, "incident_id != ?", arrayOf(DEMO_INCIDENT_ID))
+        writableDatabase.delete(TABLE_INCIDENT_HEALTH, null, null)
     }
 
     // =========================================================================
@@ -297,7 +422,7 @@ class TrustLedgerRepository private constructor(context: Context) :
         val items = listOf(
             Triple(TrustLedgerEventType.CALL_STARTED, "LOW", "Demo isolated call started on virtual relay"),
             Triple(TrustLedgerEventType.TRANSCRIPT_CAPTURED, "LOW", "Synthetic caller claims enforcement verification"),
-            Triple(TrustLedgerEventType.TOOL_EXECUTED, "REVIEW", "analyze_message + retrieve_incident_memory executed"),
+            Triple(TrustLedgerEventType.TOOL_EXECUTED, "MEDIUM", "analyze_message and retrieve_related_incidents executed"),
             Triple(TrustLedgerEventType.AI_ASSESSMENT, "HIGH", "Synthetic risk escalated to HIGH after coercion cues"),
             Triple(TrustLedgerEventType.ACTION_AUTHORIZED, "HIGH", "User authorized PAUSE_CALL protective action")
         )
@@ -320,9 +445,22 @@ class TrustLedgerRepository private constructor(context: Context) :
         markEventsSyncResult(
             evs.map { it.eventId },
             TrustLedgerSyncState.SYNCED,
-            TrustLedgerVerificationStatus.VERIFIED,
+            TrustLedgerVerificationStatus.PENDING_VERIFICATION,
             isDemo = true
         )
+        evs.lastOrNull()?.let { tail ->
+            saveCheckpoint(
+                TrustLedgerCheckpoint(
+                    checkpointId = "demo-ckpt-clean",
+                    incidentId = inc,
+                    lastSequenceNumber = tail.sequenceNumber,
+                    rootHash = tail.eventHash,
+                    verifiedAtMs = System.currentTimeMillis(),
+                    providerLabel = "DEMO_LOCAL_ANCHOR_NOT_PRODUCTION_BACKEND",
+                    isProductionBackend = false
+                )
+            )
+        }
         getEventsForIncident(inc, isDemo = true)
     }
 
@@ -345,6 +483,12 @@ class TrustLedgerRepository private constructor(context: Context) :
             "incident_id = ? AND sequence_number = ?",
             arrayOf(DEMO_INCIDENT_ID, sequenceToDelete.toString())
         ) > 0
+    }
+
+    fun demoTruncateTailEvent(): Boolean = synchronized(dbLock) {
+        val evs = getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
+        val tail = evs.lastOrNull() ?: return@synchronized false
+        writableDatabase.delete(TABLE_DEMO_EVENTS, "event_id = ?", arrayOf(tail.eventId)) > 0
     }
 
     fun demoReorderEvents(): Boolean = synchronized(dbLock) {
@@ -381,7 +525,7 @@ class TrustLedgerRepository private constructor(context: Context) :
             put("risk_band", first.riskBand)
             put("summary", first.summary)
             put("evidence_refs", JSONArray(first.evidenceRefs).toString())
-            put("prev_hash", first.prevHash) // Replayed old prevHash breaks chain continuity
+            put("prev_hash", first.prevHash)
             put("event_hash", first.eventHash)
             put("sync_state", TrustLedgerSyncState.CONFLICT.name)
             put("verification_status", TrustLedgerVerificationStatus.PENDING_VERIFICATION.name)

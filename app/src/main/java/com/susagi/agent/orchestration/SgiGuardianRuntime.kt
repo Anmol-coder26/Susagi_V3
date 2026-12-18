@@ -184,8 +184,11 @@ object SgiGuardianRuntime {
         refreshStatusLocked(trace)
         val tlIncId = trace.observation.sessionId.ifBlank { trace.incidentId }
         val tlModel = preferredModelId?.takeIf { it.isNotBlank() } ?: trace.routingDecision.mode.name
-        val tlRisk = trace.canonicalAssessment.riskBand.name
+        val tlRisk = com.susagi.trustledger.TrustLedgerCanonicalizer.normalizeRiskBand(trace.canonicalAssessment.riskBand.name)
         val tlEvRefs = trace.registeredEvidence.map { it.evidenceId }
+        val catClean = com.susagi.trustledger.TrustLedgerCanonicalizer.sanitizeFreeField(
+            trace.canonicalAssessment.threatCategory.ifBlank { "UNSPECIFIED" }, 48
+        )
         if (trace.toolCallsExecuted.isNotEmpty()) {
             com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
                 context = persistedAppContext,
@@ -195,7 +198,7 @@ object SgiGuardianRuntime {
                 actor = "GuardianAgentOrchestrator",
                 modelIdentity = tlModel,
                 riskBand = tlRisk,
-                summary = "Executed tools: ${trace.toolCallsExecuted.joinToString(", ") { it.toolId }}",
+                summary = "Executed tools (${trace.toolCallsExecuted.size}): ${trace.toolCallsExecuted.joinToString(",") { it.toolId }}",
                 evidenceRefs = tlEvRefs
             )
         }
@@ -207,7 +210,7 @@ object SgiGuardianRuntime {
             actor = "SgiGuardianRuntime",
             modelIdentity = tlModel,
             riskBand = tlRisk,
-            summary = trace.canonicalAssessment.explanationEn,
+            summary = "AI assessment risk=$tlRisk category=$catClean source=${trace.canonicalAssessment.explanationSource} evidence=${tlEvRefs.size}",
             evidenceRefs = tlEvRefs
         )
     }

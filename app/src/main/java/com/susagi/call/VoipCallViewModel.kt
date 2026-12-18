@@ -622,6 +622,8 @@ class VoipCallViewModel @JvmOverloads constructor(
                     rawTranscriptLines.add(line)
                     rebuildTranscriptUi()
                     val tlSess = manager.currentCallSessionId() ?: _uiState.value.channelName.ifBlank { "active-call" }
+                    val wordCnt = line.text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
+                    val txDigest = com.susagi.trustledger.TrustLedgerCanonicalizer.sha256Prefix(line.text)
                     com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
                         context = getApplication(),
                         incidentId = tlSess,
@@ -629,8 +631,8 @@ class VoipCallViewModel @JvmOverloads constructor(
                         eventType = com.susagi.trustledger.TrustLedgerEventType.TRANSCRIPT_CAPTURED,
                         actor = roleLabelFor(line.speaker),
                         riskBand = _uiState.value.sgiRiskBand ?: "UNKNOWN",
-                        summary = "${roleLabelFor(line.speaker)}: ${line.text}",
-                        evidenceRefs = listOf("stt-${line.timestampMs}")
+                        summary = "Transcript segment finalized (speaker=${roleLabelFor(line.speaker)}, words=$wordCnt, sha=$txDigest)",
+                        evidenceRefs = listOf("stt-${line.timestampMs}", "sha-$txDigest")
                     )
                 } else if (line.text.isNotBlank()) {
                     partialLinesBySpeaker[line.speaker] = line
@@ -735,7 +737,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                         eventType = com.susagi.trustledger.TrustLedgerEventType.WARNING_PRESENTED,
                         actor = "DeterministicShield",
                         riskBand = warn.severity,
-                        summary = "${warn.severity} (${warn.riskScore}/100): ${warn.reason}",
+                        summary = "Shield warning displayed (severity=${warn.severity}, score=${warn.riskScore}/100)",
                         evidenceRefs = listOf("warn-${warn.observedAtMs}")
                     )
                 }
@@ -1018,6 +1020,16 @@ class VoipCallViewModel @JvmOverloads constructor(
                     idempotencyKey = idempKey
                 )
             )
+            com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                context = getApplication(),
+                incidentId = sess,
+                sessionId = sess,
+                eventType = com.susagi.trustledger.TrustLedgerEventType.ACTION_AUTHORIZED,
+                actor = "CentralProtectiveActionPolicy",
+                riskBand = _uiState.value.sgiRiskBand ?: "HIGH",
+                summary = "Policy authorization=${if (centralAuth.authorized) "CONFIRMED" else "DENIED"} action=${actionType.name}",
+                evidenceRefs = listOf(idempKey)
+            )
             val outcome = com.susagi.agent.orchestration.SgiGuardianRuntime.getCommunicationGateway().executeAuthorizedAction(
                 com.susagi.policy.CommunicationExecutionRequest(
                     actionId = "act-$nowMs",
@@ -1079,7 +1091,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                 eventType = com.susagi.trustledger.TrustLedgerEventType.ACTION_EXECUTED,
                 actor = "RtcProtectiveActionExecutor",
                 riskBand = _uiState.value.sgiRiskBand ?: "HIGH",
-                summary = receiptStr,
+                summary = "${outcome.actionType.name} rtc=${outcome.rtcMediaStatus.name} auth=${if (centralAuth.authorized) "CONFIRMED" else "DENIED"}",
                 evidenceRefs = listOf(idempKey)
             )
             if (actionType == com.susagi.policy.CommunicationActionType.END_CALL) {

@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,12 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,6 +71,7 @@ import com.guardian.app.ui.theme.GxTextLo
 import com.guardian.app.ui.theme.GxTextMid
 import com.guardian.app.ui.theme.GxWarning
 import com.guardian.app.ui.theme.GxWarningSoft
+import com.susagi.call.VoipCallViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,10 +96,21 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { TrustLedgerRepository.getInstance(context) }
-    val syncManager = remember { TrustLedgerSyncManager(context) }
+    val syncManager = remember {
+        TrustLedgerSyncManager(
+            context = context,
+            backendBaseUrlProvider = { VoipCallViewModel.resolveBackendUrl(context) },
+            bearerTokenProvider = {
+                val base = VoipCallViewModel.resolveBackendUrl(context)
+                val pid = VoipCallViewModel.resolveOrCreateParticipantId(context)
+                VoipCallViewModel.resolveAuthBearerForActivity(context, pid, forceRefresh = false, backendBaseOverride = base)
+            }
+        )
+    }
 
     val ledgerEnabled by TrustLedgerConfig.enabledFlow.collectAsState(initial = TrustLedgerConfig.isEnabled(context))
     val missedCount by TrustLedgerRecorder.missedEventsCount.collectAsState()
+    val failedWriteCount by TrustLedgerRecorder.failedWritesCount.collectAsState()
     val syncSnapshot by syncManager.snapshot.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Timeline, 2=Demo Sandbox
@@ -120,13 +127,13 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
         val activeInc = selectedIncidentId?.takeIf { id -> loadedInc.any { it.incidentId == id } }
             ?: loadedInc.firstOrNull()?.incidentId
         val tl = activeInc?.let { repo.getEventsForIncident(it, isDemo = false) } ?: emptyList()
-        val vr = if (tl.isNotEmpty()) TrustLedgerVerifier.verifyIncidentChain(tl) else null
+        val vr = activeInc?.let { repo.verifyIncident(it, isDemo = false) }
 
         var demo = repo.getEventsForIncident(TrustLedgerRepository.DEMO_INCIDENT_ID, isDemo = true)
         if (demo.isEmpty()) {
             demo = repo.ensureCleanDemoDataset()
         }
-        val dr = TrustLedgerVerifier.verifyIncidentChain(demo)
+        val dr = repo.verifyIncident(TrustLedgerRepository.DEMO_INCIDENT_ID, isDemo = true)
         withContext(Dispatchers.Main) {
             incidents = loadedInc
             selectedIncidentId = activeInc
@@ -148,7 +155,6 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
             .background(GxBase)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -162,11 +168,12 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                 Column {
                     Text("SuSagi TrustLedger", color = GxTextHi, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (syncSnapshot.isProductionBackend) "HARSH CRYPTO LEDGER" else "DEV ADAPTER (PS-27)",
-                        color = GxPrimary,
+                        if (syncSnapshot.isProductionBackend) "HARSH CRYPTO LEDGER (${syncSnapshot.lastCheckpoint?.checkpointKeyMode ?: "HMAC"})"
+                        else "DEV ADAPTER · LOCAL CHAIN ONLY",
+                        color = if (syncSnapshot.isProductionBackend) GxSafe else GxWarning,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.7.sp
                     )
                 }
             }
@@ -185,7 +192,6 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
 
         Spacer(Modifier.height(10.dp))
 
-        // Navigation Tabs
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Overview", "Timeline", "Demo Sandbox").forEachIndexed { idx, label ->
                 FilterChip(
@@ -201,9 +207,11 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
         when (selectedTab) {
             0 -> {
                 val totalIncidents = incidents.size
-                val verifiedCount = incidents.count { it.verificationStatus == TrustLedgerVerificationStatus.VERIFIED }
+                val backendVerifiedCount = incidents.count { it.integrityLevel == TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED }
+                val localChainCount = incidents.count { it.integrityLevel == TrustLedgerIntegrityLevel.LOCALLY_VERIFIED_HASH_CHAIN }
                 val violationCount = incidents.sumOf { it.violationCount }
                 val pendingSync = incidents.sumOf { it.pendingSyncCount }
+                val totalLoss = missedCount + failedWriteCount + incidents.sumOf { it.missedOrFailedCount }
 
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
                     item {
@@ -217,23 +225,32 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                 Text("LEDGER INTEGRITY OVERVIEW", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     MetricPill("Incidents", "$totalIncidents", GxPrimary)
-                                    MetricPill("Verified", "$verifiedCount", GxSafe)
+                                    MetricPill("Backend Ver.", "$backendVerifiedCount", GxSafe)
+                                    MetricPill("Local Chain", "$localChainCount", GxPrimary)
                                     MetricPill("Pending", "$pendingSync", GxWarning)
                                     MetricPill("Violations", "$violationCount", if (violationCount > 0) GxDanger else GxSafe)
                                 }
-                                if (missedCount > 0) {
-                                    Text("Queue drops reported: $missedCount", color = GxWarning, fontSize = 11.sp)
+                                if (totalLoss > 0) {
+                                    Text(
+                                        "Incomplete audit alert: queue/write losses=$totalLoss (incomplete incidents cannot verify)",
+                                        color = GxDanger,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                                 val ckpt = syncSnapshot.lastCheckpoint
                                 Text(
                                     text = if (ckpt != null) {
-                                        "Checkpoint ${ckpt.checkpointId} (seq=${ckpt.lastSequenceNumber}, ${ckpt.providerLabel})"
+                                        "Checkpoint ${ckpt.checkpointId} (seq=${ckpt.lastSequenceNumber}, backend=${ckpt.isProductionBackend}, ${ckpt.providerLabel})"
                                     } else {
                                         "Last Checkpoint: UNAVAILABLE (pending sync)"
                                     },
                                     color = GxTextMid,
                                     fontSize = 11.sp
                                 )
+                                syncSnapshot.lastSyncError?.let { err ->
+                                    Text("Last sync notice: $err", color = GxWarning, fontSize = 11.sp)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
@@ -291,10 +308,14 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(inc.incidentId, color = GxTextHi, fontWeight = FontWeight.Bold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                                        StatusBadge(inc.verificationStatus)
+                                        IntegrityBadge(inc.integrityLevel)
                                     }
-                                    Text("Risk: ${inc.latestRiskBand} · Events: ${inc.eventCount} · Pending Sync: ${inc.pendingSyncCount}", color = GxTextMid, fontSize = 11.sp)
-                                    Text("Model: ${inc.modelIdentity}", color = GxTextLo, fontSize = 11.sp)
+                                    Text(
+                                        "Risk: ${inc.latestRiskBand} · Events: ${inc.eventCount} · Pending Sync: ${inc.pendingSyncCount} · Losses: ${inc.missedOrFailedCount}",
+                                        color = GxTextMid,
+                                        fontSize = 11.sp
+                                    )
+                                    Text("Model Provenance: ${inc.modelIdentity}", color = GxTextLo, fontSize = 11.sp)
                                 }
                             }
                         }
@@ -339,7 +360,10 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                         Text("Modify Event", fontSize = 11.sp)
                                     }
                                     OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { repo.demoDeleteMiddleEvent(); reloadAll() } }) {
-                                        Text("Delete Event", fontSize = 11.sp)
+                                        Text("Delete Middle", fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { repo.demoTruncateTailEvent(); reloadAll() } }) {
+                                        Text("Truncate Tail", fontSize = 11.sp)
                                     }
                                     OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { repo.demoReorderEvents(); reloadAll() } }) {
                                         Text("Reorder Events", fontSize = 11.sp)
@@ -383,21 +407,29 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
 @Composable
 private fun MetricPill(label: String, value: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+        Text(value, color = color, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
         Text(label, color = GxTextLo, fontSize = 10.sp)
     }
 }
 
 @Composable
-private fun StatusBadge(status: TrustLedgerVerificationStatus) {
-    val (bg, fg) = when (status) {
-        TrustLedgerVerificationStatus.VERIFIED -> GxSafeSoft to GxSafe
-        TrustLedgerVerificationStatus.INTEGRITY_VIOLATION -> GxDangerSoft to GxDanger
-        TrustLedgerVerificationStatus.PENDING_SYNC, TrustLedgerVerificationStatus.PENDING_VERIFICATION -> GxWarningSoft to GxWarning
-        TrustLedgerVerificationStatus.UNAVAILABLE -> GxSurfaceAlt to GxTextLo
+private fun IntegrityBadge(level: TrustLedgerIntegrityLevel) {
+    val (label, bg, fg) = when (level) {
+        TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED ->
+            Triple("BACKEND VERIFIED", GxSafeSoft, GxSafe)
+        TrustLedgerIntegrityLevel.LOCALLY_VERIFIED_HASH_CHAIN ->
+            Triple("LOCAL CHAIN ONLY", GxPrimarySoft, GxPrimary)
+        TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION ->
+            Triple("PENDING BACKEND VER.", GxWarningSoft, GxWarning)
+        TrustLedgerIntegrityLevel.INCOMPLETE_AUDIT_HISTORY ->
+            Triple("INCOMPLETE HISTORY", GxDangerSoft, GxDanger)
+        TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION ->
+            Triple("INTEGRITY VIOLATION", GxDangerSoft, GxDanger)
+        TrustLedgerIntegrityLevel.VERIFICATION_UNAVAILABLE ->
+            Triple("UNAVAILABLE", GxSurfaceAlt, GxTextLo)
     }
     Surface(color = bg, shape = GxShapePill, border = BorderStroke(0.5.dp, fg.copy(alpha = 0.6f))) {
-        Text(status.name, color = fg, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+        Text(label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 
@@ -408,22 +440,25 @@ private fun VerificationCard(
     report: TrustLedgerVerificationReport?,
     onVerify: () -> Unit
 ) {
-    val status = report?.status ?: TrustLedgerVerificationStatus.UNAVAILABLE
+    val level = report?.integrityLevel ?: TrustLedgerIntegrityLevel.VERIFICATION_UNAVAILABLE
     Card(
         colors = CardDefaults.cardColors(containerColor = GxSurface),
-        border = BorderStroke(1.dp, if (status == TrustLedgerVerificationStatus.INTEGRITY_VIOLATION) GxDanger else GxBorder),
+        border = BorderStroke(
+            1.dp,
+            if (level == TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION || level == TrustLedgerIntegrityLevel.INCOMPLETE_AUDIT_HISTORY) GxDanger else GxBorder
+        ),
         shape = GxShapeMd,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                StatusBadge(status)
+                IntegrityBadge(level)
             }
             Text("Incident: $incidentId", color = GxTextHi, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             Text(report?.summary ?: "No verification run yet.", color = GxTextMid, fontSize = 12.sp)
-            report?.violations?.take(3)?.forEach { v ->
-                Text("• [seq=${v.sequenceNumber}] ${v.reason}", color = GxDanger, fontSize = 11.sp)
+            report?.violations?.take(4)?.forEach { v ->
+                Text("• [seq=${v.sequenceNumber} ${v.code}] ${v.reason}", color = GxDanger, fontSize = 11.sp)
             }
             OutlinedButton(onClick = onVerify, shape = GxShapeSm) {
                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(14.dp))

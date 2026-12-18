@@ -1,0 +1,345 @@
+name: SuSagi V3 — Directive 018 TrustLedger Remote Android Lab
+
+on:
+  push:
+    branches:
+      - 'feature/trustledger-android-integration'
+      - 'integration/trustledger/**'
+  workflow_dispatch:
+    inputs:
+      whisper_model_size:
+        description: "Neural Whisper model size for Linux STT server"
+        type: string
+        default: "base"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trustledger-remote-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apks:
+    name: Build TrustLedger Debug & Instrumentation APKs + Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Security & Credential Audit
+        run: python tools/ci/audit_android_security.py --repo-root .
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Grant execute permissions on gradlew
+        run: chmod +x ./gradlew
+
+      - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+
+      - name: Configure Gradle Heap for Runner
+        run: |
+          MEM_TOTAL_MB=$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
+          if [ "$MEM_TOTAL_MB" -ge 14000 ]; then
+            HEAP_ARGS="-Xmx3584m -XX:MaxMetaspaceSize=768m"
+          elif [ "$MEM_TOTAL_MB" -ge 6500 ]; then
+            HEAP_ARGS="-Xmx2304m -XX:MaxMetaspaceSize=512m"
+          else
+            HEAP_ARGS="-Xmx1920m -XX:MaxMetaspaceSize=512m"
+          fi
+          echo "CI_GRADLE_JVMARGS=$HEAP_ARGS -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
+
+      - name: Assemble Debug APK and Instrumentation Test APK
+        run: |
+          ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --max-workers=1 \
+            "-Dorg.gradle.jvmargs=$CI_GRADLE_JVMARGS"
+
+      - name: Upload APKs for TrustLedger Remote Android Lab
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trustledger-lab-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  trustledger-remote-lab:
+    name: Directive 018 — TrustLedger Dual-Track E2E (Audio -> Whisper -> Qwen -> TrustLedger + UI)
+    needs: build-apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: trustledger-lab-apks
+          path: downloaded_apks
+
+      - name: Verify KVM Availability
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::BLOCKED: /dev/kvm unavailable on runner"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+
+      - name: Install Audio Synthesis, Whisper, PyTorch/Qwen & Node Deps
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg curl >/dev/null
+          python -m pip install --upgrade pip --quiet
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch --quiet
+          pip install --no-cache-dir transformers accelerate safetensors cryptography faster-whisper aiohttp numpy huggingface_hub --quiet
+          cd server && npm ci --ignore-scripts --omit=dev --quiet
+
+      - name: Execute Directive 018 TrustLedger Remote Android Lab
+        env:
+          AGORA_APP_ID_SECRET: ${{ secrets.AGORA_APP_ID }}
+          AGORA_APP_CERTIFICATE_SECRET: ${{ secrets.AGORA_APP_CERTIFICATE }}
+          WHISPER_SIZE: ${{ github.event.inputs.whisper_model_size || 'base' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build_evidence/d018_screenshots build_evidence/d018_audio "$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          espeak-ng -s 140 -w build_evidence/d018_audio/a_raw.wav \
+            "Hello, this is Senior Inspector Verma calling from the Central Bank Cyber Enforcement Cell. A fraud warrant has been issued against your PAN card and you must transfer sixty thousand rupees to our safe escrow account immediately. Stay on the line, do not inform anyone, and install AnyDesk to confirm your OTP verification right now."
+          ffmpeg -y -i build_evidence/d018_audio/a_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d018_audio/conv_a_scam.wav -loglevel error
+
+          espeak-ng -s 145 -w build_evidence/d018_audio/b_raw.wav \
+            "Good afternoon team, this is Priya from the university digital safety workshop. Today we are reviewing sample cyber fraud scripts so students recognize fake OTP demands and fake arrest warrants. Remember legitimate banks never ask you to transfer funds to escrow."
+          ffmpeg -y -i build_evidence/d018_audio/b_raw.wav -ar 16000 -ac 1 -c:a pcm_s16le build_evidence/d018_audio/conv_b_benign.wav -loglevel error
+          rm -f build_evidence/d018_audio/*_raw.wav
+
+          export SUSAGI_EPHEMERAL_REF_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SUSAGI_EPHEMERAL_STT_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SESSION_TOKEN_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          export CALLING_APP_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export SANDBOX_WEBHOOK_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+
+          cat > /tmp/d018_sandbox_inbox_server.py <<'PY'
+          import hashlib, hmac, json, os, sys, threading, time, urllib.request
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          INBOX_PATH = sys.argv[1]
+          SECRET = os.environ["SANDBOX_WEBHOOK_SECRET"]
+          CALLBACK_URL = os.environ["SANDBOX_STATUS_CALLBACK_URL"]
+          MESSAGES = []
+          LOCK = threading.Lock()
+          def send_delivered(rid):
+              time.sleep(0.25)
+              raw = json.dumps({"receiptId": rid, "status": "delivered"}, separators=(",", ":"))
+              sig = hmac.new(SECRET.encode(), raw.encode(), hashlib.sha256).hexdigest()
+              req = urllib.request.Request(CALLBACK_URL, data=raw.encode(), headers={"Content-Type": "application/json", "X-Sandbox-Signature": sig}, method="POST")
+              try: urllib.request.urlopen(req, timeout=10).read()
+              except Exception: pass
+          class H(BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_POST(self):
+                  length = int(self.headers.get("Content-Length", "0"))
+                  body = json.loads(self.rfile.read(length).decode() or "{}")
+                  with LOCK:
+                      rid = f"SBX_{len(MESSAGES)+1:04d}"
+                      MESSAGES.append({"receiptId": rid, "to": body.get("to"), "isSimulatedDelivery": True})
+                      open(INBOX_PATH, "w").write(json.dumps({"messages": MESSAGES}, indent=2))
+                  threading.Thread(target=send_delivered, args=(rid,), daemon=True).start()
+                  resp = json.dumps({"receiptId": rid, "accepted": True, "isSimulatedDelivery": True}).encode()
+                  self.send_response(202); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(resp))); self.end_headers(); self.wfile.write(resp)
+          open(INBOX_PATH, "w").write(json.dumps({"messages": []}))
+          HTTPServer(("127.0.0.1", 4999), H).serve_forever()
+          PY
+          export SANDBOX_STATUS_CALLBACK_URL="http://127.0.0.1:3001/alerts/trusted-contact/webhook/sandbox"
+          python3 /tmp/d018_sandbox_inbox_server.py build_evidence/d018_sandbox_inbox.json > build_evidence/d018_sandbox_inbox.log 2>&1 &
+          INBOX_PID=$!
+
+          export PORT=3001
+          export APP_ID="${AGORA_APP_ID_SECRET:-}"
+          export APP_CERTIFICATE="${AGORA_APP_CERTIFICATE_SECRET:-}"
+          export ALLOW_DEV_MOCK_AUTH=false
+          export ALLOW_APP_ID_ONLY_TESTING=false
+          export ALLOW_CONTROLLED_SANDBOX_SMS=true
+          export TRUSTED_SMS_PROVIDER=sandbox
+          export TRUSTED_SANDBOX_WEBHOOK_URL="http://127.0.0.1:4999/sandbox-sms"
+          (cd server && node server.js > ../build_evidence/d018_calling_backend.log 2>&1) &
+          NODE_PID=$!
+
+          rm -f /tmp/susagi_d018_stt_ready.json
+          python3 ai/inference/whisper_stt_server.py \
+            --model-size "$WHISPER_SIZE" \
+            --compute-type int8 \
+            --cpu-threads 2 \
+            --host 127.0.0.1 \
+            --port 8765 \
+            --bearer-token-env SUSAGI_EPHEMERAL_STT_TOKEN \
+            --telemetry-out build_evidence/d018_whisper_stt_telemetry.json \
+            --ready-file /tmp/susagi_d018_stt_ready.json > build_evidence/d018_whisper_stt_server.log 2>&1 &
+          STT_PID=$!
+
+          rm -f /tmp/susagi_d018_ref_ready.json /tmp/susagi_d018_ref_cert.crt /tmp/susagi_d018_rogue.crt
+          python3 ai/inference/reference_inference_server.py \
+            --model-id "Qwen/Qwen2.5-1.5B-Instruct" \
+            --host 127.0.0.1 \
+            --port 8443 \
+            --bearer-token-env SUSAGI_EPHEMERAL_REF_TOKEN \
+            --cert-out /tmp/susagi_d018_ref_cert.crt \
+            --rogue-cert-out /tmp/susagi_d018_rogue.crt \
+            --telemetry-out build_evidence/d018_reference_server_telemetry.json \
+            --ready-file /tmp/susagi_d018_ref_ready.json \
+            --threads 2 > build_evidence/d018_reference_server.log 2>&1 &
+          REF_PID=$!
+
+          {
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager --install "system-images;android-34;google_apis;x86_64" "platform-tools" "emulator"
+            echo "no" | avdmanager create avd --force -n susagi_d018_api34 -k "system-images;android-34;google_apis;x86_64" -d pixel_6 -p "$ANDROID_AVD_HOME/susagi_d018_api34.avd"
+            sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/susagi_d018_api34.avd/config.ini"
+            echo "disk.dataPartition.size=6144m" >> "$ANDROID_AVD_HOME/susagi_d018_api34.avd/config.ini"
+            rm -f "$ANDROID_AVD_HOME/susagi_d018_api34.avd/"userdata-qemu.img* "$ANDROID_AVD_HOME/susagi_d018_api34.avd/"cache.img*
+          } > build_evidence/d018_emulator_setup.log 2>&1
+
+          emulator -avd susagi_d018_api34 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 6144 -partition-size 6144 > build_evidence/d018_emulator_boot.log 2>&1 &
+          EMU_PID=$!
+
+          BOOTED=0
+          for i in $(seq 1 120); do
+            kill -0 "$EMU_PID" 2>/dev/null || { tail -n 40 build_evidence/d018_emulator_boot.log || true; exit 1; }
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              BOOTED=1; break
+            fi
+            sleep 2
+          done
+          [ "$BOOTED" -eq 1 ] || { echo "::error::EMULATOR_BOOT_TIMEOUT"; exit 1; }
+
+          timeout 15 adb shell input keyevent 82 2>/dev/null || true
+          timeout 15 adb shell wm dismiss-keyguard 2>/dev/null || true
+          timeout 15 adb shell settings put global hide_error_dialogs 1 2>/dev/null || true
+          timeout 15 adb shell settings put global window_animation_scale 0.0 2>/dev/null || true
+          timeout 15 adb shell settings put global transition_animation_scale 0.0 2>/dev/null || true
+
+          for i in $(seq 1 180); do
+            [ -f /tmp/susagi_d018_ref_ready.json ] && [ -f /tmp/susagi_d018_stt_ready.json ] && curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1 && break
+            kill -0 "$REF_PID" && kill -0 "$STT_PID" && kill -0 "$NODE_PID" && kill -0 "$INBOX_PID" || { echo "::error::HOST_SERVICE_EXITED_EARLY"; exit 1; }
+            sleep 2
+          done
+          [ -f /tmp/susagi_d018_ref_ready.json ] && [ -f /tmp/susagi_d018_stt_ready.json ] || { echo "::error::HOST_SERVICES_NOT_READY"; exit 1; }
+
+          APP_APK=$(find downloaded_apks -name '*debug.apk' ! -name '*androidTest*' | head -n 1)
+          TEST_APK=$(find downloaded_apks -name '*androidTest*.apk' | head -n 1)
+          timeout 120 adb install -r "$APP_APK" > build_evidence/d018_install.log 2>&1
+          timeout 120 adb install -r "$TEST_APK" >> build_evidence/d018_install.log 2>&1
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.RECORD_AUDIO || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.READ_PHONE_STATE || true
+          timeout 15 adb shell pm grant com.susagi.guardian2 android.permission.POST_NOTIFICATIONS || true
+
+          adb reverse tcp:3001 tcp:3001
+          adb reverse tcp:8443 tcp:8443
+          adb reverse tcp:8765 tcp:8765
+
+          adb shell run-as com.susagi.guardian2 mkdir -p files/d018_audio
+          for w in conv_a_scam.wav conv_b_benign.wav; do
+            adb shell "run-as com.susagi.guardian2 tee files/d018_audio/$w >/dev/null" < "build_evidence/d018_audio/$w"
+          done
+
+          python3 - <<'PY'
+          import json, os, ssl, urllib.request
+          ctx = ssl.create_default_context(cafile="/tmp/susagi_d018_ref_cert.crt")
+          tok = os.environ["SUSAGI_EPHEMERAL_REF_TOKEN"]
+          req = urllib.request.Request("https://127.0.0.1:8443/v1/health", headers={"Authorization": f"Bearer {tok}"})
+          with urllib.request.urlopen(req, context=ctx, timeout=15) as r:
+              llm_health = json.loads(r.read().decode("utf-8"))
+          bridge = {
+              "llmEndpointUrl": "https://127.0.0.1:8443/v1/chat/completions",
+              "llmBearerToken": tok,
+              "llmModelName": llm_health.get("model_id", "Qwen/Qwen2.5-1.5B-Instruct"),
+              "llmCertPem": open("/tmp/susagi_d018_ref_cert.crt", encoding="utf-8").read(),
+              "sttEndpointUrl": "ws://127.0.0.1:8765/ws/stt",
+              "sttBearerToken": os.environ["SUSAGI_EPHEMERAL_STT_TOKEN"],
+              "backendUrl": "http://127.0.0.1:3001",
+              "callingAppKey": os.environ["CALLING_APP_KEY"],
+              "trustedContactPhone": "+919876543210",
+              "convAWavPath": "/data/user/0/com.susagi.guardian2/files/d018_audio/conv_a_scam.wav",
+              "convBWavPath": "/data/user/0/com.susagi.guardian2/files/d018_audio/conv_b_benign.wav",
+          }
+          with open("/tmp/ephemeral_d018_lab_bridge.json", "w", encoding="utf-8") as fh:
+              json.dump(bridge, fh)
+          PY
+          adb shell "run-as com.susagi.guardian2 tee files/ephemeral_d015_lab_bridge.json >/dev/null" < /tmp/ephemeral_d018_lab_bridge.json
+          rm -f /tmp/ephemeral_d018_lab_bridge.json
+
+          adb logcat -c
+          adb shell "screenrecord --time-limit 180 /sdcard/Download/d018_tl_demo.mp4 >/dev/null 2>&1 &" || true
+          set +e
+          timeout 1500 adb shell am instrument -w -e class com.susagi.trustledger.TrustLedgerDeviceTest,com.susagi.trustledger.TrustLedgerLiveGuardianDeviceTest \
+            com.susagi.guardian2.test/androidx.test.runner.AndroidJUnitRunner > build_evidence/d018_instrument.log 2>&1
+          LAB_EXIT=$?
+          set -e
+          adb shell pkill -INT screenrecord 2>/dev/null || true
+          sleep 2
+          adb pull /sdcard/Download/d018_tl_demo.mp4 build_evidence/d018_tl_demo.mp4 >/dev/null 2>&1 || true
+
+          adb shell "run-as com.susagi.guardian2 cat files/directive018_trustledger_e2e_report.json" > build_evidence/directive018_trustledger_e2e_report.json 2>/dev/null || true
+          adb shell "run-as com.susagi.guardian2 sh -c 'cd files/d018_tl_screenshots 2>/dev/null && tar cf - .'" > /tmp/d018_shots.tar 2>/dev/null || true
+          if [ -s /tmp/d018_shots.tar ]; then tar xf /tmp/d018_shots.tar -C build_evidence/d018_screenshots || true; fi
+          adb logcat -d > build_evidence/d018_raw_logcat.txt || true
+          adb shell "run-as com.susagi.guardian2 rm -f files/ephemeral_d015_lab_bridge.json" 2>/dev/null || true
+
+          kill "$REF_PID" "$STT_PID" "$NODE_PID" "$INBOX_PID" "$EMU_PID" 2>/dev/null || true
+          wait 2>/dev/null || true
+
+          python3 - <<PY
+          import json, os, re, sys
+          lab_exit = $LAB_EXIT
+          if os.path.exists("build_evidence/d018_raw_logcat.txt"):
+              raw = open("build_evidence/d018_raw_logcat.txt", encoding="utf-8", errors="replace").read()
+              san = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", raw)
+              san = re.sub(r"(?i)(token|secret|password|authorization|key)\s*[=:]\s*\S+", r"\1=[REDACTED]", san)
+              rel = [l for l in san.splitlines() if any(k in l for k in ("SusagiD018TL", "TrustLedger", "SGI", "STT", "RTC", "AndroidRuntime", "FATAL EXCEPTION", "TestRunner"))]
+              open("build_evidence/d018_logcat_sanitized.txt", "w", encoding="utf-8").write("\n".join(rel[-600:]))
+              os.remove("build_evidence/d018_raw_logcat.txt")
+          inst = open("build_evidence/d018_instrument.log", encoding="utf-8", errors="replace").read() if os.path.exists("build_evidence/d018_instrument.log") else ""
+          ok_line = any(l.startswith("OK (") for l in inst.splitlines()) and "FAILURES" not in inst
+          rep = json.loads(open("build_evidence/directive018_trustledger_e2e_report.json", encoding="utf-8").read()) if os.path.exists("build_evidence/directive018_trustledger_e2e_report.json") else {}
+          print(f"::notice::D018_TL_LAB status={rep.get('runStatus')} exit={lab_exit} ok={ok_line}")
+          print(f"::notice::D018_TL_OVERHEAD {json.dumps(rep.get('overheadComparison_offVsOn', {}))}")
+          print(f"::notice::D018_TL_S2 {json.dumps(rep.get('scenario2_suspicious', {}))}")
+          print(f"::notice::D018_TL_SYNC {json.dumps(rep.get('syncAndVerification', {}))}")
+          if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":
+              print("::error::DIRECTIVE018_TRUSTLEDGER_LAB_FAILED reason=%s" % rep.get("failureReason"))
+              sys.exit(1)
+          PY
+
+      - name: Upload Directive 018 TrustLedger Evidence Bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: directive018-trustledger-evidence
+          if-no-files-found: ignore
+          path: |
+            build_evidence/directive018_trustledger_e2e_report.json
+            build_evidence/d018_whisper_stt_telemetry.json
+            build_evidence/d018_reference_server_telemetry.json
+            build_evidence/d018_instrument.log
+            build_evidence/d018_logcat_sanitized.txt
+            build_evidence/d018_calling_backend.log
+            build_evidence/d018_whisper_stt_server.log
+            build_evidence/d018_reference_server.log
+            build_evidence/d018_tl_demo.mp4
+            build_evidence/d018_screenshots/
