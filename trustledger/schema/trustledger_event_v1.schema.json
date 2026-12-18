@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://susagi.local/schemas/trustledger_event_v1.schema.json",
+  "title": "SuSagi TrustLedger Shared Contract V1",
+  "description": "Versioned tamper-evident cryptographic event, batch sync, verification, and checkpoint contract compatible with Anmol's TrustLedgerEvent.kt / TrustLedgerVerifier.kt / TrustLedgerApiClient.kt and Harsh's Cryptographic TrustLedger Security Engine.",
+  "x-contract-metadata": {
+    "schemaVersion": "trustledger-v1",
+    "genesisHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hashAlgorithm": "SHA-256",
+    "canonicalSerializationV1": [
+      "\"v1\"",
+      "prevHash",
+      "incidentId",
+      "sessionId",
+      "sequenceNumber (decimal integer string)",
+      "eventType",
+      "timestampMs (decimal integer string)",
+      "actor",
+      "modelIdentity",
+      "riskBand",
+      "summary",
+      "evidenceRefs sorted ascending (lexicographic) joined by ','"
+    ],
+    "canonicalDelimiter": "|",
+    "checkpointSignatureAlgorithm": "HMAC-SHA256",
+    "privacyRedactionRule": "Replace \\b\\d{4,12}\\b in summary with [REDACTED_DIGITS], normalize \\n to space, truncate to 220 chars before hashing."
+  },
+  "$defs": {
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "TrustLedgerEventType": {
+      "type": "string",
+      "enum": [
+        "CALL_STARTED",
+        "TRANSCRIPT_CAPTURED",
+        "AI_ASSESSMENT",
+        "TOOL_EXECUTED",
+        "WARNING_PRESENTED",
+        "ACTION_AUTHORIZED",
+        "ACTION_EXECUTED",
+        "NOTIFICATION_DISPATCHED",
+        "CALL_ENDED"
+      ]
+    },
+    "TrustLedgerSyncState": {
+      "type": "string",
+      "enum": [
+        "LOCAL_ONLY",
+        "PENDING_SYNC",
+        "SYNCED",
+        "CONFLICT",
+        "FAILED"
+      ]
+    },
+    "TrustLedgerVerificationStatus": {
+      "type": "string",
+      "enum": [
+        "VERIFIED",
+        "PENDING_VERIFICATION",
+        "PENDING_SYNC",
+        "INTEGRITY_VIOLATION",
+        "UNAVAILABLE"
+      ]
+    },
+    "TrustLedgerEventV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "incidentId",
+        "sessionId",
+        "sequenceNumber",
+        "eventType",
+        "timestampMs",
+        "actor",
+        "modelIdentity",
+        "riskBand",
+        "summary",
+        "evidenceRefs",
+        "prevHash",
+        "eventHash"
+      ],
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "incidentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sequenceNumber": { "type": "integer", "minimum": 1 },
+        "eventType": { "$ref": "#/$defs/TrustLedgerEventType" },
+        "timestampMs": { "type": "integer", "minimum": 0 },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "modelIdentity": { "type": "string", "maxLength": 256 },
+        "riskBand": {
+          "type": "string",
+          "enum": ["HIGH", "LOW", "UNKNOWN", "MEDIUM", "CRITICAL"]
+        },
+        "summary": { "type": "string", "maxLength": 220 },
+        "evidenceRefs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "prevHash": { "$ref": "#/$defs/Sha256Hex" },
+        "eventHash": { "$ref": "#/$defs/Sha256Hex" },
+        "syncState": { "$ref": "#/$defs/TrustLedgerSyncState" },
+        "verificationStatus": { "$ref": "#/$defs/TrustLedgerVerificationStatus" },
+        "isDemoRecord": { "type": "boolean" },
+        "schemaVersion": { "type": "string", "const": "trustledger-v1" }
+      }
+    },
+    "TrustLedgerCheckpointV1": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "checkpointId",
+        "incidentId",
+        "lastSequenceNumber",
+        "rootHash",
+        "verifiedAtMs",
+        "providerLabel",
+        "isProductionBackend"
+      ],
+      "properties": {
+        "checkpointId": { "type": "string", "minLength": 1 },
+        "incidentId": { "type": "string", "minLength": 1 },
+        "lastSequenceNumber": { "type": "integer", "minimum": 1 },
+        "rootHash": { "$ref": "#/$defs/Sha256Hex" },
+        "verifiedAtMs": { "type": "integer", "minimum": 0 },
+        "providerLabel": { "type": "string" },
+        "isProductionBackend": { "type": "boolean" },
+        "schemaVersion": { "type": "string", "const": "trustledger-v1" },
+        "signatureAlgorithm": { "type": "string", "const": "HMAC-SHA256" },
+        "checkpointKeyMode": {
+          "type": "string",
+          "enum": ["CONFIGURED_HMAC_SECRET", "EPHEMERAL_DEV_SECRET"]
+        },
+        "checkpointSignature": { "$ref": "#/$defs/Sha256Hex" }
+      }
+    },
+    "TrustLedgerBatchUploadRequestV1": {
+      "type": "object",
+      "required": ["events"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/TrustLedgerEventV1" }
+        }
+      }
+    },
+    "TrustLedgerBatchUploadResponseV1": {
+      "type": "object",
+      "required": [
+        "acceptedIds",
+        "rejectedIds",
+        "checkpoint",
+        "providerLabel",
+        "isProductionBackend"
+      ],
+      "properties": {
+        "acceptedIds": { "type": "array", "items": { "type": "string" } },
+        "rejectedIds": { "type": "array", "items": { "type": "string" } },
+        "checkpoint": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/TrustLedgerCheckpointV1" }
+          ]
+        },
+        "providerLabel": { "type": "string" },
+        "isProductionBackend": { "type": "boolean" },
+        "error": { "type": ["string", "null"] },
+        "schemaVersion": { "type": "string", "const": "trustledger-v1" },
+        "duplicateIds": { "type": "array", "items": { "type": "string" } },
+        "rejectedReasons": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "incidentSyncStates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "incidentId",
+              "persistedEventCount",
+              "expectedNextSequence",
+              "expectedPrevHash",
+              "rootHash"
+            ],
+            "properties": {
+              "incidentId": { "type": "string" },
+              "persistedEventCount": { "type": "integer", "minimum": 0 },
+              "expectedNextSequence": { "type": "integer", "minimum": 1 },
+              "expectedPrevHash": { "$ref": "#/$defs/Sha256Hex" },
+              "rootHash": { "$ref": "#/$defs/Sha256Hex" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

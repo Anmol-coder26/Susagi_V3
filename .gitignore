@@ -74,3 +74,6 @@ SUSAGI_VIDEO_PRODUCTION/editing_project/*_frames/
 ai/reports/dir011_eval_cache/
 ai/reports/dir014_eval_cache/
 **/__pycache__/
+server/.data/
+server/*.tmp
+

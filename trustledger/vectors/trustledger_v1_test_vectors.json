@@ -1,0 +1,438 @@
+{
+  "schemaVersion": "trustledger-v1",
+  "genesisHash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "ownerAccountValid": "user-alpha-001",
+  "unauthorizedAccount": "user-mallory-002",
+  "canonicalFormat": "v1|prevHash|incidentId|sessionId|sequenceNumber|eventType|timestampMs|actor|modelIdentity|riskBand|summary|sortedEvidenceRefsCsv",
+  "vectors": {
+    "vector_1_valid_4_event_chain": {
+      "description": "Clean 4-event SHA-256 hash chain from genesis through AI_ASSESSMENT.",
+      "expectedStatus": "VERIFIED",
+      "expectedRootHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89",
+      "canonicalPayloads": [
+        {
+          "sequenceNumber": 1,
+          "eventId": "tl-vec-001",
+          "canonicalPayload": "v1|0000000000000000000000000000000000000000000000000000000000000000|inc-tl-vector-001|sess-tl-vector-001|1|CALL_STARTED|1735689600000|GuardianOrchestrator|qwen2.5-1.5b-qlora-v34-r2-dir014|UNKNOWN|Incoming call monitoring session initialized.|call:sess-tl-vector-001",
+          "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+        },
+        {
+          "sequenceNumber": 2,
+          "eventId": "tl-vec-002",
+          "canonicalPayload": "v1|71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9|inc-tl-vector-001|sess-tl-vector-001|2|TRANSCRIPT_CAPTURED|1735689605000|WhisperSTT|qwen2.5-1.5b-qlora-v34-r2-dir014|UNKNOWN|Caller claims KYC expired and requests OTP [REDACTED_DIGITS] verification.|asr:whisper-base,turn:2",
+          "eventHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d"
+        },
+        {
+          "sequenceNumber": 3,
+          "eventId": "tl-vec-003",
+          "canonicalPayload": "v1|f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d|inc-tl-vector-001|sess-tl-vector-001|3|TOOL_EXECUTED|1735689609000|InspectUrlTool|qwen2.5-1.5b-qlora-v34-r2-dir014|HIGH|inspect_url flagged typo-squatted KYC domain with credential harvest form.|ev-domain-age,ev-url-1",
+          "eventHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881"
+        },
+        {
+          "sequenceNumber": 4,
+          "eventId": "tl-vec-004",
+          "canonicalPayload": "v1|40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881|inc-tl-vector-001|sess-tl-vector-001|4|AI_ASSESSMENT|1735689612000|QwenGuardianAgent|qwen2.5-1.5b-qlora-v34-r2-dir014|HIGH|High-confidence phishing/KYC scam confirmed from URL tool receipt.|ev-domain-age,ev-url-1,turn:2",
+          "eventHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89"
+        }
+      ],
+      "events": [
+        {
+          "eventId": "tl-vec-001",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 1,
+          "eventType": "CALL_STARTED",
+          "timestampMs": 1735689600000,
+          "actor": "GuardianOrchestrator",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "UNKNOWN",
+          "summary": "Incoming call monitoring session initialized.",
+          "evidenceRefs": [
+            "call:sess-tl-vector-001"
+          ],
+          "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+        },
+        {
+          "eventId": "tl-vec-002",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 2,
+          "eventType": "TRANSCRIPT_CAPTURED",
+          "timestampMs": 1735689605000,
+          "actor": "WhisperSTT",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "UNKNOWN",
+          "summary": "Caller claims KYC expired and requests OTP [REDACTED_DIGITS] verification.",
+          "evidenceRefs": [
+            "turn:2",
+            "asr:whisper-base"
+          ],
+          "prevHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d"
+        },
+        {
+          "eventId": "tl-vec-003",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 3,
+          "eventType": "TOOL_EXECUTED",
+          "timestampMs": 1735689609000,
+          "actor": "InspectUrlTool",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "inspect_url flagged typo-squatted KYC domain with credential harvest form.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "ev-domain-age"
+          ],
+          "prevHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881"
+        },
+        {
+          "eventId": "tl-vec-004",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 4,
+          "eventType": "AI_ASSESSMENT",
+          "timestampMs": 1735689612000,
+          "actor": "QwenGuardianAgent",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "High-confidence phishing/KYC scam confirmed from URL tool receipt.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "turn:2",
+            "ev-domain-age"
+          ],
+          "prevHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89"
+        }
+      ]
+    },
+    "vector_2_modified_event": {
+      "description": "Event sequenceNumber=2 summary altered after signing without updating eventHash.",
+      "expectedStatus": "INTEGRITY_VIOLATION",
+      "expectedViolationCodes": [
+        "PAYLOAD_HASH_MISMATCH"
+      ],
+      "events": [
+        {
+          "eventId": "tl-vec-001",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 1,
+          "eventType": "CALL_STARTED",
+          "timestampMs": 1735689600000,
+          "actor": "GuardianOrchestrator",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "UNKNOWN",
+          "summary": "Incoming call monitoring session initialized.",
+          "evidenceRefs": [
+            "call:sess-tl-vector-001"
+          ],
+          "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+        },
+        {
+          "eventId": "tl-vec-002",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 2,
+          "eventType": "TRANSCRIPT_CAPTURED",
+          "timestampMs": 1735689605000,
+          "actor": "WhisperSTT",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "UNKNOWN",
+          "summary": "Routine bank reminder without any urgency or risk.",
+          "evidenceRefs": [
+            "turn:2",
+            "asr:whisper-base"
+          ],
+          "prevHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d"
+        },
+        {
+          "eventId": "tl-vec-003",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 3,
+          "eventType": "TOOL_EXECUTED",
+          "timestampMs": 1735689609000,
+          "actor": "InspectUrlTool",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "inspect_url flagged typo-squatted KYC domain with credential harvest form.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "ev-domain-age"
+          ],
+          "prevHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881"
+        },
+        {
+          "eventId": "tl-vec-004",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 4,
+          "eventType": "AI_ASSESSMENT",
+          "timestampMs": 1735689612000,
+          "actor": "QwenGuardianAgent",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "High-confidence phishing/KYC scam confirmed from URL tool receipt.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "turn:2",
+            "ev-domain-age"
+          ],
+          "prevHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89"
+        }
+      ]
+    },
+    "vector_3_missing_intermediate_event": {
+      "description": "Sequence gap caused by deleting sequenceNumber=2 (events 1, 3, 4 submitted).",
+      "expectedStatus": "INTEGRITY_VIOLATION",
+      "expectedViolationCodes": [
+        "SEQUENCE_GAP",
+        "BROKEN_PREV_HASH"
+      ],
+      "events": [
+        {
+          "eventId": "tl-vec-001",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 1,
+          "eventType": "CALL_STARTED",
+          "timestampMs": 1735689600000,
+          "actor": "GuardianOrchestrator",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "UNKNOWN",
+          "summary": "Incoming call monitoring session initialized.",
+          "evidenceRefs": [
+            "call:sess-tl-vector-001"
+          ],
+          "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+        },
+        {
+          "eventId": "tl-vec-003",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 3,
+          "eventType": "TOOL_EXECUTED",
+          "timestampMs": 1735689609000,
+          "actor": "InspectUrlTool",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "inspect_url flagged typo-squatted KYC domain with credential harvest form.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "ev-domain-age"
+          ],
+          "prevHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881"
+        },
+        {
+          "eventId": "tl-vec-004",
+          "incidentId": "inc-tl-vector-001",
+          "sessionId": "sess-tl-vector-001",
+          "sequenceNumber": 4,
+          "eventType": "AI_ASSESSMENT",
+          "timestampMs": 1735689612000,
+          "actor": "QwenGuardianAgent",
+          "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+          "riskBand": "HIGH",
+          "summary": "High-confidence phishing/KYC scam confirmed from URL tool receipt.",
+          "evidenceRefs": [
+            "ev-url-1",
+            "turn:2",
+            "ev-domain-age"
+          ],
+          "prevHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881",
+          "syncState": "SYNCED",
+          "verificationStatus": "VERIFIED",
+          "isDemoRecord": false,
+          "eventHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89"
+        }
+      ]
+    },
+    "vector_4_unauthorized_or_replayed_event": {
+      "description": "Replay attack (event #1 replayed at sequenceNumber=5) and unauthorized cross-user submission.",
+      "replaySubVector": {
+        "expectedStatus": "INTEGRITY_VIOLATION",
+        "expectedViolationCodes": [
+          "REPLAYED_EVENT_HASH",
+          "BROKEN_PREV_HASH",
+          "PAYLOAD_HASH_MISMATCH"
+        ],
+        "events": [
+          {
+            "eventId": "tl-vec-001",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 1,
+            "eventType": "CALL_STARTED",
+            "timestampMs": 1735689600000,
+            "actor": "GuardianOrchestrator",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "UNKNOWN",
+            "summary": "Incoming call monitoring session initialized.",
+            "evidenceRefs": [
+              "call:sess-tl-vector-001"
+            ],
+            "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+          },
+          {
+            "eventId": "tl-vec-002",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 2,
+            "eventType": "TRANSCRIPT_CAPTURED",
+            "timestampMs": 1735689605000,
+            "actor": "WhisperSTT",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "UNKNOWN",
+            "summary": "Caller claims KYC expired and requests OTP [REDACTED_DIGITS] verification.",
+            "evidenceRefs": [
+              "turn:2",
+              "asr:whisper-base"
+            ],
+            "prevHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d"
+          },
+          {
+            "eventId": "tl-vec-003",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 3,
+            "eventType": "TOOL_EXECUTED",
+            "timestampMs": 1735689609000,
+            "actor": "InspectUrlTool",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "HIGH",
+            "summary": "inspect_url flagged typo-squatted KYC domain with credential harvest form.",
+            "evidenceRefs": [
+              "ev-url-1",
+              "ev-domain-age"
+            ],
+            "prevHash": "f8ee26724b08a859a72e59b11ea6251c2069594001f5ec1da8c06d17b247188d",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881"
+          },
+          {
+            "eventId": "tl-vec-004",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 4,
+            "eventType": "AI_ASSESSMENT",
+            "timestampMs": 1735689612000,
+            "actor": "QwenGuardianAgent",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "HIGH",
+            "summary": "High-confidence phishing/KYC scam confirmed from URL tool receipt.",
+            "evidenceRefs": [
+              "ev-url-1",
+              "turn:2",
+              "ev-domain-age"
+            ],
+            "prevHash": "40176484ee430eb08856e9e1fc41bdba646171bfb992ade6860ffd54c9f16881",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "8fc49ef7242ba13efdc0acf28cf7423c5c9d9577ce5818b7ad0bceda62356a89"
+          },
+          {
+            "eventId": "tl-vec-replay-005",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 5,
+            "eventType": "CALL_STARTED",
+            "timestampMs": 1735689600000,
+            "actor": "GuardianOrchestrator",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "UNKNOWN",
+            "summary": "Incoming call monitoring session initialized.",
+            "evidenceRefs": [
+              "call:sess-tl-vector-001"
+            ],
+            "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+          }
+        ]
+      },
+      "unauthorizedSubmissionSubVector": {
+        "incidentOwnerUid": "user-alpha-001",
+        "attackerUid": "user-mallory-002",
+        "expectedHttpStatus": 403,
+        "expectedError": "UNAUTHORIZED_INCIDENT_OWNER",
+        "targetIncidentId": "inc-tl-vector-001",
+        "events": [
+          {
+            "eventId": "tl-vec-replay-005",
+            "incidentId": "inc-tl-vector-001",
+            "sessionId": "sess-tl-vector-001",
+            "sequenceNumber": 5,
+            "eventType": "CALL_STARTED",
+            "timestampMs": 1735689600000,
+            "actor": "GuardianOrchestrator",
+            "modelIdentity": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+            "riskBand": "UNKNOWN",
+            "summary": "Incoming call monitoring session initialized.",
+            "evidenceRefs": [
+              "call:sess-tl-vector-001"
+            ],
+            "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "syncState": "SYNCED",
+            "verificationStatus": "VERIFIED",
+            "isDemoRecord": false,
+            "eventHash": "71387e5d45e83b39c37b0eabff2ba8e39b2f07135007beb204b26c9f9f92dac9"
+          }
+        ]
+      }
+    }
+  }
+}
