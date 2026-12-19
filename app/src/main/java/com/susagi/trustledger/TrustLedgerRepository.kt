@@ -446,6 +446,7 @@ class TrustLedgerRepository private constructor(context: Context) :
     fun ensureCleanDemoDataset(baseTs: Long = System.currentTimeMillis()): List<TrustLedgerEvent> = synchronized(dbLock) {
         val db = writableDatabase
         db.delete(TABLE_DEMO_EVENTS, null, null)
+        db.delete(TABLE_CHECKPOINTS, "incident_id = ?", arrayOf(DEMO_INCIDENT_ID))
         val inc = DEMO_INCIDENT_ID
         val sess = "demo-call-ps27"
         val items = listOf(
