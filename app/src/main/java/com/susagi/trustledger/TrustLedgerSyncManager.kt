@@ -101,6 +101,13 @@ class TrustLedgerSyncManager(
             )
         }
         res.checkpoint?.let { repo.saveCheckpoint(it) }
+        val acceptedSet = res.acceptedIds.toHashSet()
+        val syncedIncidentIds = pending.filter { it.eventId in acceptedSet }.map { it.incidentId }.distinct()
+        for (incId in syncedIncidentIds) {
+            if (incId != res.checkpoint?.incidentId) {
+                client.fetchLatestCheckpoint(incId)?.let { repo.saveCheckpoint(it) }
+            }
+        }
 
         val remaining = repo.getPendingSyncEvents(limit = 100).size
         _snapshot.value = TrustLedgerSyncSnapshot(

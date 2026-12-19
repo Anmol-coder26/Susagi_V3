@@ -543,7 +543,9 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 backendPersistedCount = serverLedger?.optJSONArray("events")?.length() ?: 0
                 assertTrue("Server must persist >= ${syncedMsgEvents.size} events for $msgIncId", backendPersistedCount >= syncedMsgEvents.size)
 
-                val serverCkptJson = serverLedger?.optJSONObject("latestCheckpoint") ?: msgSyncRes.checkpoint?.let {
+                val serverCkptJson = serverLedger?.optJSONObject("checkpoint")
+                    ?: serverLedger?.optJSONObject("latestCheckpoint")
+                    ?: msgSyncRes.checkpoint?.takeIf { it.incidentId == msgIncId }?.let {
                     JSONObject().apply {
                         put("checkpointId", it.checkpointId)
                         put("incidentId", it.incidentId)
