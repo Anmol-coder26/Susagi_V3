@@ -210,9 +210,22 @@ object SgiGuardianRuntime {
             actor = "SgiGuardianRuntime",
             modelIdentity = tlModel,
             riskBand = tlRisk,
-            summary = "AI assessment risk=$tlRisk category=$catClean source=${trace.canonicalAssessment.explanationSource} evidence=${tlEvRefs.size}",
+            summary = "stage=DECISION_RECORDED risk=$tlRisk category=$catClean source=${trace.canonicalAssessment.explanationSource} evidence=${tlEvRefs.size}",
             evidenceRefs = tlEvRefs
         )
+        if (tlRisk != "LOW" || trace.canonicalAssessment.recommendedProtectiveAction != com.susagi.intelligence.ProtectiveActionRecommendation.ALLOW_WITH_GUIDANCE) {
+            com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                context = persistedAppContext,
+                incidentId = tlIncId,
+                sessionId = trace.observation.sessionId,
+                eventType = com.susagi.trustledger.TrustLedgerEventType.WARNING_PRESENTED,
+                actor = "SgiGuardianRuntime",
+                modelIdentity = tlModel,
+                riskBand = tlRisk,
+                summary = "stage=PROTECTIVE_ACTION_PROPOSED action=${trace.canonicalAssessment.recommendedProtectiveAction.name} risk=$tlRisk",
+                evidenceRefs = tlEvRefs
+            )
+        }
     }
 
     private val activeSessions = mutableMapOf<String, TrustedSessionRecord>()
@@ -1082,7 +1095,21 @@ object SgiGuardianRuntime {
             authorizationContext = resolvedAuth
         )
         val effectiveTtlMs = resolveTaskTtlMs()
-        return scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
+        val task = scheduler.submitObservation(triggerType, obs, priority, ttlMs = effectiveTtlMs)
+        if (task != null) {
+            val words = rawContent.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
+            val digest = com.susagi.trustledger.TrustLedgerCanonicalizer.sha256Prefix(rawContent, 12)
+            com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
+                context = context ?: persistedAppContext,
+                incidentId = sessionId,
+                sessionId = sessionId,
+                eventType = com.susagi.trustledger.TrustLedgerEventType.TRANSCRIPT_CAPTURED,
+                actor = "SgiGuardianRuntime",
+                riskBand = "UNKNOWN",
+                summary = "stage=OBSERVATION_RECEIVED channel=${inputChannel.name} words=$words digest=$digest urls=${extractedUrls.size}"
+            )
+        }
+        return task
     }
 
     private fun resolveTaskTtlMs(): Long {

@@ -40,6 +40,7 @@ class TrustLedgerRepository private constructor(context: Context) :
         }
     }
 
+    private val appContext: Context = context.applicationContext
     private val dbLock = Any()
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -329,7 +330,26 @@ class TrustLedgerRepository private constructor(context: Context) :
         }
     }
 
-    fun saveCheckpoint(checkpoint: TrustLedgerCheckpoint) = synchronized(dbLock) {
+    fun saveCheckpoint(checkpoint: TrustLedgerCheckpoint): Boolean = synchronized(dbLock) {
+        val existing = getLatestCheckpointLocked(checkpoint.incidentId)
+        if (existing != null) {
+            if (checkpoint.lastSequenceNumber < existing.lastSequenceNumber) {
+                recordIncidentLossLocked(
+                    checkpoint.incidentId,
+                    isWriteFailure = true,
+                    reason = "CHECKPOINT_ROLLBACK_REJECTED:${checkpoint.lastSequenceNumber}<${existing.lastSequenceNumber}"
+                )
+                return@synchronized false
+            }
+            if (checkpoint.lastSequenceNumber == existing.lastSequenceNumber && checkpoint.rootHash != existing.rootHash) {
+                recordIncidentLossLocked(
+                    checkpoint.incidentId,
+                    isWriteFailure = true,
+                    reason = "CHECKPOINT_EQUIVOCATION_REJECTED:seq=${checkpoint.lastSequenceNumber}"
+                )
+                return@synchronized false
+            }
+        }
         val cv = ContentValues().apply {
             put("incident_id", checkpoint.incidentId)
             put("checkpoint_id", checkpoint.checkpointId)
@@ -342,9 +362,18 @@ class TrustLedgerRepository private constructor(context: Context) :
             put("checkpoint_key_mode", checkpoint.checkpointKeyMode)
         }
         writableDatabase.insertWithOnConflict(TABLE_CHECKPOINTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        true
+    }
+
+    fun getDatabaseSizeBytes(): Long = synchronized(dbLock) {
+        runCatching { appContext.getDatabasePath(DB_NAME).length() }.getOrDefault(0L)
     }
 
     fun getLatestCheckpoint(incidentId: String? = null): TrustLedgerCheckpoint? = synchronized(dbLock) {
+        getLatestCheckpointLocked(incidentId)
+    }
+
+    private fun getLatestCheckpointLocked(incidentId: String? = null): TrustLedgerCheckpoint? {
         val sql = if (incidentId != null) {
             "SELECT * FROM $TABLE_CHECKPOINTS WHERE incident_id = ? LIMIT 1"
         } else {
@@ -352,8 +381,8 @@ class TrustLedgerRepository private constructor(context: Context) :
         }
         val args = if (incidentId != null) arrayOf(incidentId) else null
         readableDatabase.rawQuery(sql, args).use { c ->
-            if (!c.moveToFirst()) return@synchronized null
-            TrustLedgerCheckpoint(
+            if (!c.moveToFirst()) return null
+            return TrustLedgerCheckpoint(
                 checkpointId = c.getString(c.getColumnIndexOrThrow("checkpoint_id")),
                 incidentId = c.getString(c.getColumnIndexOrThrow("incident_id")),
                 lastSequenceNumber = c.getLong(c.getColumnIndexOrThrow("last_sequence_number")),

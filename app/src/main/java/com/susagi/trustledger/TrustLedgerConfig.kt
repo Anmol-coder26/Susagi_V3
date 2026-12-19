@@ -29,7 +29,9 @@ object TrustLedgerConfig {
     fun isEnabled(context: Context?): Boolean {
         cachedEnabled?.let { return it }
         if (context == null) return DEFAULT_ENABLED
-        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ctx = context.applicationContext ?: context
+        val sp = runCatching { ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+            ?: return DEFAULT_ENABLED
         val v = sp.getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
         cachedEnabled = v
         _enabledFlow.value = v
@@ -37,10 +39,11 @@ object TrustLedgerConfig {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ENABLED, enabled)
-            .commit()
+        val ctx = context.applicationContext ?: context
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean(KEY_ENABLED, enabled)
+            ?.commit()
         cachedEnabled = enabled
         _enabledFlow.value = enabled
     }
@@ -61,13 +64,13 @@ object TrustLedgerConfig {
     }
 
     fun isDemoSyncDelayed(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_DELAY_SYNC_DEMO, false)
+        (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_DELAY_SYNC_DEMO, false) ?: false
 
     fun setDemoSyncDelayed(context: Context, delayed: Boolean) {
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_DELAY_SYNC_DEMO, delayed)
-            .commit()
+        (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean(KEY_DELAY_SYNC_DEMO, delayed)
+            ?.commit()
     }
 }

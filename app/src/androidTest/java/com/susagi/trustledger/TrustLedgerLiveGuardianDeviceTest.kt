@@ -470,9 +470,41 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
             TrustLedgerRecorder.drainPendingWrites(ctx)
 
             val msgPreSmsEvents = repo.getEventsForIncident(msgIncId)
+            assertTrue("Non-VOIP incident must record stage=OBSERVATION_RECEIVED", msgPreSmsEvents.any { it.summary.contains("OBSERVATION_RECEIVED") })
             assertTrue("Non-VOIP incident must record TOOL_EXECUTED", msgPreSmsEvents.any { it.eventType == TrustLedgerEventType.TOOL_EXECUTED })
             assertTrue("Non-VOIP incident must record AI_ASSESSMENT", msgPreSmsEvents.any { it.eventType == TrustLedgerEventType.AI_ASSESSMENT })
+            assertTrue("Non-VOIP incident must record PROTECTIVE_ACTION_PROPOSED", msgPreSmsEvents.any { it.summary.contains("PROTECTIVE_ACTION_PROPOSED") })
             assertTrue("Non-VOIP ledger must redact OTP/URL", msgPreSmsEvents.none { it.summary.contains("884422") || it.summary.contains("axis-kyc-verify-demo") })
+
+            // Counterfactual Branch B (Benign Non-VOIP observation -> evidence-dependent divergence -> non-HIGH, no escalation)
+            val benignMsgIncId = "msg-d019-benign-${System.currentTimeMillis() % 100000}"
+            val benignTask = SgiGuardianRuntime.submitInputObservation(
+                context = ctx,
+                triggerType = ProactiveTriggerType.SHARE_MESSAGE,
+                inputChannel = CanonicalInputType.MESSAGE,
+                rawContent = "Reminder: Your university digital safety workshop attendance certificate is ready at the front desk tomorrow at 10 AM. No payment or link required.",
+                source = "workshop-desk",
+                sessionId = benignMsgIncId,
+                extractedUrls = emptyList()
+            )
+            assertNotNull("Benign Non-VOIP SGI task must be accepted", benignTask)
+            var benignTrace: com.susagi.agent.orchestration.AgentExecutionTrace? = null
+            val benignDeadline = System.currentTimeMillis() + 200_000L
+            while (System.currentTimeMillis() < benignDeadline) {
+                benignTrace = SgiGuardianRuntime.recentTraces.value.firstOrNull { it.observation.sessionId == benignMsgIncId }
+                if (benignTrace != null) break
+                delay(250L)
+            }
+            assertNotNull("Benign Non-VOIP AI trace must complete", benignTrace)
+            val resolvedBenignTrace = benignTrace!!
+            assertTrue(
+                "Counterfactual benign observation must not escalate to HIGH",
+                resolvedBenignTrace.canonicalAssessment.riskBand.name != "HIGH"
+            )
+            TrustLedgerRecorder.drainPendingWrites(ctx)
+            val benignEvents = repo.getEventsForIncident(benignMsgIncId)
+            assertTrue("Benign incident must record AI_ASSESSMENT", benignEvents.any { it.eventType == TrustLedgerEventType.AI_ASSESSMENT })
+            assertTrue("Benign incident must not propose protective intervention", benignEvents.none { it.summary.contains("PROTECTIVE_ACTION_PROPOSED") })
 
             // Native SMS Composer Fallback on non-VOIP incident -> ALERT_PREPARED -> SMS_COMPOSER_OPENED -> DELIVERY_UNVERIFIED
             val preparedSms = TrustedContactAlertSender.prepareNativeSmsAlert(
@@ -612,6 +644,12 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("backendMissingRejected", backendMissingRejected)
                 put("backendReorderRejected", backendReorderRejected)
             })
+            report.put("scenario7B_benignBranch", JSONObject().apply {
+                put("incidentId", benignMsgIncId)
+                put("riskBand", resolvedBenignTrace.canonicalAssessment.riskBand.name)
+                put("toolsExecuted", JSONArray(resolvedBenignTrace.toolCallsExecuted.map { it.toolId }))
+                put("eventCount", benignEvents.size)
+            })
             report.put("scenario8_nativeSmsFallback", JSONObject().apply {
                 put("prepared", preparedSms.success)
                 put("composerOpened", launchedSms.composerOpened)
@@ -626,6 +664,7 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("postSyncIntegrityLevel", postSyncReport.integrityLevel.name)
                 put("postSyncStatus", postSyncReport.status.name)
                 put("verifyLatencyMs", verifyLatencyMs)
+                put("dbSizeBytes", repo.getDatabaseSizeBytes())
             })
             report.put("scenario6_restartVerified", true)
             flushReport("COMPLETED_SUCCESS")
