@@ -100,6 +100,18 @@ object TrustLedgerVerifier {
         var expectedPrevHash = TrustLedgerCanonicalizer.GENESIS_HASH
 
         for (ev in events) {
+            if (ev.incidentId != incidentId) {
+                violations.add(
+                    TrustLedgerViolation(
+                        sequenceNumber = ev.sequenceNumber,
+                        eventId = ev.eventId,
+                        code = "CROSS_INCIDENT_SUBSTITUTION",
+                        reason = "Event '${ev.eventId}' belongs to '${ev.incidentId}', not '$incidentId'",
+                        expectedHash = incidentId,
+                        actualHash = ev.incidentId
+                    )
+                )
+            }
             if (!seenIds.add(ev.eventId)) {
                 violations.add(
                     TrustLedgerViolation(
@@ -215,6 +227,7 @@ object TrustLedgerVerifier {
         val hasAuthoritativeCheckpoint = checkpoint != null &&
             checkpoint.isProductionBackend &&
             !checkpoint.checkpointSignature.isNullOrBlank() &&
+            checkpoint.checkpointSignature.length >= 64 &&
             trailingUnanchored == 0
 
         val hasUnsynced = events.any {

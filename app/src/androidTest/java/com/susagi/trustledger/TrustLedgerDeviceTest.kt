@@ -2,6 +2,8 @@ package com.susagi.trustledger
 
 import android.content.Intent
 import android.test.InstrumentationTestCase
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,6 +133,48 @@ class TrustLedgerDeviceTest : InstrumentationTestCase() {
         assertTrue(smsEvents.any { it.summary.contains("SMS_COMPOSER_OPENED") })
         assertTrue(smsEvents.any { it.summary.contains("DELIVERY_UNVERIFIED") })
         assertTrue(smsEvents.none { it.summary.contains("DELIVERY_CONFIRMED") })
+
+        // 7. Checkpoint rollback rejection on real SQLite store
+        val ckptHigh = TrustLedgerCheckpoint(
+            checkpointId = "ckpt-high",
+            incidentId = incId,
+            lastSequenceNumber = 5L,
+            rootHash = repo.getEventsForIncident(incId).last().eventHash,
+            verifiedAtMs = System.currentTimeMillis(),
+            providerLabel = "SUSAGI_HARSH_TRUSTLEDGER_ENGINE_V1",
+            isProductionBackend = true,
+            checkpointSignature = "a".repeat(64)
+        )
+        assertTrue(repo.saveCheckpoint(ckptHigh))
+        val ckptRollback = ckptHigh.copy(checkpointId = "ckpt-low", lastSequenceNumber = 2L)
+        assertFalse("Checkpoint rollback must be rejected", repo.saveCheckpoint(ckptRollback))
+        assertEquals(5L, repo.getLatestCheckpoint(incId)?.lastSequenceNumber)
+
+        // 8. Concurrent coroutine recording (40 events) + SQLite close/reopen + DB size check
+        val concInc = "inc-conc-sqlite"
+        val dbBefore = repo.getDatabaseSizeBytes()
+        kotlinx.coroutines.coroutineScope {
+            (1..40).map { idx ->
+                async {
+                    TrustLedgerRecorder.recordAsync(
+                        context = ctx,
+                        incidentId = concInc,
+                        sessionId = concInc,
+                        eventType = TrustLedgerEventType.TOOL_EXECUTED,
+                        actor = "ConcurrentWorker",
+                        riskBand = "LOW",
+                        summary = "Concurrent step #$idx"
+                    )
+                }
+            }.awaitAll()
+        }
+        TrustLedgerRecorder.drainPendingWrites(ctx)
+        repo.close()
+        val reopenedEvents = repo.getEventsForIncident(concInc)
+        assertEquals(40, reopenedEvents.size)
+        assertEquals((1L..40L).toList(), reopenedEvents.map { it.sequenceNumber })
+        assertEquals(TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION, repo.verifyIncident(concInc).integrityLevel)
+        assertTrue("TrustLedger SQLite DB must exist and stay non-empty", repo.getDatabaseSizeBytes() >= dbBefore && repo.getDatabaseSizeBytes() > 0L)
 
         TrustLedgerConfig.resetForTests(ctx, enabled = false)
     }

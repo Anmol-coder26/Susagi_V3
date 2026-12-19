@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.guardian.app.protect.advanced.TrustedContactAlertSender
 import com.guardian.app.ui.theme.GuardianTheme
+import com.susagi.agent.orchestration.AgentExecutionTrace
+import com.susagi.agent.orchestration.SgiGuardianRuntime
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
 import com.guardian.app.ui.theme.GxDanger
@@ -113,6 +115,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     val missedCount by TrustLedgerRecorder.missedEventsCount.collectAsState()
     val failedWriteCount by TrustLedgerRecorder.failedWritesCount.collectAsState()
     val syncSnapshot by syncManager.snapshot.collectAsState()
+    val recentTraces by SgiGuardianRuntime.recentTraces.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Timeline, 2=Demo Sandbox
     var incidents by remember { mutableStateOf<List<TrustLedgerIncidentSummary>>(emptyList()) }
@@ -326,7 +329,20 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
             }
 
             1 -> {
+                val activeIncSummary = incidents.firstOrNull { it.incidentId == selectedIncidentId }
+                val activeTrace = recentTraces.firstOrNull {
+                    it.observation.sessionId == selectedIncidentId || it.incidentId == selectedIncidentId
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                    item {
+                        IncidentIntelligenceCard(
+                            incidentId = selectedIncidentId ?: "NONE",
+                            summary = activeIncSummary,
+                            trace = activeTrace,
+                            events = timelineEvents,
+                            syncSnapshot = syncSnapshot
+                        )
+                    }
                     item {
                         VerificationCard(
                             title = "INCIDENT INTEGRITY VERIFICATION",
@@ -450,6 +466,64 @@ private fun IntegrityBadge(level: TrustLedgerIntegrityLevel) {
     }
     Surface(color = bg, shape = GxShapePill, border = BorderStroke(0.5.dp, fg.copy(alpha = 0.6f))) {
         Text(label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+    }
+}
+
+@Composable
+private fun IncidentIntelligenceCard(
+    incidentId: String,
+    summary: TrustLedgerIncidentSummary?,
+    trace: AgentExecutionTrace?,
+    events: List<TrustLedgerEvent>,
+    syncSnapshot: TrustLedgerSyncSnapshot
+) {
+    val riskBand = summary?.latestRiskBand ?: trace?.canonicalAssessment?.riskBand?.name ?: "UNKNOWN"
+    val threatCat = trace?.canonicalAssessment?.threatCategory?.ifBlank { "Unspecified" } ?: "Recorded Incident"
+    val uncertainty = trace?.canonicalAssessment?.uncertainty?.ifBlank { "Verify independently" } ?: "Local metadata record"
+    val recAction = trace?.canonicalAssessment?.recommendedProtectiveAction?.name ?: "MONITOR"
+    val evidenceRefs = (trace?.registeredEvidence?.map { it.evidenceId }.orEmpty() + events.flatMap { it.evidenceRefs }).distinct()
+    val explanation = trace?.finalExplanation?.takeIf { it.isNotBlank() }?.let {
+        TrustLedgerCanonicalizer.redactSensitiveText(it, 180)
+    } ?: events.lastOrNull { it.eventType == TrustLedgerEventType.AI_ASSESSMENT }?.summary
+        ?: "Waiting for AI assessment summary."
+    val actionOutcome = events.lastOrNull {
+        it.eventType == TrustLedgerEventType.ACTION_EXECUTED || it.eventType == TrustLedgerEventType.NOTIFICATION_DISPATCHED
+    }?.summary ?: "No protective intervention executed"
+    val invStatus = when {
+        events.any { it.eventType == TrustLedgerEventType.ACTION_EXECUTED } -> "Protective Action Executed"
+        events.any { it.eventType == TrustLedgerEventType.AI_ASSESSMENT } -> "AI Assessment Recorded"
+        events.isNotEmpty() -> "Active Observation"
+        else -> "No Events"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GxSurface),
+        border = BorderStroke(1.dp, GxBorder),
+        shape = GxShapeMd,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("SECURITY INCIDENT INTELLIGENCE", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                summary?.let { IntegrityBadge(it.integrityLevel) }
+            }
+            Text("Incident: $incidentId · Status: $invStatus", color = GxTextHi, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+            Text("Threat Category: $threatCat · Risk: $riskBand", color = GxWarning, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("Uncertainty: $uncertainty", color = GxTextMid, fontSize = 11.sp)
+            Text("Explanation: $explanation", color = GxTextHi, fontSize = 11.sp)
+            Text(
+                "Evidence (${evidenceRefs.size}): ${evidenceRefs.take(4).joinToString(", ").ifBlank { "none" }}",
+                color = GxTextMid,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace
+            )
+            Text("Recommended Action: $recAction · Outcome: $actionOutcome", color = GxTextMid, fontSize = 11.sp)
+            Text(
+                "Sync State: pending=${summary?.pendingSyncCount ?: 0} · provider=${syncSnapshot.lastCheckpoint?.providerLabel ?: if (syncSnapshot.isProductionBackend) "Harsh Backend" else "Dev Adapter"} · losses=${summary?.missedOrFailedCount ?: 0}",
+                color = GxTextLo,
+                fontSize = 10.sp
+            )
+        }
     }
 }
 

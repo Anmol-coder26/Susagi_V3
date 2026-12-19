@@ -332,6 +332,7 @@ jobs:
           print(f"::notice::D018_TL_S1 {json.dumps(rep.get('scenario1_benign', {}))}")
           print(f"::notice::D018_TL_S2 {json.dumps(rep.get('scenario2_suspicious', {}))}")
           print(f"::notice::D018_TL_MSG {json.dumps(rep.get('scenario7_nonVoipMessageInvestigation', {}))}")
+          print(f"::notice::D018_TL_MSG_BENIGN {json.dumps(rep.get('scenario7B_benignBranch', {}))}")
           print(f"::notice::D018_TL_SMS {json.dumps(rep.get('scenario8_nativeSmsFallback', {}))}")
           print(f"::notice::D018_TL_SYNC {json.dumps(rep.get('syncAndVerification', {}))}")
           if lab_exit != 0 or not ok_line or rep.get("runStatus") != "COMPLETED_SUCCESS":

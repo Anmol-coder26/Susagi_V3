@@ -1,5 +1,7 @@
 # Complete Feature Inventory & Verification Status — SuSagi V3 Baseline
 
+> **Superseded for Current Program Tracking:** See [ENGINEERING_COMMAND_CENTRE.md](./ENGINEERING_COMMAND_CENTRE.md) for current Directive 019 verified capability states (`LIVE BACKEND VERIFIED`, `EMULATOR VERIFIED`, `INTEGRATION VERIFIED`, `BLOCKED`) and TrustLedger PS-27 evidence. Below is preserved as the V2->V3 migration baseline record.
+
 **Baseline Commit:** V2 Golden (`3c6dbb9`) -> V3 Initial Migration  
 **Status Vocabulary:** `VERIFIED_WORKING` · `IMPLEMENTED_UNVERIFIED` · `PARTIALLY_WORKING` · `BROKEN` · `EXPERIMENTAL` · `PLANNED` · `UNKNOWN`
 
