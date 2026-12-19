@@ -352,7 +352,7 @@ jobs:
               p = os.path.join("build_evidence", fname)
               if os.path.exists(p):
                   txt = clean(open(p, encoding="utf-8", errors="replace").read())
-                  tail = txt[-2800:].replace("\n", " | ")
+                  tail = txt[-3500:].replace("\n", " | ") if fname != "d018_instrument.log" else txt.replace("\n", " | ")
                   print(f"::notice::D018_DIAG_{fname} size={len(txt)} tail={tail}")
           PY
 
