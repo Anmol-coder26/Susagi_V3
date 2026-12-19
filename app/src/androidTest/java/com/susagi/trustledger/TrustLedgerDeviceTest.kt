@@ -41,7 +41,7 @@ class TrustLedgerDeviceTest : InstrumentationTestCase() {
         assertTrue(TrustLedgerRecorder.recordAsync(ctx, incId, incId, TrustLedgerEventType.TOOL_EXECUTED, "GuardianAgentOrchestrator", modelIdentity = "Qwen/Qwen2.5-1.5B-Instruct", riskBand = "REVIEW", summary = "Executed analyze_message", evidenceRefs = listOf("ev-1")))
         assertTrue(TrustLedgerRecorder.recordAsync(ctx, incId, incId, TrustLedgerEventType.AI_ASSESSMENT, "SgiGuardianRuntime", modelIdentity = "Qwen/Qwen2.5-1.5B-Instruct", riskBand = "HIGH", summary = "AI assessment risk=HIGH", evidenceRefs = listOf("ev-1")))
         assertTrue(TrustLedgerRecorder.recordAsync(ctx, incId, incId, TrustLedgerEventType.ACTION_EXECUTED, "RtcProtectiveActionExecutor", riskBand = "HIGH", summary = "PAUSE_CALL executed"))
-        TrustLedgerRecorder.drainPendingWrites(ctx)
+        TrustLedgerRecorder.drainPendingWrites(ctx, timeoutMs = 15_000L)
 
         val recorded = repo.getEventsForIncident(incId)
         assertEquals(5, recorded.size)
@@ -126,7 +126,7 @@ class TrustLedgerDeviceTest : InstrumentationTestCase() {
         assertEquals(Intent.ACTION_SENDTO, capturedIntentAction)
         assertTrue(launched.composerOpened)
         assertEquals(com.guardian.app.protect.advanced.NativeSmsDeliveryState.DELIVERY_UNVERIFIED, launched.deliveryState)
-        TrustLedgerRecorder.drainPendingWrites(ctx)
+        TrustLedgerRecorder.drainPendingWrites(ctx, timeoutMs = 15_000L)
         val smsEvents = repo.getEventsForIncident(smsInc)
         assertEquals(3, smsEvents.size)
         assertTrue(smsEvents.any { it.summary.contains("ALERT_PREPARED") })
@@ -168,7 +168,7 @@ class TrustLedgerDeviceTest : InstrumentationTestCase() {
                 }
             }.awaitAll()
         }
-        TrustLedgerRecorder.drainPendingWrites(ctx)
+        TrustLedgerRecorder.drainPendingWrites(ctx, timeoutMs = 15_000L)
         repo.close()
         val reopenedEvents = repo.getEventsForIncident(concInc)
         assertEquals(40, reopenedEvents.size)
