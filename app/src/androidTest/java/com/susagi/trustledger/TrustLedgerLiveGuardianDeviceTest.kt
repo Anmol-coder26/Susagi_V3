@@ -185,6 +185,7 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 connectLatencyMs = connectLatencyMs,
                 firstPartialLatencyMs = finalState.firstPartialLatencyMs ?: -1L,
                 finalTranscriptLatencyMs = finalState.audioToTranscriptLatencyMs ?: -1L,
+                firstWarningLatencyMs = finalState.firstWarningLatencyMs ?: -1L,
                 sgiAssessmentLatencyMs = finalState.sgiAssessmentLatencyMs ?: -1L,
                 controlLatencyMs = controlLatencyMs,
                 riskBand = finalState.sgiRiskBand ?: "UNKNOWN",
@@ -211,6 +212,7 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
         val connectLatencyMs: Long,
         val firstPartialLatencyMs: Long,
         val finalTranscriptLatencyMs: Long,
+        val firstWarningLatencyMs: Long,
         val sgiAssessmentLatencyMs: Long,
         val controlLatencyMs: Long,
         val riskBand: String,
@@ -509,29 +511,60 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 backendPersistedCount = serverLedger?.optJSONArray("events")?.length() ?: 0
                 assertTrue("Server must persist >= ${syncedMsgEvents.size} events for $msgIncId", backendPersistedCount >= syncedMsgEvents.size)
 
-                val cleanServerVer = httpProbe.verifySubmittedOnBackend(msgIncId, syncedMsgEvents)
-                backendCleanVerified = cleanServerVer?.optBoolean("verified", false) == true
-                assertTrue("Harsh /verify must pass clean non-VOIP chain", backendCleanVerified)
+                val serverCkptJson = serverLedger?.optJSONObject("latestCheckpoint") ?: msgSyncRes.checkpoint?.let {
+                    JSONObject().apply {
+                        put("checkpointId", it.checkpointId)
+                        put("incidentId", it.incidentId)
+                        put("lastSequenceNumber", it.lastSequenceNumber)
+                        put("rootHash", it.rootHash)
+                        put("verifiedAtMs", it.verifiedAtMs)
+                        put("providerLabel", it.providerLabel)
+                        put("isProductionBackend", it.isProductionBackend)
+                        it.checkpointSignature?.let { sig -> put("checkpointSignature", sig) }
+                        put("checkpointKeyMode", it.checkpointKeyMode)
+                        put("schemaVersion", it.schemaVersion)
+                    }
+                }
+                val cleanServerVer = httpProbe.verifySubmittedOnBackend(msgIncId, syncedMsgEvents, checkpoint = serverCkptJson)
+                backendCleanVerified = cleanServerVer?.optString("status") == "VERIFIED" &&
+                    cleanServerVer.optInt("violationCount", -1) == 0 &&
+                    (serverCkptJson == null || cleanServerVer.optJSONObject("checkpointVerification")?.optBoolean("validCombined", false) == true)
+                assertTrue("Harsh /verify must pass clean non-VOIP chain (${cleanServerVer?.toString()})", backendCleanVerified)
 
                 val modEvents = syncedMsgEvents.toMutableList().apply {
                     if (size >= 2) set(1, get(1).copy(summary = "TAMPERED_BY_TEST"))
                 }
-                backendModifiedRejected = httpProbe.verifySubmittedOnBackend(msgIncId, modEvents)?.optBoolean("verified", true) == false
+                val modVer = httpProbe.verifySubmittedOnBackend(msgIncId, modEvents)
+                backendModifiedRejected = modVer?.optString("status") == "INTEGRITY_VIOLATION" && modVer.optInt("violationCount", 0) > 0
                 assertTrue("Harsh /verify must reject modified event", backendModifiedRejected)
 
                 if (syncedMsgEvents.size >= 3) {
                     val missEvents = syncedMsgEvents.filterIndexed { idx, _ -> idx != 1 }
-                    backendMissingRejected = httpProbe.verifySubmittedOnBackend(msgIncId, missEvents)?.optBoolean("verified", true) == false
+                    val missVer = httpProbe.verifySubmittedOnBackend(msgIncId, missEvents)
+                    backendMissingRejected = missVer?.optString("status") == "INTEGRITY_VIOLATION" && missVer.optInt("violationCount", 0) > 0
                     assertTrue("Harsh /verify must reject missing event", backendMissingRejected)
+
+                    // Replay duplicate rejection on Harsh /verify + strict storage reorder detection on Android verifier
+                    val replayEvents = syncedMsgEvents + syncedMsgEvents.first()
+                    val replayVer = httpProbe.verifySubmittedOnBackend(msgIncId, replayEvents)
+                    val backendReplayRejected = replayVer?.optString("status") == "INTEGRITY_VIOLATION" && replayVer.optInt("violationCount", 0) > 0
 
                     val reordEvents = syncedMsgEvents.toMutableList().apply {
                         val tmp = this[0]
                         this[0] = this[1]
                         this[1] = tmp
                     }
-                    backendReorderRejected = httpProbe.verifySubmittedOnBackend(msgIncId, reordEvents)?.optBoolean("verified", true) == false
-                    assertTrue("Harsh /verify must reject reordered events", backendReorderRejected)
+                    val androidReorderRejected = TrustLedgerVerifier.verifyIncidentChain(reordEvents).integrityLevel == TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION
+                    backendReorderRejected = backendReplayRejected && androidReorderRejected
+                    assertTrue("Both replay (backend) and reorder (Android storage order) must be rejected", backendReorderRejected)
                 }
+
+                // Cross-user incident access isolation: callerToken cannot read calleeToken's incident
+                val otherUserClient = HttpTrustLedgerApiClient(backendUrl, { callerToken })
+                assertNull(
+                    "Cross-user GET /incidents/$msgIncId must be blocked (403 UNAUTHORIZED_INCIDENT_OWNER)",
+                    otherUserClient.fetchIncidentLedger(msgIncId)
+                )
             }
 
             // =========================================================================
@@ -558,6 +591,8 @@ class TrustLedgerLiveGuardianDeviceTest : InstrumentationTestCase() {
                 put("riskBand", scen2Metrics.riskBand)
                 put("eventCount", scen2Events.size)
                 put("modelIdentity", scen2Metrics.modelIdentity)
+                put("fastPathWarningLatencyMs", scen2Metrics.firstWarningLatencyMs)
+                put("deepPathAssessmentLatencyMs", scen2Metrics.sgiAssessmentLatencyMs)
                 put("controlLatencyMs", scen2Metrics.controlLatencyMs)
                 put("toolsExecuted", JSONArray(scen2Metrics.toolsExecuted))
                 put("eventTypes", JSONArray(scen2Events.map { it.eventType.name }))
