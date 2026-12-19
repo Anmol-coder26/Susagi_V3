@@ -126,33 +126,36 @@ class GuardianPipelineCoordinator(
         sgiForwardScope.launch {
             merger.transcriptUpdates.collect { line ->
                 val session = activeSessionId
-                if (session != 0L && _pipelineState.value == PipelineState.RUNNING && line.isFinal) {
-                    val callSessId = "call-$session"
-                    val windowText = merger.getRecentTranscriptWindow(windowMs = 60_000L)
-                    val windowLines = windowText.lines().filter { it.isNotBlank() }
+                if (session == 0L || _pipelineState.value != PipelineState.RUNNING) return@collect
+                val callSessId = "call-$session"
+                val windowText = merger.getRecentTranscriptWindow(windowMs = 60_000L)
+                val evalText = windowText.ifBlank { line.text }
+                if (!line.isFinal && line.text.trim().length < 28) return@collect
 
-                    // Fast independent deterministic warning floor (<10ms, never blocks slow LLM)
-                    val detRes = threatEngine.analyzeCallTranscript(windowText.ifBlank { line.text })
-                    val detRisk = when {
-                        detRes.riskScore >= 70 -> com.susagi.safety.Risk.HIGH
-                        detRes.riskScore >= 35 -> com.susagi.safety.Risk.REVIEW
-                        else -> com.susagi.safety.Risk.LOW
+                // Fast Assessment Path (<10ms on streaming partials & finals; never blocks slow LLM or audio)
+                val detRes = threatEngine.analyzeCallTranscript(evalText)
+                val detRisk = when {
+                    detRes.riskScore >= 70 -> com.susagi.safety.Risk.HIGH
+                    detRes.riskScore >= 35 -> com.susagi.safety.Risk.REVIEW
+                    else -> com.susagi.safety.Risk.LOW
+                }
+                val fastWarnThreshold = if (line.isFinal) 40 else 55
+                if (detRes.riskScore >= fastWarnThreshold) {
+                    val reason = detRes.detectedTactics.firstOrNull()
+                        ?: detRes.explanation.ifBlank { detRes.threatType }
+                    val prev = _immediateDeterministicWarning.value
+                    if (prev == null || detRes.riskScore > prev.riskScore || reason != prev.reason) {
+                        _immediateDeterministicWarning.value = ImmediateCallWarning(
+                            riskScore = detRes.riskScore,
+                            severity = detRes.severity,
+                            threatType = detRes.threatType,
+                            reason = reason
+                        )
                     }
-                    if (detRes.riskScore >= 40) {
-                        val reason = detRes.detectedTactics.firstOrNull()
-                            ?: detRes.explanation.ifBlank { detRes.threatType }
-                        val prev = _immediateDeterministicWarning.value
-                        if (prev == null || detRes.riskScore > prev.riskScore || reason != prev.reason) {
-                            _immediateDeterministicWarning.value = ImmediateCallWarning(
-                                riskScore = detRes.riskScore,
-                                severity = detRes.severity,
-                                threatType = detRes.threatType,
-                                reason = reason
-                            )
-                        }
-                    }
+                }
 
-                    // Always append turn to session memory so gradual multi-turn escalation (Scenario C) preserves history
+                if (line.isFinal) {
+                    // Always append final turn to session memory so gradual multi-turn escalation preserves history
                     com.susagi.agent.orchestration.SgiGuardianRuntime.memorySystem.appendSessionTurn(
                         com.susagi.agent.memory.SessionTurnMemory(
                             sessionId = callSessId,
@@ -163,11 +166,12 @@ class GuardianPipelineCoordinator(
                         )
                     )
 
-                    // Risk-aware segment gating: skip trivial greetings/noise & duplicate fragments
+                    // Deep Investigation Path gated to meaningful final segments
                     val normKey = "${line.source.name}:${line.text.trim().lowercase()}"
                     val wordCount = line.text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
                     val isMeaningfulSegment = wordCount >= 6 || detRes.riskScore >= 35 || line.text.length >= 32
                     if (isMeaningfulSegment && escalatedSegmentsInSession.add(normKey)) {
+                        val windowLines = evalText.lines().filter { it.isNotBlank() }
                         com.susagi.agent.orchestration.SgiGuardianRuntime.submitTranscriptEvent(
                             context = context,
                             sessionId = callSessId,
