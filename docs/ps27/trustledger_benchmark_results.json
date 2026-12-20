@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T02:42:30.745Z",
+  "generatedAt": "2026-12-20T14:50:20.294Z",
   "harnessVersion": "trustledger-eval-v1",
   "usingHarshServerEngine": true,
   "threatModelAssumptionsAndLimitations": [
@@ -17,7 +17,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 0.03,
+        "verifyLatencyMs": 0.01,
         "totalStorageBytes": 21296,
         "bytesPerEvent": 213
       },
@@ -26,13 +26,13 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 5.269,
-        "throughputEventsPerSec": 18977,
-        "verifyLatencyMs": 2.316,
+        "generationMs": 1.01,
+        "throughputEventsPerSec": 98961,
+        "verifyLatencyMs": 0.455,
         "totalStorageBytes": 52580,
         "bytesPerEvent": 525.8,
         "storageOverheadPct": 146.9,
-        "heapDeltaKb": 289,
+        "heapDeltaKb": 277,
         "backendEngineCrossVerified": true
       }
     },
@@ -44,7 +44,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 0.017,
+        "verifyLatencyMs": 0.107,
         "totalStorageBytes": 216898,
         "bytesPerEvent": 216.9
       },
@@ -53,13 +53,13 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 19.098,
-        "throughputEventsPerSec": 52362,
-        "verifyLatencyMs": 15.298,
+        "generationMs": 2.542,
+        "throughputEventsPerSec": 393437,
+        "verifyLatencyMs": 2.283,
         "totalStorageBytes": 532684,
         "bytesPerEvent": 532.7,
         "storageOverheadPct": 145.6,
-        "heapDeltaKb": 921,
+        "heapDeltaKb": 1334,
         "backendEngineCrossVerified": true
       }
     },
@@ -71,7 +71,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 1.415,
+        "verifyLatencyMs": 0.065,
         "totalStorageBytes": 2208900,
         "bytesPerEvent": 220.9
       },
@@ -80,13 +80,13 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 385.201,
-        "throughputEventsPerSec": 25960,
-        "verifyLatencyMs": 237.952,
+        "generationMs": 33.792,
+        "throughputEventsPerSec": 295925,
+        "verifyLatencyMs": 20.132,
         "totalStorageBytes": 5396688,
         "bytesPerEvent": 539.7,
         "storageOverheadPct": 144.3,
-        "heapDeltaKb": 9108,
+        "heapDeltaKb": 3212,
         "backendEngineCrossVerified": true
       }
     }

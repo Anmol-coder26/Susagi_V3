@@ -494,7 +494,61 @@ class TrustLedgerRepository private constructor(context: Context) :
         getEventsForIncident(inc, isDemo = true)
     }
 
+    /**
+     * Copies a permitted real user incident into the isolated demo sandbox (`trustledger_demo_events`)
+     * so judges can tamper with a clone of a live-generated incident without touching genuine records.
+     */
+    fun demoCloneIncident(sourceIncidentId: String): List<TrustLedgerEvent> = synchronized(dbLock) {
+        val sourceEvents = getEventsForIncident(sourceIncidentId, isDemo = false)
+        if (sourceEvents.isEmpty()) return@synchronized ensureCleanDemoDataset()
+        val db = writableDatabase
+        db.delete(TABLE_DEMO_EVENTS, null, null)
+        db.delete(TABLE_CHECKPOINTS, "incident_id = ?", arrayOf(DEMO_INCIDENT_ID))
+        var prevHash = TrustLedgerCanonicalizer.GENESIS_HASH
+        sourceEvents.sortedBy { it.sequenceNumber }.forEachIndexed { idx, src ->
+            val clonedEventId = "demo-clone-${idx + 1}"
+            val res = appendEvent(
+                incidentId = DEMO_INCIDENT_ID,
+                sessionId = "clone:${src.sessionId}",
+                eventType = src.eventType,
+                actor = src.actor,
+                modelIdentity = src.modelIdentity,
+                riskBand = src.riskBand,
+                summary = src.summary,
+                evidenceRefs = src.evidenceRefs,
+                timestampMs = src.timestampMs,
+                eventId = clonedEventId,
+                isDemo = true
+            )
+            res.getOrNull()?.let { prevHash = it.eventHash }
+        }
+        val cloned = getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
+        markEventsSyncResult(
+            cloned.map { it.eventId },
+            TrustLedgerSyncState.SYNCED,
+            TrustLedgerVerificationStatus.PENDING_VERIFICATION,
+            isDemo = true
+        )
+        cloned.lastOrNull()?.let { tail ->
+            saveCheckpoint(
+                TrustLedgerCheckpoint(
+                    checkpointId = "demo-ckpt-clone-" + UUID.randomUUID().toString().replace("-", "").take(8),
+                    incidentId = DEMO_INCIDENT_ID,
+                    lastSequenceNumber = tail.sequenceNumber,
+                    rootHash = prevHash,
+                    verifiedAtMs = System.currentTimeMillis(),
+                    providerLabel = "ISOLATED_CLONE_OF_$sourceIncidentId",
+                    isProductionBackend = false
+                )
+            )
+        }
+        getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
+    }
+
     fun demoModifyEvent(sequenceToTamper: Long = 3L): Boolean = synchronized(dbLock) {
+        val evs = getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
+        val targetSeq = if (evs.any { it.sequenceNumber == sequenceToTamper }) sequenceToTamper
+        else evs.getOrNull(evs.size / 2)?.sequenceNumber ?: sequenceToTamper
         val cv = ContentValues().apply {
             put("summary", "TAMPERED_SUMMARY: Benign customer feedback only")
             put("risk_band", "LOW")
@@ -503,15 +557,18 @@ class TrustLedgerRepository private constructor(context: Context) :
             TABLE_DEMO_EVENTS,
             cv,
             "incident_id = ? AND sequence_number = ?",
-            arrayOf(DEMO_INCIDENT_ID, sequenceToTamper.toString())
+            arrayOf(DEMO_INCIDENT_ID, targetSeq.toString())
         ) > 0
     }
 
     fun demoDeleteMiddleEvent(sequenceToDelete: Long = 3L): Boolean = synchronized(dbLock) {
+        val evs = getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
+        val targetSeq = if (evs.any { it.sequenceNumber == sequenceToDelete }) sequenceToDelete
+        else if (evs.size >= 3) evs[evs.size / 2].sequenceNumber else sequenceToDelete
         writableDatabase.delete(
             TABLE_DEMO_EVENTS,
             "incident_id = ? AND sequence_number = ?",
-            arrayOf(DEMO_INCIDENT_ID, sequenceToDelete.toString())
+            arrayOf(DEMO_INCIDENT_ID, targetSeq.toString())
         ) > 0
     }
 

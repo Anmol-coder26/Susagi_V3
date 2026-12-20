@@ -35,8 +35,7 @@ class TrustLedgerSyncManager(
         apiClient?.let { return it }
         if (TrustLedgerConfig.isDemoSyncDelayed(context)) return devAdapter
         val base = backendBaseUrlProvider()?.trim().orEmpty()
-        val tok = bearerTokenProvider()?.trim().orEmpty()
-        if (base.isNotEmpty() && tok.isNotEmpty()) {
+        if (base.isNotEmpty()) {
             val httpClient = HttpTrustLedgerApiClient(base, bearerTokenProvider)
             if (httpClient.checkSpecAvailable()) {
                 return httpClient

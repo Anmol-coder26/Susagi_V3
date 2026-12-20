@@ -20,7 +20,8 @@ data class TrustLedgerVerificationReport(
     val anchoredSequence: Long = 0L,
     val unanchoredTrailingCount: Int = 0,
     val missedOrFailedCount: Int = 0,
-    val summary: String
+    val summary: String,
+    val verificationDurationUs: Long = 0L
 )
 
 /**
@@ -40,6 +41,7 @@ object TrustLedgerVerifier {
         checkpoint: TrustLedgerCheckpoint? = null,
         health: TrustLedgerIncidentHealth? = null
     ): TrustLedgerVerificationReport {
+        val verifyStartNs = System.nanoTime()
         val lossCount = health?.totalLossCount ?: 0
         if (events.isEmpty()) {
             if (checkpoint != null && checkpoint.lastSequenceNumber > 0L) {
@@ -281,6 +283,7 @@ object TrustLedgerVerifier {
             }
         }
 
+        val durationUs = ((System.nanoTime() - verifyStartNs) / 1_000L).coerceAtLeast(0L)
         return TrustLedgerVerificationReport(
             incidentId = incidentId,
             status = status,
@@ -292,7 +295,8 @@ object TrustLedgerVerifier {
             anchoredSequence = anchoredSeq,
             unanchoredTrailingCount = trailingUnanchored,
             missedOrFailedCount = lossCount,
-            summary = summary
+            summary = summary,
+            verificationDurationUs = durationUs
         )
     }
 }
