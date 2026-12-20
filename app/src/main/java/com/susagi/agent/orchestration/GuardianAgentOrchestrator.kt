@@ -154,6 +154,17 @@ enum class AgenticVerificationClassification {
     DEGRADED_OR_INCOMPLETE
 }
 
+data class FastGuardianStageResult(
+    val incidentId: String,
+    val sessionId: String,
+    val preliminaryRiskBand: Risk,
+    val preliminaryThreatCategory: String,
+    val recommendedPreliminaryAction: String,
+    val fastScreeningLatencyMs: Long,
+    val executedFastTools: List<String>,
+    val fastEvidenceIds: List<String>
+)
+
 data class InvestigationTimingBreakdown(
     val queueWaitMs: Long = 0L,
     val orchestrationTotalMs: Long = 0L,
@@ -161,7 +172,8 @@ data class InvestigationTimingBreakdown(
     val toolExecutionMs: Long = 0L,
     val reflectionRetries: Int = 0,
     val overallDeadlineMs: Long = 0L,
-    val schedulerExpirationMs: Long = 0L
+    val schedulerExpirationMs: Long = 0L,
+    val fastScreeningMs: Long = 0L
 )
 
 data class AgenticVerificationResult(
@@ -550,7 +562,8 @@ data class AgentExecutionTrace(
     val inferenceTelemetry: PerRequestInferenceTelemetry? = null,
     val deterministicBaselineAssessment: CanonicalSecurityAssessment? = null,
     val destinationCoverage: List<DestinationCoverageEntry> = emptyList(),
-    val explanationGroundingAudit: ExplanationGroundingAudit? = null
+    val explanationGroundingAudit: ExplanationGroundingAudit? = null,
+    val fastGuardianPreliminary: FastGuardianStageResult? = null
 ) {
     fun isAgenticVerified(): Boolean = inferenceTelemetry?.isCompletedAgenticInvestigation == true
     /**
@@ -792,7 +805,8 @@ class GuardianAgentOrchestrator(
     suspend fun investigate(
         observation: SecurityObservation,
         queueWaitMs: Long = 0L,
-        schedulerExpirationMs: Long = 0L
+        schedulerExpirationMs: Long = 0L,
+        onFastGuardianResult: ((FastGuardianStageResult) -> Unit)? = null
     ): AgentExecutionTrace = withContext(Dispatchers.Default) {
         val startMs = clockMs()
         val deadlineMs = startMs + config.overallDeadlineMs
@@ -884,6 +898,33 @@ class GuardianAgentOrchestrator(
                 recordToolResult(msgRes)
             }
         }
+
+        val fastStageBaseline = CanonicalSecurityEvaluator.assess(
+            inputType = observation.inputChannel,
+            rawText = observation.rawContent,
+            explicitUrl = observation.extractedUrls.firstOrNull(),
+            language = observation.language
+        )
+        val fastToolRisk = results
+            .mapNotNull { it.observedRiskBand }
+            .firstOrNull { it == Risk.HIGH }
+            ?: fastStageBaseline.riskBand
+        val fastScreeningMs = (clockMs() - startMs).coerceAtLeast(0L)
+        val fastGuardianPreliminary = FastGuardianStageResult(
+            incidentId = incidentId,
+            sessionId = observation.sessionId,
+            preliminaryRiskBand = fastToolRisk,
+            preliminaryThreatCategory = fastStageBaseline.threatCategory,
+            recommendedPreliminaryAction = when (fastToolRisk) {
+                Risk.HIGH -> if (observation.inputChannel == CanonicalInputType.CALL_TRANSCRIPT) "PAUSE_CALL" else "WARN_USER"
+                Risk.LOW -> "NONE"
+                else -> "MONITOR"
+            },
+            fastScreeningLatencyMs = fastScreeningMs,
+            executedFastTools = callsExecuted.map { it.toolId },
+            fastEvidenceIds = registeredEvidence.map { it.evidenceId }
+        )
+        onFastGuardianResult?.invoke(fastGuardianPreliminary)
 
         val discoveredUrlsInitial = extractUniqueDestinations(observation)
         val discoveredVpasInitial = extractUniqueVpas(observation)
@@ -1968,7 +2009,8 @@ class GuardianAgentOrchestrator(
             toolExecutionMs = cumulativeToolExecutionMs,
             reflectionRetries = reflectionRetries,
             overallDeadlineMs = config.overallDeadlineMs,
-            schedulerExpirationMs = schedulerExpirationMs
+            schedulerExpirationMs = schedulerExpirationMs,
+            fastScreeningMs = fastScreeningMs
         )
         val telemetry = PerRequestInferenceTelemetry(
             investigationId = incidentId,
@@ -2042,7 +2084,8 @@ class GuardianAgentOrchestrator(
             inferenceTelemetry = telemetry,
             deterministicBaselineAssessment = baseTopAssessment,
             destinationCoverage = finalCoverage,
-            explanationGroundingAudit = finalGroundingAudit
+            explanationGroundingAudit = finalGroundingAudit,
+            fastGuardianPreliminary = fastGuardianPreliminary
         )
     }
 

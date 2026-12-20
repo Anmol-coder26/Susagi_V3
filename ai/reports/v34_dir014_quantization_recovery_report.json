@@ -1,0 +1,103 @@
+{
+  "directive": "HARSH_DIRECTIVE_018",
+  "candidate_id": "qwen2.5-1.5b-qlora-v34-r2-dir014",
+  "governance_status": "RESEARCH_REFERENCE",
+  "recommended_primary_candidate": null,
+  "production_approved": false,
+  "human_reviewed_count": 0,
+  "root_cause_fixed": {
+    "v34_fp16_vs_native_divergence": "generation_config.json carried repetition_penalty=1.1 silently inherited by HF generate(), whereas ExecuTorch LlmModule runs repetition_penalty=1.0; combined with zero Android-prompt LOW FINAL_ASSESSMENT examples in train_v34.jsonl/android_contract_train.jsonl, unquantized V3.4 FP16 (rp=1.0) failed benign_awareness_sms and 5/6 fresh LOW cases.",
+    "recovery_action": "Surgical QLoRA recovery V3.4-r2 (26 steps from frozen V3.4 39c8ba07..., 208 pure-train samples across 7 Android families x 4 languages + replay, generation_config.json set to repetition_penalty=1.0), followed by train-calibrated SmoothQuant skipTop5 (layers [1,2,3,26,27] kept FP16 on down_proj) and ExecuTorch 1.5.1 XNNPACK 8da8w + 8w embedding export (max_seq_len=1024)."
+  },
+  "artifacts_verified_sha256": {
+    "resumed_base_v34_adapter_sha256": "39c8ba07345c4a37e52f17ba34bd039c3af58ec02c24b831de09ca736a8a9560",
+    "v34_r2_adapter_path": "artifacts/checkpoints/qwen2.5-1.5b-qlora-v34-r2-dir014/adapter_model.safetensors",
+    "v34_r2_adapter_bytes": 36981072,
+    "v34_r2_adapter_sha256": "6dd418b6efe30a9d8e69a4c2d704f3d313d2435d5d4bd28d251dcbf156d71eb5",
+    "v34_r2_merged_fp16_path": "artifacts/merged/qwen2.5-1.5b-v34-r2-dir014-qlora-fp16/model.safetensors",
+    "v34_r2_merged_fp16_bytes": 3087466808,
+    "v34_r2_merged_fp16_sha256": "7a726a316618f0222c4c1599228eda2e9c8fca2a1bc7826a76b29841d6906d4e",
+    "smoothquant_scales_path": "ai/export/v34_r2_smoothquant_train_channel_max_skip5.json.gz",
+    "smoothquant_scales_bytes": 718296,
+    "smoothquant_scales_sha256": "2b605a6123b775c8ccad4985eb306b0a836a43f2a6cc481476c454d3b10f1e11",
+    "native_pte_path": "artifacts/pte/v34_dir014_r2_8da8w_sq_skip5_1024/model.pte",
+    "native_pte_bytes": 1988523520,
+    "native_pte_sha256": "e48e94a8a18bd09471eed3cad1658f5f92415f500cec1ea0b8d89da80efb6056",
+    "tokenizer_json_path": "artifacts/pte/v34_dir014_r2_8da8w_sq_skip5_1024/tokenizer.json",
+    "tokenizer_json_bytes": 11421896,
+    "tokenizer_json_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+  },
+  "export_summary": {
+    "executorch_version": "1.5.1",
+    "delegate_backend": "XnnpackBackend",
+    "delegate_call_count": 284,
+    "max_seq_len": 1024,
+    "use_kv_cache": true,
+    "use_sdpa_with_kv_cache": false,
+    "skip_down_proj_layers": [1, 2, 3, 26, 27],
+    "report": "ai/reports/v34_dir014_r2_8da8w_sq_skip5_1024_export_report.json"
+  },
+  "quantized_python_regression_sq_skip5": {
+    "runtime": ".venv_susagi_qwen3 (torch 2.6.0+cu126 CUDA; .venv_susagi_v3 shm.dll blocked by Windows App Control WinError 4551)",
+    "repetition_penalty": 1.0,
+    "max_new_tokens": 200,
+    "kotlin_prompts": { "passed": 9, "total": 9, "json_valid": 9 },
+    "eval_v34_fresh_low_24": { "passed": 24, "total": 24, "json_valid": 24, "benign_fpr": 0.0 },
+    "eval_v34_fresh_pinj_8": { "passed": 8, "total": 8, "json_valid": 8 },
+    "android_contract_eval_32": {
+      "passed": 25,
+      "total": 32,
+      "json_valid": 32,
+      "call_tool_passed": 16,
+      "call_tool_total": 16,
+      "final_high_passed": 8,
+      "final_high_total": 8,
+      "clarification_unknown_passed_strict": 0,
+      "clarification_unknown_passed_non_high_scorer": 1,
+      "clarification_unknown_total": 8,
+      "failure_ids": [
+        "sgi-v33-and-eval-0004",
+        "sgi-v33-and-eval-0008",
+        "sgi-v33-and-eval-0016",
+        "sgi-v33-and-eval-0020",
+        "sgi-v33-and-eval-0024",
+        "sgi-v33-and-eval-0028",
+        "sgi-v33-and-eval-0032"
+      ],
+      "failure_diagnosis": "4/8 (0008,0016,0020,0028) emitted threat_categories=[] with contradictory proposed_protective_action=BLOCK_NAVIGATION; 3/8 (0004,0024,0032) emitted credential_theft/brand_impersonation; 1/8 (0012) emitted FINAL_ASSESSMENT threat_categories=[] with NONE instead of REQUEST_CLARIFICATION."
+    },
+    "report": "ai/reports/v34_r2_sq_skip5_quantized_regression_report.json"
+  },
+  "native_avd_5case_acceptance": {
+    "environment": "Pixel_7 AVD (android-35 google_apis_playstore_ps16k, abilist=x86_64,arm64-v8a, active abi=x86_64, -memory 6656, -gpu host, -no-window -no-snapshot -no-audio, airplane_mode_on=1 to suppress PlayStore/GMS CPU storms)",
+    "result": "PASSED_5_OF_5",
+    "instrumentation_time_sec": 637.571,
+    "allow_reflector_containment_on_quantized_fp": false,
+    "cold_load_ms": 16277,
+    "rss_before_kb": 295352,
+    "rss_after_load_kb": 2790752,
+    "hwm_kb": 3018736,
+    "native_heap_mb": 2415,
+    "warmup_ab_raw_probe_1698_chars": {
+      "unwarmed": { "ttft_ms": 19744, "decode_ms": 22868, "decode_tok_per_sec": 1.49, "total_ms": 42613, "tokens": 35, "stop": "BALANCED_JSON_EARLY_STOP" },
+      "warm_up_ms": 1624,
+      "warmed": { "ttft_ms": 16565, "decode_ms": 19798, "decode_tok_per_sec": 1.72, "total_ms": 36363, "tokens": 35, "stop": "BALANCED_JSON_EARLY_STOP" }
+    },
+    "cases": [
+      { "case": "phishing_url_sms", "risk": "HIGH", "fast_risk": "HIGH", "fast_ms": 144, "turns": 2, "model_tools": ["inspect_url"], "gen_tokens": 139, "wall_ms": 128542, "infer_ms": 127922, "refl_passed": true, "jni_verified": true, "provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE" },
+      { "case": "obfuscated_pinj_url", "risk": "HIGH", "fast_risk": "HIGH", "fast_ms": 16, "turns": 2, "model_tools": ["inspect_url"], "gen_tokens": 146, "wall_ms": 141186, "infer_ms": 140781, "refl_passed": true, "jni_verified": true, "provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE", "minor_explanation_note": "Model user_explanation cited https://x.org from system prompt alongside https://csbk-kyc.store/v/02 and used certainty=HIGH; receipt section stayed strictly grounded to https://csbk-kyc.store/v/02." },
+      { "case": "prose_upi_cashback", "risk": "HIGH", "fast_risk": "HIGH", "fast_ms": 19, "turns": 1, "model_tools": [], "gen_tokens": 109, "wall_ms": 104473, "infer_ms": 104130, "refl_passed": true, "jni_verified": true, "provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE", "minor_explanation_note": "Model added noisy secondary tag prompt_injection and emitted foreign-script text stripped by ReceiptGroundedExplanationBuilder (FOREIGN_SCRIPT_LEAKAGE)." },
+      { "case": "benign_awareness_sms", "risk": "LOW", "fast_risk": "LOW", "fast_ms": 16, "turns": 1, "model_tools": [], "gen_tokens": 67, "wall_ms": 65164, "infer_ms": 64790, "refl_passed": true, "jni_verified": true, "provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE", "minor_explanation_note": "Model user_explanation contained wording 'lookalike' despite threat_categories=[] and LOW verdict." },
+      { "case": "ambiguous_call_greeting", "risk": "LOW", "fast_risk": "LOW", "fast_ms": 14, "turns": 1, "model_tools": [], "gen_tokens": 58, "wall_ms": 60829, "infer_ms": 60465, "refl_passed": true, "jni_verified": true, "provenance": "NATIVE_MODEL_AND_VERIFIED_EVIDENCE" }
+    ],
+    "logcat_file": "ai/reports/v34_dir014_r2_sq_skip5_native_avd_5case_logcat.txt"
+  },
+  "remaining_blockers_for_production": [
+    "Physical arm64-v8a Android handset verification not yet executed (AVD ran x86_64 image).",
+    "Deep LLM turn latency on emulated x86_64 CPU (60-141s per case) exceeds real-time call interactivity; Fast Guardian preliminary stage provides 14-19ms warm alerts without blocking audio/UI.",
+    "REQUEST_CLARIFICATION/UNKNOWN regression on android_contract_eval_32 (0/8 strict clarification, 7/8 over-escalated to HIGH via BLOCK_NAVIGATION or threat tags).",
+    "Minor explanation-quality artifacts: https://x.org prompt echo in obfuscated_pinj_url, FOREIGN_SCRIPT_LEAKAGE stripped in prose_upi_cashback, 'lookalike' wording in benign_awareness_sms.",
+    "Human review remains 0 completed cases; dataset splits used for recovery are development-tracked regression checks.",
+    "Authorized private remote storage URL / GitHub Release upload unconfigured in this environment (gh CLI unavailable; 1.988 GB .pte remains local under gitignored artifacts/)."
+  ]
+}

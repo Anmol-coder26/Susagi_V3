@@ -400,4 +400,114 @@ class Dir014AgentContractUpgradesTest {
         assertEquals(2, calls)
         assertEquals(Risk.LOW, trace.canonicalAssessment.riskBand)
     }
+
+    @Test
+    fun nativeEngineRunsOnDedicatedWorkerCapsTokensAndEmitsFastStageBeforeDeepLlm() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("sgi-dir018-perf-").toFile()
+        try {
+            val pte = java.io.File(dir, "qwen2_5_1_5b_sgi_xnnpack.pte")
+            val bytes = ByteArray(4096) { 0x11 }.apply {
+                this[0] = 8; this[1] = 0; this[2] = 0; this[3] = 0
+                this[4] = 'E'.code.toByte(); this[5] = 'T'.code.toByte(); this[6] = '1'.code.toByte(); this[7] = '2'.code.toByte()
+            }
+            pte.writeBytes(bytes)
+            val tok = java.io.File(dir, "tokenizer.json")
+            tok.writeText("""{"version":"1.0"}""" + " ".repeat(1100))
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val pteSha = md.digest(pte.readBytes()).joinToString("") { "%02x".format(it) }
+            val tokSha = md.digest(tok.readBytes()).joinToString("") { "%02x".format(it) }
+            java.io.File(dir, com.susagi.edgeai.ModelManager.ACTIVE_HANDOVER_MANIFEST_NAME).writeText(
+                """{"manifest_schema_version":"sgi_model_handover_v1.1","deployment_status":"VERIFIED_CANDIDATE","recommended_primary_candidate":{"model_id":"qwen2.5-1.5b-qlora-v34-r2-dir014","base_model_revision":"rev","adapter_revision":"r2","dataset_fingerprint":"d","tokenizer_revision":"t","tokenizer_format":"HF_JSON","tokenizer_sha256":"$tokSha","chat_template":"QWEN2_CHATML","tool_call_format":"AgentResponseParser","quantization":"8da8w_sq_skip5","target_runtime":"executorch-android-1.5.1","runtime_version":"1.5.1","target_abi":"x86_64","context_limit":1024,"expected_memory_mb":1900,"artifact_size_bytes":4096,"artifact_sha256":"$pteSha","license":"apache-2.0","approved_artifact_location":"https://example.invalid/m.pte","structured_output_verified":true}}"""
+            )
+            var workerThreadName = ""
+            var generateCalls = 0
+            val backend = object : com.susagi.edgeai.NativeLlmRuntimeBackend {
+                override val isRealHardwareJni: Boolean = true
+                override fun load(modelPath: String, tokenizerPath: String, temperature: Float) {}
+                override fun generate(
+                    prompt: String,
+                    maxSeqLen: Int,
+                    callback: org.pytorch.executorch.extension.llm.LlmCallback,
+                    echo: Boolean
+                ) {
+                    workerThreadName = Thread.currentThread().name
+                    generateCalls++
+                    if (generateCalls == 1) {
+                        callback.onResult("ok")
+                        return
+                    }
+                    // Emit 30 tokens without closing brace to exercise MAX_NEW_TOKENS_CAP=16
+                    for (i in 1..30) {
+                        callback.onResult("tok$i ")
+                    }
+                }
+                override fun stop() {}
+                override fun resetContext() {}
+                override fun close() {}
+            }
+            val engine = com.susagi.edgeai.ExecuTorchLlamaEngine(
+                modelManager = com.susagi.edgeai.ModelManager(overrideModelsDir = dir),
+                backendFactory = { backend }
+            )
+            assertTrue(engine.tryInitialize())
+            val warmMs = engine.warmUp()
+            assertTrue(warmMs >= 0L)
+            assertTrue("Expected dedicated worker thread, got $workerThreadName", workerThreadName.startsWith("susagi-llm-native-worker"))
+
+            val bench = engine.generateRawInference("test", maxSeqLen = 1024, stopOnBalancedJson = false, maxNewTokens = 16)
+            assertEquals(16, bench.tokensGenerated)
+            assertEquals("MAX_NEW_TOKENS_CAP", bench.stoppedReason)
+            assertTrue(bench.decodeLatencyMs >= 0L)
+            assertTrue(bench.resetContextMs >= 0L)
+            engine.close()
+
+            // Verify Fast Guardian callback runs immediately BEFORE slow Deep Agentic LLM client
+            var fastAtMs = 0L
+            var deepCalledAtMs = 0L
+            var fastCaptured: com.susagi.agent.orchestration.FastGuardianStageResult? = null
+            val cap = ModelCapability(
+                modelId = "qwen2.5-1.5b-qlora-v34-r2-dir014",
+                revision = "r2",
+                chatTemplate = ModelChatTemplate.QWEN2_CHATML,
+                supportsNativeToolCalling = true,
+                supportsStructuredJson = true,
+                maxContextTokens = 1024,
+                runtimeBackend = "executorch-android-1.5.1"
+            )
+            val slowClient = object : AgentModelClient {
+                override val capability = cap
+                override fun currentStatus() = InferenceStatus.READY
+                override suspend fun decideNextStep(request: AgentModelRequest): AgentModelResponse {
+                    deepCalledAtMs = System.nanoTime()
+                    val evIds = request.registeredEvidence.map { it.evidenceId }
+                    return AgentModelResponse(
+                        status = InferenceStatus.READY,
+                        decision = AgentDecision(
+                            decisionType = AgentDecisionType.FINAL_ASSESSMENT,
+                            threatCategories = listOf("upi_cashback_scam"),
+                            evidenceIds = evIds,
+                            proposedProtectiveAction = "WARN_USER",
+                            userExplanation = "Scam detected"
+                        ),
+                        capability = cap
+                    )
+                }
+            }
+            val trace = GuardianAgentOrchestrator(modelClient = slowClient).investigate(
+                observation = SecurityObservation(
+                    inputChannel = CanonicalInputType.UPI_PAYMENT,
+                    rawContent = "Claim Rs 2500 cashback immediately by entering your 4-digit UPI PIN"
+                ),
+                onFastGuardianResult = {
+                    fastAtMs = System.nanoTime()
+                    fastCaptured = it
+                }
+            )
+            assertTrue("Fast Guardian callback must fire before deep LLM inference", fastAtMs in 1 until deepCalledAtMs)
+            assertEquals(Risk.HIGH, fastCaptured?.preliminaryRiskBand)
+            assertEquals(Risk.HIGH, trace.fastGuardianPreliminary?.preliminaryRiskBand)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

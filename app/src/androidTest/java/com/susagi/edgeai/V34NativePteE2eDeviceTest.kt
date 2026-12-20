@@ -120,18 +120,28 @@ class V34NativePteE2eDeviceTest : InstrumentationTestCase() {
                 <|im_start|>assistant
             """.trimIndent() + "\n"
 
-            val rawBench = runBlocking {
+            val rawBenchUnwarmed = runBlocking {
                 engine.generateRawInference(prompt = rawContractPrompt, maxSeqLen = 1024, stopOnBalancedJson = true)
             }
-            val tokPerSec = if (rawBench.totalLatencyMs > 0) {
-                (rawBench.tokensGenerated * 1000.0) / rawBench.totalLatencyMs
+            val tokPerSecUnwarmed = if (rawBenchUnwarmed.totalLatencyMs > 0) {
+                (rawBenchUnwarmed.tokensGenerated * 1000.0) / rawBenchUnwarmed.totalLatencyMs
             } else 0.0
             Log.i(
                 "V34NativeE2E",
-                "RAW_PROBE realJni=${rawBench.isRealHardwareJni} tokens=${rawBench.tokensGenerated} ttftMs=${rawBench.timeToFirstTokenMs} totalMs=${rawBench.totalLatencyMs} tokPerSec=${"%.2f".format(tokPerSec)} out=${rawBench.generatedText}"
+                "RAW_PROBE_UNWARMED realJni=${rawBenchUnwarmed.isRealHardwareJni} chars=${rawBenchUnwarmed.promptCharCount} tokens=${rawBenchUnwarmed.tokensGenerated} resetMs=${rawBenchUnwarmed.resetContextMs} ttftMs=${rawBenchUnwarmed.timeToFirstTokenMs} decodeMs=${rawBenchUnwarmed.decodeLatencyMs} decodeTokPerSec=${"%.2f".format(rawBenchUnwarmed.decodeTokensPerSecond)} totalMs=${rawBenchUnwarmed.totalLatencyMs} tokPerSec=${"%.2f".format(tokPerSecUnwarmed)} stop=${rawBenchUnwarmed.stoppedReason} out=${rawBenchUnwarmed.generatedText}"
             )
-            assertTrue("Raw probe must execute via real JNI", rawBench.isRealHardwareJni)
-            assertTrue("Raw probe must generate tokens (${rawBench.error})", rawBench.tokensGenerated > 0 && rawBench.generatedText.isNotBlank())
+            assertTrue("Raw probe must execute via real JNI", rawBenchUnwarmed.isRealHardwareJni)
+            assertTrue("Raw probe must generate tokens (${rawBenchUnwarmed.error})", rawBenchUnwarmed.tokensGenerated > 0 && rawBenchUnwarmed.generatedText.isNotBlank())
+
+            val warmUpMs = runBlocking { engine.warmUp() }
+            val rawBenchWarmed = runBlocking {
+                engine.generateRawInference(prompt = rawContractPrompt, maxSeqLen = 1024, stopOnBalancedJson = true)
+            }
+            val memAfterWarmup = readProcMemoryKb()
+            Log.i(
+                "V34NativeE2E",
+                "RAW_PROBE_WARMED warmUpMs=$warmUpMs resetMs=${rawBenchWarmed.resetContextMs} ttftMs=${rawBenchWarmed.timeToFirstTokenMs} decodeMs=${rawBenchWarmed.decodeLatencyMs} decodeTokPerSec=${"%.2f".format(rawBenchWarmed.decodeTokensPerSecond)} totalMs=${rawBenchWarmed.totalLatencyMs} stop=${rawBenchWarmed.stoppedReason} rssKb=${memAfterWarmup["VmRSS"]} hwmKb=${memAfterWarmup["VmHWM"]}"
+            )
 
             // 2. Full Kotlin GuardianAgentOrchestrator end-to-end execution across 5 realistic scenarios
             val adapter = EdgeInferenceAgentModelAdapter(
@@ -199,26 +209,35 @@ class V34NativePteE2eDeviceTest : InstrumentationTestCase() {
 
             for (tc in suite) {
                 Log.i("V34NativeE2E", "STARTING_CASE=${tc.name}")
+                var fastCallbackObserved: com.susagi.agent.orchestration.FastGuardianStageResult? = null
                 val trace = runBlocking {
                     orch.investigate(
-                        SecurityObservation(
+                        observation = SecurityObservation(
                             inputChannel = tc.channel,
                             rawContent = tc.text,
                             language = "en"
-                        )
+                        ),
+                        onFastGuardianResult = { fastRes ->
+                            fastCallbackObserved = fastRes
+                            Log.i(
+                                "V34NativeE2E",
+                                "FAST_STAGE case=${tc.name} fastMs=${fastRes.fastScreeningLatencyMs} prelimRisk=${fastRes.preliminaryRiskBand} action=${fastRes.recommendedPreliminaryAction} tools=${fastRes.executedFastTools}"
+                            )
+                        }
                     )
                 }
+                assertNotNull("Case ${tc.name} must emit fast-stage callback before deep LLM loop", fastCallbackObserved)
                 val memNow = readProcMemoryKb()
                 val tel = trace.inferenceTelemetry
                 trace.iterationDecisions.forEach { itRec ->
                     Log.i(
                         "V34NativeE2E",
-                        "  TURN=${itRec.iteration} dec=${itRec.decisionType} tool=${itRec.toolId} ms=${itRec.latencyMs} note=${itRec.note} raw=${itRec.rawModelOutput}"
+                        "  TURN=${itRec.iteration} dec=${itRec.decisionType} tool=${itRec.toolId} ms=${itRec.latencyMs} toks=${itRec.generatedTokenCount} note=${itRec.note} raw=${itRec.rawModelOutput}"
                     )
                 }
                 Log.i(
                     "V34NativeE2E",
-                    "CASE=${tc.name} status=${trace.completionStatus} risk=${trace.canonicalAssessment.riskBand} tools=${trace.toolCallsExecuted.map { it.toolId }} modelTools=${tel?.modelSelectedToolsExecuted} genuineModel=${tel?.isGenuineModelExecution} realJni=${tel?.realNativeJniExecuted} jni=${tel?.isNativeExecutionVerifiedForRequest()} prov=${tel?.finalAssessmentProvenance} reflPassed=${trace.reflectionOutcome.passed} execs=${tel?.inferenceExecutionIds?.size} genToks=${tel?.generatedTokenCount} stop=${tel?.lastStopReason} parseErr=${tel?.lastParserFailure} wallMs=${tel?.timingBreakdown?.orchestrationTotalMs} inferMs=${tel?.timingBreakdown?.modelInferenceMs} mbHwm=${(memNow["VmHWM"] ?: 0L) / 1024} err=${tel?.fallbackReason} expl=${trace.finalExplanation}"
+                    "CASE=${tc.name} status=${trace.completionStatus} risk=${trace.canonicalAssessment.riskBand} fastRisk=${trace.fastGuardianPreliminary?.preliminaryRiskBand} fastMs=${tel?.timingBreakdown?.fastScreeningMs} tools=${trace.toolCallsExecuted.map { it.toolId }} modelTools=${tel?.modelSelectedToolsExecuted} genuineModel=${tel?.isGenuineModelExecution} realJni=${tel?.realNativeJniExecuted} jni=${tel?.isNativeExecutionVerifiedForRequest()} prov=${tel?.finalAssessmentProvenance} reflPassed=${trace.reflectionOutcome.passed} execs=${tel?.inferenceExecutionIds?.size} genToks=${tel?.generatedTokenCount} stop=${tel?.lastStopReason} parseErr=${tel?.lastParserFailure} wallMs=${tel?.timingBreakdown?.orchestrationTotalMs} inferMs=${tel?.timingBreakdown?.modelInferenceMs} mbHwm=${(memNow["VmHWM"] ?: 0L) / 1024} err=${tel?.fallbackReason} expl=${trace.finalExplanation}"
                 )
                 assertNotNull("Case ${tc.name} must emit inferenceTelemetry", tel)
                 assertTrue(

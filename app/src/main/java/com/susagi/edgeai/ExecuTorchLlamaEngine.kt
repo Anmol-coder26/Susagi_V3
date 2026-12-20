@@ -4,11 +4,14 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -179,8 +182,43 @@ class ExecuTorchLlamaEngine(
 
     private val nativeMutex = Mutex()
     private val activeGenerationId = AtomicLong(0L)
+    private val executorLock = Any()
+
+    @Volatile
+    private var nativeExecutor: ExecutorService? = null
+
+    @Volatile
+    private var nativeCoroutineDispatcher: kotlinx.coroutines.ExecutorCoroutineDispatcher? = null
+
+    private fun getNativeDispatcher(): kotlinx.coroutines.CoroutineDispatcher = synchronized(executorLock) {
+        val existing = nativeExecutor
+        val existingDisp = nativeCoroutineDispatcher
+        if (existing != null && !existing.isShutdown && existingDisp != null) {
+            return@synchronized existingDisp
+        }
+        val exec = Executors.newSingleThreadExecutor { runnable ->
+            Thread(
+                {
+                    // Run CPU-heavy XNNPACK prefill/decode at background priority so UI, Agora VoIP audio,
+                    // and Whisper streaming transcription are never starved during deep investigation.
+                    runCatching {
+                        val processCls = Class.forName("android.os.Process")
+                        val setPrio = processCls.getMethod("setThreadPriority", Int::class.javaPrimitiveType)
+                        setPrio.invoke(null, 10) // android.os.Process.THREAD_PRIORITY_BACKGROUND
+                    }
+                    runnable.run()
+                },
+                "susagi-llm-native-worker"
+            ).apply { isDaemon = true }
+        }
+        val disp = exec.asCoroutineDispatcher()
+        nativeExecutor = exec
+        nativeCoroutineDispatcher = disp
+        disp
+    }
 
     private var initLatencyMs: Long = 0L
+    private var lastWarmUpMs: Long = 0L
     private var lastInferenceLatencyMs: Long = 0L
     private var lastFirstTokenLatencyMs: Long = 0L
     private var totalInferences: Long = 0L
@@ -725,20 +763,66 @@ class ExecuTorchLlamaEngine(
                 (nativeLlmModule as AutoCloseable).close()
             }
         } catch (_: Exception) {}
+        synchronized(executorLock) {
+            runCatching { nativeCoroutineDispatcher?.close() }
+            runCatching { nativeExecutor?.shutdownNow() }
+            nativeCoroutineDispatcher = null
+            nativeExecutor = null
+        }
         nativeLlmModule = null
         isInitialized = false
     }
 
     /**
+     * Pre-faults LOAD_MODE_MMAP weights and initializes XNNPACK worker threads with a tiny
+     * 1-token dry-run before interactive call/message turns incur cold-page fault TTFT overhead.
+     */
+    suspend fun warmUp(): Long = withContext(getNativeDispatcher()) {
+        nativeMutex.withLock {
+            if (!isInitialized && modelManager?.isReady() == true) {
+                tryInitialize()
+            }
+            val module = (nativeLlmModule as? NativeLlmRuntimeBackend) ?: return@withLock 0L
+            if (!isReady) return@withLock 0L
+            val tStart = System.currentTimeMillis()
+            runCatching { module.resetContext() }
+            var stopped = false
+            runCatching {
+                module.generate(
+                    "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n",
+                    32,
+                    object : org.pytorch.executorch.extension.llm.LlmCallback {
+                        override fun onResult(token: String) {
+                            if (!stopped) {
+                                stopped = true
+                                runCatching { module.stop() }
+                            }
+                        }
+
+                        override fun onError(code: Int, error: String) {}
+                    },
+                    false
+                )
+            }
+            runCatching { module.resetContext() }
+            val elapsed = (System.currentTimeMillis() - tStart).coerceAtLeast(0L)
+            lastWarmUpMs = elapsed
+            logI("ExecuTorch native warmUp completed in ${elapsed}ms")
+            elapsed
+        }
+    }
+
+    /**
      * Executes raw, direct on-device inference without heuristic fallback.
      * Supports lazy initialization inside [nativeMutex], Llama3/ChatML/Gemma EOS tokens,
-     * and optional early-stop on complete balanced SGI decision JSON.
+     * optional early-stop on complete balanced SGI decision JSON, and [maxNewTokens] safety cap.
      */
     suspend fun generateRawInference(
         prompt: String,
         maxSeqLen: Int = 2048,
-        stopOnBalancedJson: Boolean = false
-    ): NativeInferenceBenchmark = withContext(Dispatchers.Default) {
+        stopOnBalancedJson: Boolean = false,
+        maxNewTokens: Int = 220
+    ): NativeInferenceBenchmark = withContext(getNativeDispatcher()) {
         nativeMutex.withLock {
             if (!isInitialized && modelManager?.isReady() == true) {
                 tryInitialize()
@@ -753,16 +837,20 @@ class ExecuTorchLlamaEngine(
                     tokensPerSecond = 0f,
                     isModelLoaded = false,
                     analysisSource = "MODEL_NOT_PROVISIONED",
-                    error = lastError ?: "Native model weights (.pte) or tokenizer not provisioned on device."
+                    error = lastError ?: "Native model weights (.pte) or tokenizer not provisioned on device.",
+                    promptCharCount = prompt.length,
+                    warmUpDurationMs = lastWarmUpMs
                 )
             }
 
             val start = System.currentTimeMillis()
+            var resetContextMs = 0L
             var firstTokenTime = 0L
             val sb = StringBuilder()
             var tokenCount = 0
             var nativeError: String? = null
             var earlyStopped = false
+            var stoppedReason = "CONTEXT_OR_NATIVE_END"
             val eosMarkers = listOf("<|eot_id|>", "<|end_of_text|>", "<|im_end|>", "<|endoftext|>", "<end_of_turn>")
 
             try {
@@ -776,13 +864,19 @@ class ExecuTorchLlamaEngine(
                         tokensPerSecond = 0f,
                         isModelLoaded = false,
                         analysisSource = "MODULE_CAST_ERROR",
-                        error = "Native module object could not be resolved to NativeLlmRuntimeBackend"
+                        error = "Native module object could not be resolved to NativeLlmRuntimeBackend",
+                        promptCharCount = prompt.length,
+                        warmUpDurationMs = lastWarmUpMs
                     )
                 }
 
                 // Reset native context and pass echo = false with bounded seqLen
+                val tResetStart = System.currentTimeMillis()
                 try { module.resetContext() } catch (_: Throwable) {}
+                resetContextMs = (System.currentTimeMillis() - tResetStart).coerceAtLeast(0L)
+                val genStart = System.currentTimeMillis()
                 val effectiveSeqLen = maxSeqLen.coerceIn(32, 4096)
+                val tokenLimit = maxNewTokens.coerceIn(16, effectiveSeqLen)
                 module.generate(prompt, effectiveSeqLen, object : org.pytorch.executorch.extension.llm.LlmCallback {
                     override fun onResult(token: String) {
                         if (earlyStopped) return
@@ -790,22 +884,28 @@ class ExecuTorchLlamaEngine(
                         if (hitEos != null) {
                             val before = token.substringBefore(hitEos)
                             if (before.isNotEmpty()) {
-                                if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis() - start
+                                if (firstTokenTime == 0L) firstTokenTime = (System.currentTimeMillis() - genStart).coerceAtLeast(0L)
                                 sb.append(before)
                                 tokenCount++
                             }
+                            stoppedReason = "EOS_MARKER"
                             earlyStopped = true
                             try { module.stop() } catch (_: Throwable) {}
                             return
                         }
                         if (firstTokenTime == 0L) {
-                            firstTokenTime = System.currentTimeMillis() - start
+                            firstTokenTime = (System.currentTimeMillis() - genStart).coerceAtLeast(0L)
                         }
                         sb.append(token)
                         tokenCount++
                         if (stopOnBalancedJson &&
                             com.susagi.agent.contracts.AgentResponseParser.containsCompleteDecisionJson(sb.toString())
                         ) {
+                            stoppedReason = "BALANCED_JSON_EARLY_STOP"
+                            earlyStopped = true
+                            try { module.stop() } catch (_: Throwable) {}
+                        } else if (tokenCount >= tokenLimit) {
+                            stoppedReason = "MAX_NEW_TOKENS_CAP"
                             earlyStopped = true
                             try { module.stop() } catch (_: Throwable) {}
                         }
@@ -813,15 +913,19 @@ class ExecuTorchLlamaEngine(
 
                     override fun onError(code: Int, error: String) {
                         nativeError = "ExecuTorch runtime error ($code): $error"
+                        stoppedReason = "ERROR"
                     }
                 }, false)
 
-                val totalLatency = System.currentTimeMillis() - start
+                val totalLatency = (System.currentTimeMillis() - start).coerceAtLeast(0L)
+                val genElapsedMs = (System.currentTimeMillis() - genStart).coerceAtLeast(0L)
+                val decodeLatencyMs = (genElapsedMs - firstTokenTime).coerceAtLeast(0L)
                 val completedAtMs = System.currentTimeMillis()
                 lastInferenceLatencyMs = totalLatency
                 lastFirstTokenLatencyMs = firstTokenTime
                 totalInferences++
                 val tps = if (totalLatency > 0 && tokenCount > 0) (tokenCount.toFloat() / (totalLatency.toFloat() / 1000f)) else 0f
+                val decodeTps = if (decodeLatencyMs > 0 && tokenCount > 1) ((tokenCount - 1).toFloat() / (decodeLatencyMs.toFloat() / 1000f)) else tps
                 lastTokensPerSec = tps
                 val rawOutput = sb.toString()
                 val sanitized = sanitizeLlamaOutput(rawOutput, prompt)
@@ -841,7 +945,13 @@ class ExecuTorchLlamaEngine(
                     tokensGenerated = if (isSuccess) tokenCount else 0,
                     generationStartedAtMs = start,
                     generationCompletedAtMs = completedAtMs,
-                    isRealHardwareJni = module.isRealHardwareJni
+                    isRealHardwareJni = module.isRealHardwareJni,
+                    resetContextMs = resetContextMs,
+                    decodeLatencyMs = decodeLatencyMs,
+                    decodeTokensPerSecond = decodeTps,
+                    promptCharCount = prompt.length,
+                    stoppedReason = stoppedReason,
+                    warmUpDurationMs = lastWarmUpMs
                 )
             } catch (t: Throwable) {
                 val failCompletedMs = System.currentTimeMillis()
@@ -857,7 +967,11 @@ class ExecuTorchLlamaEngine(
                     tokensGenerated = 0,
                     generationStartedAtMs = start,
                     generationCompletedAtMs = failCompletedMs,
-                    isRealHardwareJni = false
+                    isRealHardwareJni = false,
+                    resetContextMs = resetContextMs,
+                    stoppedReason = "ERROR",
+                    promptCharCount = prompt.length,
+                    warmUpDurationMs = lastWarmUpMs
                 )
             }
         }
@@ -871,7 +985,7 @@ class ExecuTorchLlamaEngine(
     suspend fun generateConversationResponse(
         prompt: String,
         onToken: ((String) -> Unit)? = null
-    ): GenerationResult = withContext(Dispatchers.Default) {
+    ): GenerationResult = withContext(getNativeDispatcher()) {
         val requestGenId = activeGenerationId.incrementAndGet()
         nativeMutex.withLock {
             if (!isInitialized && modelManager?.isReady() == true) {
@@ -1048,7 +1162,13 @@ data class NativeInferenceBenchmark(
     val tokensGenerated: Int = 0,
     val generationStartedAtMs: Long = 0L,
     val generationCompletedAtMs: Long = 0L,
-    val isRealHardwareJni: Boolean = false
+    val isRealHardwareJni: Boolean = false,
+    val resetContextMs: Long = 0L,
+    val decodeLatencyMs: Long = 0L,
+    val decodeTokensPerSecond: Float = 0f,
+    val promptCharCount: Int = 0,
+    val stoppedReason: String = "",
+    val warmUpDurationMs: Long = 0L
 )
 
 data class GenerationResult(

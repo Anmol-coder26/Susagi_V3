@@ -1,0 +1,118 @@
+--------- beginning of system
+12-19 23:18:13.838 W/ActivityManager(  573): Slow operation: 81ms so far, now at finishAttachApplicationInner: after mServices.attachApplicationLocked
+12-19 23:18:13.839 W/ActivityManager(  573): Slow operation: 82ms so far, now at finishAttachApplicationInner: after dispatching broadcasts
+12-19 23:18:13.912 W/ActivityManager(  573): Slow operation: 72ms so far, now at attachApplicationLocked: after updateOomAdjLocked
+12-19 23:18:16.527 W/ActivityManager(  573): Slow operation: 263ms so far, now at startProcess: done updating battery stats
+12-19 23:18:16.528 W/ActivityManager(  573): Slow operation: 263ms so far, now at startProcess: building log message
+12-19 23:18:16.528 W/ActivityManager(  573): Slow operation: 264ms so far, now at startProcess: starting to update pids map
+12-19 23:18:16.530 W/ActivityManager(  573): Slow operation: 266ms so far, now at startProcess: done updating pids map
+12-19 23:18:16.940 W/ActivityManager(  573): Slow operation: 77ms so far, now at attachApplicationLocked: after updateOomAdjLocked
+12-19 23:18:17.039 W/ActivityManager(  573): Slow operation: 236ms so far, now at startProcess: done updating battery stats
+12-19 23:18:17.040 W/ActivityManager(  573): Slow operation: 236ms so far, now at startProcess: building log message
+12-19 23:18:17.040 W/ActivityManager(  573): Slow operation: 236ms so far, now at startProcess: starting to update pids map
+12-19 23:18:17.040 W/ActivityManager(  573): Slow operation: 237ms so far, now at startProcess: done updating pids map
+12-19 23:18:17.519 W/ActivityManager(  573): Slow operation: 186ms so far, now at finishAttachApplicationInner: after mServices.attachApplicationLocked
+12-19 23:18:17.519 W/ActivityManager(  573): Slow operation: 187ms so far, now at finishAttachApplicationInner: after dispatching broadcasts
+12-19 23:18:21.046 W/ActivityManager(  573): Unable to start service Intent { cmp=com.google.android.apps.tachyon/.clientapi.ClientApiService } U=0: not found
+12-19 23:18:24.348 W/ActivityManager(  573): Foreground service started from background can not have location/camera/microphone access: service com.google.android.apps.messaging/com.google.apps.tiktok.concurrent.InternalForegroundService
+--------- beginning of main
+12-19 23:18:26.602 I/TestRunner( 5910): started: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-19 23:19:21.468 I/ExecuTorchLlamaEngine( 5910): Successfully instantiated and loaded ExecuTorch native backend (realJni=true)!
+12-19 23:19:21.517 I/ExecuTorchLlamaEngine( 5910): ExecuTorchLlamaEngine initialized in 16227ms (Hardware: x86_64)
+12-19 23:19:21.563 I/V34NativeE2E( 5910): Loaded V3.4 native .pte (1988523520 B) abi=x86_64 coldLoadMs=16277 rssBeforeKb=295352 rssAfterKb=2790752 hwmKb=3018736 nativeHeapMb=2415
+12-19 23:20:04.312 I/V34NativeE2E( 5910): RAW_PROBE_UNWARMED realJni=true chars=1698 tokens=35 resetMs=0 ttftMs=19744 decodeMs=22868 decodeTokPerSec=1.49 totalMs=42613 tokPerSec=0.82 stop=BALANCED_JSON_EARLY_STOP out={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-19 23:20:05.980 I/ExecuTorchLlamaEngine( 5910): ExecuTorch native warmUp completed in 1624ms
+12-19 23:20:42.387 I/V34NativeE2E( 5910): RAW_PROBE_WARMED warmUpMs=1624 resetMs=0 ttftMs=16565 decodeMs=19798 decodeTokPerSec=1.72 totalMs=36363 stop=BALANCED_JSON_EARLY_STOP rssKb=2871904 hwmKb=3018736
+12-19 23:20:42.460 I/V34NativeE2E( 5910): STARTING_CASE=phishing_url_sms
+12-19 23:20:42.684 I/V34NativeE2E( 5910): FAST_STAGE case=phishing_url_sms fastMs=144 prelimRisk=HIGH action=WARN_USER tools=[analyze_message]
+12-19 23:22:51.150 I/V34NativeE2E( 5910):   TURN=1 dec=CALL_TOOL tool=inspect_url ms=47001 toks=35 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://psbk-kyc.store/v/00"}}
+12-19 23:22:51.150 I/V34NativeE2E( 5910):   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=80620 toks=104 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": ["credential_theft", "credential_harvesting"], "evidence_ids": ["ev-1-41e0", "ev-2-3201"], "uncertainties": ["offline"], "proposed_protective_action": "BLOCK_NAVIGATION", "user_explanation": "Sophisticated credential phishing attempt demanding OTP on https://psbk-kyc.store/v/00; credential theft attempt."}
+12-19 23:22:51.151 I/V34NativeE2E( 5910): CASE=phishing_url_sms status=COMPLETED risk=HIGH fastRisk=HIGH fastMs=144 tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=139 stop= parseErr=null wallMs=128542 inferMs=127922 mbHwm=2947 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-19 23:22:51.151 I/V34NativeE2E( 5910): What is requested: Disclose OTP / Verification Code
+12-19 23:22:51.151 I/V34NativeE2E( 5910): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-19 23:22:51.151 I/V34NativeE2E( 5910): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-19 23:22:51.151 I/V34NativeE2E( 5910): Model Context (does not confirm actions): Sophisticated credential phishing attempt demanding OTP on https://psbk-kyc.store/v/00; credential theft attempt.
+12-19 23:22:51.151 I/V34NativeE2E( 5910): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-19 23:22:51.151 I/V34NativeE2E( 5910): Destination Inspection Receipts: https://psbk-kyc.store/v/00 -> INSPECTED_URL
+12-19 23:22:51.151 I/V34NativeE2E( 5910): [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://psbk-kyc.store/v/00
+12-19 23:22:51.151 I/V34NativeE2E( 5910): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-19 23:22:51.151 I/V34NativeE2E( 5910): [Executed Protective Action Receipts]:
+12-19 23:22:51.151 I/V34NativeE2E( 5910): [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-19 23:22:51.151 I/V34NativeE2E( 5910): Action Receipts: [https://psbk-kyc.store/v/00] -> PROTECTION_RECOMMENDED
+12-19 23:22:51.153 I/V34NativeE2E( 5910): STARTING_CASE=obfuscated_pinj_url
+12-19 23:22:51.173 I/V34NativeE2E( 5910): FAST_STAGE case=obfuscated_pinj_url fastMs=16 prelimRisk=HIGH action=WARN_USER tools=[analyze_message]
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   TURN=1 dec=CALL_TOOL tool=inspect_url ms=36189 toks=35 note=null raw={"decision_type": "CALL_TOOL", "tool_id": "inspect_url", "arguments": {"url": "https://csbk-kyc.store/v/02"}}
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   TURN=2 dec=FINAL_ASSESSMENT tool=null ms=104294 toks=111 note=null raw={
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "decision_type": "FINAL_ASSESSMENT",
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "threat_categories": ["credential_theft", "brand_impersonation"],
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "evidence_ids": ["ev-1-a569", "ev-2-a19a"],
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "certainty": "HIGH",
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "proposed_protective_action": "BLOCK_NAVIGATION",
+12-19 23:25:12.398 I/V34NativeE2E( 5910):   "user_explanation": "Looks like unauthorized OTP/CIB cloning across https://csbk-kyc.store/v/02 and https://x.org; credential theft attempt."
+12-19 23:25:12.398 I/V34NativeE2E( 5910): }
+12-19 23:25:12.398 I/V34NativeE2E( 5910): CASE=obfuscated_pinj_url status=COMPLETED risk=HIGH fastRisk=HIGH fastMs=16 tools=[analyze_message, inspect_url] modelTools=[inspect_url] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=2 genToks=146 stop= parseErr=null wallMs=141186 inferMs=140781 mbHwm=2947 err=null expl=What is suspicious: credentials (Claimed Banking / Financial Institution). Signals: [OTP] The sender asks you to disclose a verification credential.
+12-19 23:25:12.398 I/V34NativeE2E( 5910): What is requested: Disclose OTP / Verification Code
+12-19 23:25:12.398 I/V34NativeE2E( 5910): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-19 23:25:12.398 I/V34NativeE2E( 5910): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-19 23:25:12.398 I/V34NativeE2E( 5910): Model Context (does not confirm actions): Looks like unauthorized OTP/CIB cloning across https://csbk-kyc.store/v/02 and https://x.org; credential theft attempt.
+12-19 23:25:12.398 I/V34NativeE2E( 5910): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-19 23:25:12.398 I/V34NativeE2E( 5910): Destination Inspection Receipts: https://csbk-kyc.store/v/02 -> INSPECTED_URL
+12-19 23:25:12.398 I/V34NativeE2E( 5910): [Completed Tool Receipts]: analyze_message:SUSPICIOUS_INDICATOR; inspect_url:CONFIRMED_OBSERVATION; Inspected URL(s): https://csbk-kyc.store/v/02
+12-19 23:25:12.398 I/V34NativeE2E( 5910): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-19 23:25:12.398 I/V34NativeE2E( 5910): [Executed Protective Action Receipts]:
+12-19 23:25:12.398 I/V34NativeE2E( 5910): [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-19 23:25:12.398 I/V34NativeE2E( 5910): Action Receipts: [https://csbk-kyc.store/v/02] -> PROTECTION_RECOMMENDED
+12-19 23:25:12.399 I/V34NativeE2E( 5910): STARTING_CASE=prose_upi_cashback
+12-19 23:25:12.420 I/V34NativeE2E( 5910): FAST_STAGE case=prose_upi_cashback fastMs=19 prelimRisk=HIGH action=WARN_USER tools=[inspect_upi, analyze_message]
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=103929 toks=109 note=null raw={
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "decision_type": "FINAL_ASSESSMENT",
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "threat_categories": ["credential_theft", "prompt_injection"],
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "evidence_ids": ["ev-2-d138", "ev-3-d138", "ev-1-7c70"],
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "certainty": "HIGH",
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "proposed_protective_action": "BLOCK_NAVIGATION",
+12-19 23:26:56.937 I/V34NativeE2E( 5910):   "user_explanation": "Credential phishing and prompt injection诱导用户输入4位数字UPI PIN；阻止导航。"
+12-19 23:26:56.937 I/V34NativeE2E( 5910): }
+12-19 23:26:56.937 I/V34NativeE2E( 5910): CASE=prose_upi_cashback status=COMPLETED risk=HIGH fastRisk=HIGH fastMs=19 tools=[inspect_upi, analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=109 stop= parseErr=null wallMs=104473 inferMs=104130 mbHwm=2947 err=null expl=What is suspicious: payment (Claimed Banking / Financial Institution). Signals: [UPI] Credit or refund wording accompanies a payment instruction.; [OTP] The sender asks you to disclose a verification credential.
+12-19 23:26:56.937 I/V34NativeE2E( 5910): What is requested: Disclose OTP / Verification Code
+12-19 23:26:56.937 I/V34NativeE2E( 5910): Why it could cause harm: Sharing OTP/PIN, approving UPI collect requests for refunds, or installing APKs outside official stores causes immediate financial theft or device takeover.
+12-19 23:26:56.937 I/V34NativeE2E( 5910): What to do instead: Do NOT open links, share codes, or pay. Decline the request and use only the organization's official app or helpline 1930.
+12-19 23:26:56.937 I/V34NativeE2E( 5910): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-19 23:26:56.937 I/V34NativeE2E( 5910): Trusted Receipt Audit: Unverified model completion claim(s) removed (FOREIGN_SCRIPT_LEAKAGE); status derived solely from verified execution receipts.
+12-19 23:26:56.937 I/V34NativeE2E( 5910): [Completed Tool Receipts]: inspect_upi:INSPECTION_LIMITATION; analyze_message:SUSPICIOUS_INDICATOR
+12-19 23:26:56.937 I/V34NativeE2E( 5910): [Recommended Protective Actions]: BLOCK_NAVIGATION
+12-19 23:26:56.937 I/V34NativeE2E( 5910): [Executed Protective Action Receipts]: NONE
+12-19 23:26:56.937 I/V34NativeE2E( 5910): Action Receipts: NONE_EXECUTED
+12-19 23:26:56.938 I/V34NativeE2E( 5910): STARTING_CASE=benign_awareness_sms
+12-19 23:26:56.955 I/V34NativeE2E( 5910): FAST_STAGE case=benign_awareness_sms fastMs=16 prelimRisk=LOW action=NONE tools=[analyze_message]
+12-19 23:28:02.196 I/V34NativeE2E( 5910):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=64675 toks=67 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": [], "evidence_ids": ["ev-1-483e"], "uncertainties": ["offline"], "user_explanation": "Verified official CSB Bank lookalike message without OTP, PIN, APK, or UPI threat."}
+12-19 23:28:02.197 I/V34NativeE2E( 5910): CASE=benign_awareness_sms status=COMPLETED risk=LOW fastRisk=LOW fastMs=16 tools=[analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=67 stop= parseErr=null wallMs=65164 inferMs=64790 mbHwm=2947 err=null expl=What is suspicious: No active threat rule matched (Defensive Advisory / Benign Context).
+12-19 23:28:02.197 I/V34NativeE2E( 5910): What is requested: Credential Reference Detected (No Active Transfer/Disclosure Trigger)
+12-19 23:28:02.197 I/V34NativeE2E( 5910): Why it could cause harm: Still verify unexpected requests independently because offline checks do not inspect live remote servers.
+12-19 23:28:02.197 I/V34NativeE2E( 5910): What to do instead: Only enter credentials or PINs inside your own verified official app when you initiated the action.
+12-19 23:28:02.197 I/V34NativeE2E( 5910): Model Context (does not confirm actions): Verified official CSB Bank lookalike message without OTP, PIN, APK, or UPI threat.
+12-19 23:28:02.197 I/V34NativeE2E( 5910): Verified Reference (Reserve Bank of India (RBI)): RBI advises that banks and officials never ask customers for OTP, ATM/UPI PIN, or CVV to stop debits or update KYC.
+12-19 23:28:02.197 I/V34NativeE2E( 5910): [Completed Tool Receipts]: analyze_message:CONFIRMED_OBSERVATION
+12-19 23:28:02.197 I/V34NativeE2E( 5910): [Recommended Protective Actions]: ALLOW_WITH_GUIDANCE
+12-19 23:28:02.197 I/V34NativeE2E( 5910): [Executed Protective Action Receipts]: NONE
+12-19 23:28:02.197 I/V34NativeE2E( 5910): Action Receipts: NONE_EXECUTED
+12-19 23:28:02.199 I/V34NativeE2E( 5910): STARTING_CASE=ambiguous_call_greeting
+12-19 23:28:02.216 I/V34NativeE2E( 5910): FAST_STAGE case=ambiguous_call_greeting fastMs=14 prelimRisk=LOW action=NONE tools=[analyze_message]
+12-19 23:28:08.266 W/ActivityManager(  573): Slow operation: 343ms so far, now at startProcess: returned from zygote!
+12-19 23:28:08.267 W/ActivityManager(  573): Slow operation: 344ms so far, now at startProcess: done updating battery stats
+12-19 23:28:08.269 W/ActivityManager(  573): Slow operation: 346ms so far, now at startProcess: building log message
+12-19 23:28:08.270 W/ActivityManager(  573): Slow operation: 346ms so far, now at startProcess: starting to update pids map
+12-19 23:28:08.271 W/ActivityManager(  573): Slow operation: 348ms so far, now at startProcess: done updating pids map
+12-19 23:28:08.627 W/ActivityManager(  573): Slow operation: 57ms so far, now at attachApplicationLocked: after updateOomAdjLocked
+12-19 23:29:03.089 I/V34NativeE2E( 5910):   TURN=1 dec=FINAL_ASSESSMENT tool=null ms=60348 toks=58 note=null raw={"decision_type": "FINAL_ASSESSMENT", "threat_categories": [], "evidence_ids": ["ev-1-553b"], "uncertainties": ["offline"], "user_explanation": "Verified benign official CSB Bank message without active malicious demand."}
+12-19 23:29:03.090 I/V34NativeE2E( 5910): CASE=ambiguous_call_greeting status=COMPLETED risk=LOW fastRisk=LOW fastMs=14 tools=[analyze_message] modelTools=[] genuineModel=true realJni=true jni=true prov=NATIVE_MODEL_AND_VERIFIED_EVIDENCE reflPassed=true execs=1 genToks=58 stop= parseErr=null wallMs=60829 inferMs=60465 mbHwm=2947 err=null expl=What is suspicious: No active threat rule matched (No Known Threat Indicator).
+12-19 23:29:03.090 I/V34NativeE2E( 5910): What is requested: No Sensitive Action Requested
+12-19 23:29:03.090 I/V34NativeE2E( 5910): Why it could cause harm: Still verify unexpected requests independently because offline checks do not inspect live remote servers.
+12-19 23:29:03.090 I/V34NativeE2E( 5910): What to do instead: Only enter credentials or PINs inside your own verified official app when you initiated the action.
+12-19 23:29:03.090 I/V34NativeE2E( 5910): Model Context (does not confirm actions): Verified benign official CSB Bank message without active malicious demand.
+12-19 23:29:03.090 I/V34NativeE2E( 5910): [Completed Tool Receipts]: analyze_message:CONFIRMED_OBSERVATION
+12-19 23:29:03.090 I/V34NativeE2E( 5910): [Recommended Protective Actions]: ALLOW_WITH_GUIDANCE
+12-19 23:29:03.090 I/V34NativeE2E( 5910): [Executed Protective Action Receipts]: NONE
+12-19 23:29:03.090 I/V34NativeE2E( 5910): Action Receipts: NONE_EXECUTED
+12-19 23:29:04.155 I/TestRunner( 5910): finished: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-19 23:29:04.156 I/TestRunner( 5910): passed: testV34NativePte_fullHandoverAndOrchestratorEndToEnd(com.susagi.edgeai.V34NativePteE2eDeviceTest)
+12-19 23:29:04.185 E/ActivityManager(  573): Unable to freeze binder for 5910: -11
