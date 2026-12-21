@@ -36,10 +36,11 @@ class TrustLedgerSyncManager(
         if (TrustLedgerConfig.isDemoSyncDelayed(context)) return devAdapter
         val base = backendBaseUrlProvider()?.trim().orEmpty()
         if (base.isNotEmpty()) {
-            val httpClient = HttpTrustLedgerApiClient(base, bearerTokenProvider)
-            if (httpClient.checkSpecAvailable()) {
-                return httpClient
-            }
+            // Directive 022 Phase 6: NEVER silently fall back to DevTrustLedgerSyncAdapter
+            // when a real backend URL is configured. If the backend is unreachable,
+            // HttpTrustLedgerApiClient fails closed so events stay FAILED/PENDING_SYNC
+            // (zero fake dev-ckpt-* checkpoints) and retry cleanly once reconnected.
+            return HttpTrustLedgerApiClient(base, bearerTokenProvider)
         }
         return devAdapter
     }

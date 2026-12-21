@@ -77,6 +77,14 @@ enum class GuardianOperatingMode {
     HOSTED_RESEARCH
 }
 
+enum class NeuralAiConnectionState(val label: String) {
+    AI_CONNECTING("AI CONNECTING"),
+    NEURAL_AI_CONNECTED("NEURAL AI CONNECTED"),
+    FAST_SCREENING_ONLY("FAST SCREENING ONLY"),
+    AI_UNAVAILABLE("AI UNAVAILABLE"),
+    AI_CONNECTION_FAILED("AI CONNECTION FAILED")
+}
+
 data class SgiRuntimeUiStatus(
     val initialized: Boolean = false,
     val hasApplicationContext: Boolean = false,
@@ -89,6 +97,8 @@ data class SgiRuntimeUiStatus(
     val nativeSha256Short: String = "",
     val hostedStatusLabel: String = "Hosted Research: Not Connected",
     val hostedAdapterVerified: Boolean = false,
+    val neuralAiConnectionState: NeuralAiConnectionState = NeuralAiConnectionState.FAST_SCREENING_ONLY,
+    val neuralAiStateDetail: String = "Fast deterministic screening active (no neural model connected).",
     val modelOrigin: ModelOriginClassification = ModelOriginClassification.DETERMINISTIC_FALLBACK,
     val modelId: String = "Deterministic-Shield",
     val modelReady: Boolean = false,
@@ -630,10 +640,72 @@ object SgiGuardianRuntime {
         attachCommunicationGateway(adapter)
     }
 
-    fun disconnectRemoteReferenceModel() {
+    @Volatile
+    private var researchAiHealthVerified: Boolean = false
+
+    @Volatile
+    private var lastResearchAiState: NeuralAiConnectionState = NeuralAiConnectionState.FAST_SCREENING_ONLY
+
+    @Volatile
+    private var lastResearchAiDetail: String = "Fast deterministic screening active (no neural model connected)."
+
+    private fun updateResearchAiStateLocked(state: NeuralAiConnectionState, detail: String) {
+        lastResearchAiState = state
+        lastResearchAiDetail = detail
+        _runtimeStatus.value = _runtimeStatus.value.copy(
+            neuralAiConnectionState = state,
+            neuralAiStateDetail = detail,
+            hostedStatusLabel = when (state) {
+                NeuralAiConnectionState.NEURAL_AI_CONNECTED -> detail
+                NeuralAiConnectionState.AI_CONNECTING -> "AI CONNECTING: $detail"
+                NeuralAiConnectionState.AI_UNAVAILABLE -> "AI UNAVAILABLE: $detail"
+                NeuralAiConnectionState.AI_CONNECTION_FAILED -> "AI CONNECTION FAILED: $detail"
+                NeuralAiConnectionState.FAST_SCREENING_ONLY -> "FAST SCREENING ONLY: $detail"
+            }
+        )
+    }
+
+    private fun persistResearchConsent(context: Context?, consented: Boolean) {
+        val appCtx = context?.applicationContext ?: persistedAppContext ?: return
+        runCatching {
+            appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("explicit_remote_ai_consent", consented)
+                .putBoolean("remote_ai_disclaimer_accepted", consented)
+                .putLong("research_consent_ts", if (consented) System.currentTimeMillis() else 0L)
+                .commit()
+        }
+    }
+
+    fun hasPersistedResearchConsent(context: Context?): Boolean {
+        val appCtx = context?.applicationContext ?: persistedAppContext ?: return false
+        val sp = appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+        return sp.getBoolean("explicit_remote_ai_consent", false) &&
+            sp.getBoolean("remote_ai_disclaimer_accepted", false)
+    }
+
+    fun disconnectRemoteReferenceModel(revokeConsent: Boolean = true) {
         synchronized(initLock) {
             hostedResearchClient = null
+            researchAiHealthVerified = false
             _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
+            if (revokeConsent) {
+                val cur = memorySystem.getVerifiedPreferences()
+                memorySystem.updateVerifiedPreferences(
+                    cur.copy(explicitRemoteAiConsent = false, remoteAiActiveDisclaimerAccepted = false)
+                )
+                persistResearchConsent(persistedAppContext, consented = false)
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.FAST_SCREENING_ONLY,
+                    "Disconnected by user — deterministic fast screening active."
+                )
+            } else {
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.AI_UNAVAILABLE,
+                    "Research AI server unreachable — will auto-recover on next check."
+                )
+            }
+            persistOperatingModeLocked()
         }
         replaceModelClient(null)
     }
@@ -667,6 +739,17 @@ object SgiGuardianRuntime {
             persistenceRestoredForProcess = true
             runCatching {
                 val sp = appCtx.getSharedPreferences("sgi_runtime_persistence", Context.MODE_PRIVATE)
+                val persistedConsent = sp.getBoolean("explicit_remote_ai_consent", false) &&
+                    sp.getBoolean("remote_ai_disclaimer_accepted", false)
+                if (persistedConsent) {
+                    val cur = memorySystem.getVerifiedPreferences()
+                    memorySystem.updateVerifiedPreferences(
+                        cur.copy(
+                            explicitRemoteAiConsent = true,
+                            remoteAiActiveDisclaimerAccepted = true
+                        )
+                    )
+                }
                 val savedMode = sp.getString("operating_mode", null)
                 if (hostedResearchClient != null && _operatingMode.value == GuardianOperatingMode.HOSTED_RESEARCH) {
                     _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
@@ -801,28 +884,115 @@ object SgiGuardianRuntime {
         }.getOrNull()
     }
 
+    suspend fun restoreAuthorizedResearchAiIfConsented(context: Context): Result<String> {
+        val appCtx = context.applicationContext ?: context
+        restorePersistedStateIfNeeded(appCtx)
+        val cfg = readStagedLocalResearchAiConfig(appCtx)
+        if (cfg == null) {
+            synchronized(initLock) {
+                researchAiHealthVerified = false
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.FAST_SCREENING_ONLY,
+                    "No local research AI configured — deterministic fast screening active."
+                )
+            }
+            return Result.failure(IllegalStateException("NO_STAGED_LOCAL_AI_CONFIG"))
+        }
+        if (!hasPersistedResearchConsent(appCtx)) {
+            synchronized(initLock) {
+                researchAiHealthVerified = false
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.FAST_SCREENING_ONLY,
+                    "Staged AI (${cfg.modelLabel}) awaits explicit consent."
+                )
+            }
+            return Result.failure(IllegalStateException("CONSENT_REQUIRED"))
+        }
+        return connectStagedLocalResearchAi(appCtx, grantConsentNow = false)
+    }
+
+    suspend fun ensureResearchAiHealthyOrRecover(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        val snap = activeRemoteReferenceClientSnapshot()
+        if (snap != null && researchAiHealthVerified) {
+            val h = snap.fetchServerHealth()
+            if (h.isSuccess) return true
+            synchronized(initLock) {
+                researchAiHealthVerified = false
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.AI_UNAVAILABLE,
+                    "Health check lost (${h.exceptionOrNull()?.message ?: "UNREACHABLE"}) — falling back cleanly."
+                )
+            }
+        }
+        return if (hasPersistedResearchConsent(appCtx) && readStagedLocalResearchAiConfig(appCtx) != null) {
+            connectStagedLocalResearchAi(appCtx, grantConsentNow = false).isSuccess
+        } else {
+            false
+        }
+    }
+
     suspend fun connectStagedLocalResearchAi(
         context: Context,
         grantConsentNow: Boolean
     ): Result<String> {
-        val cfg = readStagedLocalResearchAiConfig(context)
-            ?: return Result.failure(IllegalStateException("NO_STAGED_LOCAL_AI_CONFIG"))
+        val appCtx = context.applicationContext ?: context
+        synchronized(initLock) { persistedAppContext = appCtx }
+        val cfg = readStagedLocalResearchAiConfig(appCtx)
+            ?: run {
+                synchronized(initLock) {
+                    researchAiHealthVerified = false
+                    updateResearchAiStateLocked(
+                        NeuralAiConnectionState.FAST_SCREENING_ONLY,
+                        "No staged local AI config found."
+                    )
+                }
+                return Result.failure(IllegalStateException("NO_STAGED_LOCAL_AI_CONFIG"))
+            }
         if (grantConsentNow) {
+            val cur = memorySystem.getVerifiedPreferences()
             memorySystem.updateVerifiedPreferences(
-                com.susagi.agent.memory.VerifiedUserPreferences(
+                cur.copy(
                     explicitRemoteAiConsent = true,
                     remoteAiActiveDisclaimerAccepted = true
                 )
             )
+            persistResearchConsent(appCtx, consented = true)
         } else {
-            val prefs = memorySystem.getVerifiedPreferences()
-            if (!prefs.explicitRemoteAiConsent || !prefs.remoteAiActiveDisclaimerAccepted) {
+            val persistedOk = hasPersistedResearchConsent(appCtx)
+            val memPrefs = memorySystem.getVerifiedPreferences()
+            if (!persistedOk && (!memPrefs.explicitRemoteAiConsent || !memPrefs.remoteAiActiveDisclaimerAccepted)) {
+                synchronized(initLock) {
+                    researchAiHealthVerified = false
+                    updateResearchAiStateLocked(
+                        NeuralAiConnectionState.FAST_SCREENING_ONLY,
+                        "Consent required before connecting local Qwen AI."
+                    )
+                }
                 return Result.failure(IllegalStateException("CONSENT_REQUIRED"))
+            }
+            if (persistedOk && (!memPrefs.explicitRemoteAiConsent || !memPrefs.remoteAiActiveDisclaimerAccepted)) {
+                memorySystem.updateVerifiedPreferences(
+                    memPrefs.copy(explicitRemoteAiConsent = true, remoteAiActiveDisclaimerAccepted = true)
+                )
             }
         }
         val host = runCatching { java.net.URI(cfg.endpointUrl).host.orEmpty() }.getOrDefault("")
         if (host.isBlank()) {
+            synchronized(initLock) {
+                researchAiHealthVerified = false
+                updateResearchAiStateLocked(
+                    NeuralAiConnectionState.AI_CONNECTION_FAILED,
+                    "Invalid endpoint host in staged config."
+                )
+            }
             return Result.failure(IllegalStateException("INVALID_STAGED_ENDPOINT_HOST"))
+        }
+        synchronized(initLock) {
+            updateResearchAiStateLocked(
+                NeuralAiConnectionState.AI_CONNECTING,
+                "Verifying TLS pin & SHA-256 for ${cfg.modelLabel}…"
+            )
         }
         configureApprovedRemoteReferenceModel(
             endpointUrl = cfg.endpointUrl,
@@ -832,7 +1002,7 @@ object SgiGuardianRuntime {
             modelRevision = if (cfg.isSpecialized) cfg.modelLabel else "pretrained-local-ref",
             pinnedTlsCertificatePem = cfg.pinnedCertPem.takeIf { it.isNotBlank() },
             timeoutMs = 90_000L,
-            overallDeadlineMs = 180_000L,
+            overallDeadlineMs = 150_000L,
             isPretrainedOnly = !cfg.isSpecialized,
             adapterRevision = cfg.adapterSha256.orEmpty(),
             expectedAdapterSha256 = cfg.adapterSha256
@@ -842,10 +1012,30 @@ object SgiGuardianRuntime {
         return snap.fetchServerHealth().mapCatching { h ->
             val shaShort = h.optString("adapter_sha256", "").take(12).ifBlank { "base" }
             val adpId = h.optString("adapter_id", "").ifBlank { cfg.modelLabel }
-            refreshStatusLocked(null)
-            "Connected (Experimental Research): $adpId (sha256=$shaShort…)"
-        }.onFailure {
-            disconnectRemoteReferenceModel()
+            val msg = "Hosted Research (Experimental): $adpId (sha256=$shaShort…)"
+            synchronized(initLock) {
+                researchAiHealthVerified = true
+                _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
+                persistOperatingModeLocked()
+                updateResearchAiStateLocked(NeuralAiConnectionState.NEURAL_AI_CONNECTED, msg)
+                refreshStatusLocked(null)
+            }
+            msg
+        }.onFailure { err ->
+            val reason = err.message ?: err.javaClass.simpleName
+            val nextState = if (reason.contains("MISMATCH", ignoreCase = true) ||
+                reason.contains("CERT", ignoreCase = true) ||
+                reason.contains("HTTP_401", ignoreCase = true)
+            ) NeuralAiConnectionState.AI_CONNECTION_FAILED else NeuralAiConnectionState.AI_UNAVAILABLE
+            // Preserve consent & staged config so transient outages auto-recover cleanly!
+            synchronized(initLock) {
+                researchAiHealthVerified = false
+                hostedResearchClient = null
+                _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
+                persistOperatingModeLocked()
+                updateResearchAiStateLocked(nextState, reason)
+            }
+            replaceModelClient(null)
         }
     }
 
@@ -1077,6 +1267,9 @@ object SgiGuardianRuntime {
             orchestratorInstance = null
             orchestratorHasAppContext = false
             customModelClient = null
+            hostedResearchClient = null
+            researchAiHealthVerified = false
+            _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
             lastSmokeVerifiedModelId = null
             lastAgenticVerifiedModelId = null
             activeSessions.clear()
@@ -1184,8 +1377,16 @@ object SgiGuardianRuntime {
             nativeLifecycleState = nativeLifecycle,
             nativeModelIdentity = nativeIdentity,
             nativeSha256Short = nativeShaShort,
-            hostedStatusLabel = hostedLabel,
-            hostedAdapterVerified = remoteSnapshot?.capability?.isSpecializedModel == true,
+            hostedStatusLabel = when (lastResearchAiState) {
+                NeuralAiConnectionState.NEURAL_AI_CONNECTED -> lastResearchAiDetail
+                NeuralAiConnectionState.AI_CONNECTING -> "AI CONNECTING: $lastResearchAiDetail"
+                NeuralAiConnectionState.AI_UNAVAILABLE -> "AI UNAVAILABLE: $lastResearchAiDetail"
+                NeuralAiConnectionState.AI_CONNECTION_FAILED -> "AI CONNECTION FAILED: $lastResearchAiDetail"
+                NeuralAiConnectionState.FAST_SCREENING_ONLY -> hostedLabel
+            },
+            hostedAdapterVerified = remoteSnapshot?.capability?.isSpecializedModel == true && researchAiHealthVerified,
+            neuralAiConnectionState = lastResearchAiState,
+            neuralAiStateDetail = lastResearchAiDetail,
             modelOrigin = origin,
             modelId = when (_operatingMode.value) {
                 GuardianOperatingMode.HOSTED_RESEARCH -> {

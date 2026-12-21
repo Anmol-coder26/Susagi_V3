@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.guardian.app.ui.theme.GuardianTheme
 import com.guardian.app.ui.theme.GxBase
 import com.guardian.app.ui.theme.GxBorder
@@ -47,6 +49,14 @@ class MainActivity : ComponentActivity() {
             throw IllegalArgumentException(
                 "BHASHINI_USER_ID must be the ALPHANUMERIC ID, NOT an email address. Found: '${BuildConfig.BHASHINI_USER_ID}'"
             )
+        }
+
+        // Restore persisted runtime state & previously authorized local research AI (never enables without consent)
+        com.susagi.agent.orchestration.SgiGuardianRuntime.restorePersistedStateIfNeeded(this)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.susagi.agent.orchestration.SgiGuardianRuntime.restoreAuthorizedResearchAiIfConsented(this@MainActivity)
+            }
         }
 
         val firebaseState = com.guardian.app.auth.FirebaseAvailability.checkState(this)

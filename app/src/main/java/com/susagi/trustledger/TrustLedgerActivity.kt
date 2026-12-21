@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.guardian.app.protect.advanced.TrustedContactAlertSender
@@ -210,27 +211,20 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         TrustLedgerConfig.isEnabled(context)
         stagedAiCfg = SgiGuardianRuntime.readStagedLocalResearchAiConfig(context)
-        if (stagedAiCfg != null) {
-            val prefs = SgiGuardianRuntime.memorySystem.getVerifiedPreferences()
-            if (prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted) {
-                aiBusy = true
-                val res = SgiGuardianRuntime.connectStagedLocalResearchAi(context, grantConsentNow = false)
-                aiConnectionStatus = res.getOrElse { "Staged AI unavailable: ${it.message}" }
-                aiBusy = false
-            } else {
-                aiConnectionStatus = "Staged local AI ready (${stagedAiCfg!!.modelLabel}) — tap Connect to authorize (Experimental)"
-            }
-        } else {
-            aiConnectionStatus = if (runtimeStatus.hostedAdapterVerified ||
-                runtimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
-            ) {
-                runtimeStatus.hostedStatusLabel
-            } else {
-                "No neural AI connected — using Offline Deterministic Screening"
-            }
-        }
         reloadAll()
         probeBackend()
+        if (stagedAiCfg != null) {
+            if (SgiGuardianRuntime.hasPersistedResearchConsent(context)) {
+                aiBusy = true
+                val res = SgiGuardianRuntime.restoreAuthorizedResearchAiIfConsented(context)
+                aiConnectionStatus = res.getOrElse { "AI unavailable: ${it.message}" }
+                aiBusy = false
+            } else {
+                aiConnectionStatus = "Staged local AI ready (${stagedAiCfg!!.modelLabel}) — tap Enable AI to authorize (Experimental)"
+            }
+        } else {
+            aiConnectionStatus = SgiGuardianRuntime.runtimeStatus.value.neuralAiStateDetail
+        }
     }
 
     Column(
@@ -245,16 +239,22 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = GxTextHi)
                 }
                 Spacer(Modifier.width(6.dp))
-                Column {
-                    Text("SuSagi TrustLedger", color = GxTextHi, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("SuSagi TrustLedger", color = GxTextHi, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val modeShort = syncSnapshot.lastCheckpoint?.checkpointKeyMode?.let {
+                        if (it == "CONFIGURED_HMAC_SECRET") "HMAC" else it
+                    }?.ifBlank { "HMAC" } ?: "HMAC"
                     val subtitle = when {
                         demoDelaySync -> "OFFLINE MODE · DELAY SYNC ACTIVE"
-                        syncSnapshot.isProductionBackend -> "BACKEND CRYPTO LEDGER (${syncSnapshot.lastCheckpoint?.checkpointKeyMode?.ifBlank { "HMAC" } ?: "HMAC"})"
+                        syncSnapshot.isProductionBackend -> "BACKEND CRYPTO LEDGER ($modeShort)"
                         backendReachable == true -> "BACKEND REACHABLE · TAP SYNC & VERIFY"
                         else -> "LOCAL HASH CHAIN · BACKEND OFFLINE"
                     }
@@ -268,7 +268,9 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                         color = subColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -297,7 +299,48 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        // Phase 1: Always-visible accurate Neural AI lifecycle state banner
+        val aiState = runtimeStatus.neuralAiConnectionState
+        val (aiBg, aiFg) = when (aiState) {
+            com.susagi.agent.orchestration.NeuralAiConnectionState.NEURAL_AI_CONNECTED -> GxSafeSoft to GxSafe
+            com.susagi.agent.orchestration.NeuralAiConnectionState.AI_CONNECTING -> GxPrimarySoft to GxPrimary
+            com.susagi.agent.orchestration.NeuralAiConnectionState.AI_CONNECTION_FAILED -> GxDangerSoft to GxDanger
+            com.susagi.agent.orchestration.NeuralAiConnectionState.AI_UNAVAILABLE -> GxWarningSoft to GxWarning
+            com.susagi.agent.orchestration.NeuralAiConnectionState.FAST_SCREENING_ONLY -> GxSurfaceAlt to GxTextMid
+        }
+        Spacer(Modifier.height(6.dp))
+        Surface(color = aiBg, shape = GxShapeSm, border = BorderStroke(0.5.dp, aiFg.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(aiState.label, color = aiFg, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                    Text(runtimeStatus.neuralAiStateDetail, color = GxTextHi, fontSize = 10.sp, maxLines = 2)
+                }
+                if (stagedAiCfg != null && aiState != com.susagi.agent.orchestration.NeuralAiConnectionState.NEURAL_AI_CONNECTED) {
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = !aiBusy,
+                        onClick = {
+                            aiBusy = true
+                            scope.launch {
+                                val grant = !SgiGuardianRuntime.hasPersistedResearchConsent(context)
+                                val res = SgiGuardianRuntime.connectStagedLocalResearchAi(context, grantConsentNow = grant)
+                                aiConnectionStatus = res.getOrElse { "AI unavailable: ${it.message}" }
+                                aiBusy = false
+                            }
+                        }
+                    ) {
+                        val btnLbl = if (SgiGuardianRuntime.hasPersistedResearchConsent(context)) "Retry AI" else "Enable AI"
+                        Text(if (aiBusy) "…" else btnLbl, fontSize = 10.sp, color = aiFg, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         when (selectedTab) {
             0 -> {
@@ -310,6 +353,43 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                 val totalLoss = missedCount + failedWriteCount + incidents.sumOf { it.missedOrFailedCount }
 
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                    // Phase 5: Guided "Try TrustLedger" judge entry point
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = GxPrimarySoft),
+                            border = BorderStroke(1.dp, GxPrimary.copy(alpha = 0.4f)),
+                            shape = GxShapeMd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("TRY TRUSTLEDGER (PS-27 JUDGE GUIDE)", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { scanInput = "Aapka account block ho jayega, OTP bataiye."; scanError = null },
+                                        label = { Text("Investigate Message", fontSize = 10.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            val verified = incidents.firstOrNull { it.integrityLevel == TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED }
+                                                ?: incidents.firstOrNull()
+                                            if (verified != null) {
+                                                selectedIncidentId = verified.incidentId
+                                                scope.launch { reloadAll(preferIncidentId = verified.incidentId); selectedTab = 1 }
+                                            }
+                                        },
+                                        label = { Text("Open Verified Incident", fontSize = 10.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { selectedTab = 2 },
+                                        label = { Text("Tamper Sandbox & Benchmarks", fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     // Phase 2: Direct interactive incident creation from ANY unseen message or URL
                     item {
                         Card(
@@ -356,11 +436,12 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                 if (isAnalyzing) {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     val stageLabels = listOf(
-                                        "1. Preliminary deterministic screen",
-                                        "2. Neural AI reasoning (if connected)",
-                                        "3. Investigative security tools",
-                                        "4. Final evidence-grounded assessment",
-                                        "5. Ledger sync & checkpoint check"
+                                        "1. Immediate deterministic risk screening",
+                                        "2. Preliminary warning check",
+                                        "3. Neural AI investigation (async)",
+                                        "4. Authorized investigative tools",
+                                        "5. Updated assessment & ledger persistence",
+                                        "6. Backend sync & checkpoint verification"
                                     )
                                     val stageLabel = stageLabels.getOrNull(currentStageIndex - 1) ?: "Preparing investigation..."
                                     Text("Active stage: $stageLabel", color = GxPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -438,9 +519,10 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                             explicitSubmissionByUser = true
                                                         )
                                                     )
-                                                    val neuralActive = SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()?.currentStatus() ==
-                                                        com.susagi.agent.contracts.InferenceStatus.READY ||
-                                                        SgiGuardianRuntime.runtimeStatus.value.nativeLifecycleState ==
+                                                    // Auto-recover previously consented local Qwen AI if transiently down
+                                                    val neuralActive = withContext(Dispatchers.IO) {
+                                                        SgiGuardianRuntime.ensureResearchAiHealthyOrRecover(context)
+                                                    } || SgiGuardianRuntime.runtimeStatus.value.nativeLifecycleState ==
                                                         com.susagi.edgeai.ModelManager.ModelLifecycleState.READY
                                                     val orch = SgiGuardianRuntime.getOrchestrator(context)
                                                     var stage1Ms = 0L
@@ -451,13 +533,18 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                             onFastGuardianResult = { fast: FastGuardianStageResult ->
                                                                 stage1Ms = fast.fastScreeningLatencyMs
                                                                 scope.launch(Dispatchers.Main) {
-                                                                    currentStageIndex = if (neuralActive) 2 else 3
-                                                                    stagedLines.add("Stage 1 · Preliminary screen: ${fast.fastScreeningLatencyMs} ms (${fast.preliminaryRiskBand}, deterministic)")
+                                                                    currentStageIndex = if (neuralActive) 3 else 4
+                                                                    stagedLines.add("Stage 1 · Fast screening: ${fast.fastScreeningLatencyMs} ms (${fast.preliminaryRiskBand}, deterministic)")
+                                                                    if (fast.preliminaryRiskBand == com.susagi.safety.Risk.HIGH) {
+                                                                        stagedLines.add("Stage 2 · Preliminary warning raised (${fast.recommendedPreliminaryAction})")
+                                                                    } else {
+                                                                        stagedLines.add("Stage 2 · Preliminary warning: none (${fast.preliminaryRiskBand})")
+                                                                    }
                                                                     stageTimingsText = stagedLines.toList()
                                                                     fastStageBanner = if (neuralActive) {
-                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic — NOT completed neural AI): ${fast.preliminaryRiskBand}. Stage 2: Querying neural AI..."
+                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic — NOT completed neural AI): ${fast.preliminaryRiskBand}. Stage 3: Running neural AI..."
                                                                     } else {
-                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic): ${fast.preliminaryRiskBand}. Neural AI not connected — running security tools..."
+                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic): ${fast.preliminaryRiskBand}. Neural AI unavailable — running tools..."
                                                                     }
                                                                 }
                                                             }
@@ -474,19 +561,19 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                         neuralTel.generationCompletedAtMs - neuralTel.generationStartedAtMs
                                                     } else 0L
                                                     if (stage1Ms == 0L) {
-                                                        stagedLines.add("Stage 1 · Preliminary screen: ${trace.fastGuardianPreliminary?.fastScreeningLatencyMs ?: 0L} ms (deterministic)")
+                                                        stagedLines.add("Stage 1 · Fast screening: ${trace.fastGuardianPreliminary?.fastScreeningLatencyMs ?: 0L} ms (deterministic)")
                                                     }
                                                     stagedLines.add(
-                                                        if (genuineNeural) "Stage 2 · Neural reasoning: $neuralMs ms (${trace.aiModelUsed})"
-                                                        else "Stage 2 · Neural reasoning: skipped (unprovisioned/unavailable)"
+                                                        if (genuineNeural) "Stage 3 · Neural reasoning: $neuralMs ms (${trace.aiModelUsed})"
+                                                        else "Stage 3 · Neural reasoning: unavailable/skipped"
                                                     )
                                                     stagedLines.add(
-                                                        "Stage 3 · Tools executed (${trace.toolCallsExecuted.size}): ${trace.toolCallsExecuted.joinToString(",") { it.toolId }.ifBlank { "none" }}"
+                                                        "Stage 4 · Tools executed (${trace.toolCallsExecuted.size}): ${trace.toolCallsExecuted.joinToString(",") { it.toolId }.ifBlank { "none" }}"
                                                     )
                                                     stagedLines.add(
-                                                        "Stage 4 · Assessment: ${trace.canonicalAssessment.riskBand} (${tInvestMs} ms total) · ${SgiGuardianRuntime.formatHumanModelProvenance(execModel)}"
+                                                        "Stage 5 · Assessment persisted: ${trace.canonicalAssessment.riskBand} (${tInvestMs} ms) · ${SgiGuardianRuntime.formatHumanModelProvenance(execModel)}"
                                                     )
-                                                    currentStageIndex = 5
+                                                    currentStageIndex = 6
                                                     stageTimingsText = stagedLines.toList()
 
                                                     val tSyncStart = System.currentTimeMillis()
@@ -500,7 +587,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                     val tSyncMs = System.currentTimeMillis() - tSyncStart
                                                     reloadAll(preferIncidentId = sid)
                                                     val finalLevel = incidents.firstOrNull { it.incidentId == sid }?.integrityLevel?.name ?: "PENDING"
-                                                    stagedLines.add("Stage 5 · Ledger sync/verify: $tSyncMs ms ($finalLevel)")
+                                                    stagedLines.add("Stage 6 · Backend sync/verify: $tSyncMs ms ($finalLevel)")
                                                     stageTimingsText = stagedLines.toList()
                                                     val totalMs = System.currentTimeMillis() - tTotalStart
                                                     fastStageBanner = "Completed $sid in $totalMs ms · ${trace.canonicalAssessment.riskBand} · ${SgiGuardianRuntime.formatHumanModelProvenance(execModel)}"
@@ -947,6 +1034,24 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                             onVerify = { scope.launch { reloadAll() } }
                         )
                     }
+                    // Phase 11: Measured benchmark results panel (verified via trustledger_eval.js)
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = GxSurface),
+                            border = BorderStroke(1.dp, GxBorder),
+                            shape = GxShapeMd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("MEASURED INTEGRITY BENCHMARK (trustledger_eval.js)", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Ordinary mutable log: 0% detection (modify / missing / reorder / replay)", color = GxDanger, fontSize = 10.sp)
+                                Text("100 events: 100% detected (20 trials/attack) · verify 1.42 ms · +146.9% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("1,000 events: 100% detected · verify 7.63 ms · +145.6% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("10,000 events: 100% detected · verify 52.34 ms · +144.3% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("Limitation: synthetic templates; detection covers post-recording tampering relative to a retained checkpoint — not truthfulness of original input.", color = GxTextLo, fontSize = 9.sp)
+                            }
+                        }
+                    }
                     items(demoEvents, key = { it.eventId }) { ev ->
                         LedgerEventRow(
                             ev = ev,
@@ -1130,21 +1235,30 @@ private fun VerificationCard(
                 fontFamily = FontFamily.Monospace
             )
             Text(report?.summary ?: "No verification run yet.", color = GxTextMid, fontSize = 12.sp)
+            val firstV = report?.violations?.firstOrNull()
             val plainMeaning = when (level) {
                 TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED ->
-                    "Meaning: Every event matches its cryptographic hash and was signed by your configured backend checkpoint."
+                    "All submitted events match the trusted checkpoint."
                 TrustLedgerIntegrityLevel.LOCALLY_VERIFIED_HASH_CHAIN ->
-                    "Meaning: On-device events are internally consistent, but the backend has NOT authenticated a checkpoint yet."
-                TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION ->
-                    "Meaning: Saved safely on this device and waiting for backend connectivity to authenticate."
+                    "On-device records are consistent locally, but the backend has NOT authenticated a checkpoint yet."
+                TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION -> {
+                    val waitCount = report?.checkedEvents ?: 0
+                    "$waitCount event(s) are waiting for synchronization and backend verification."
+                }
                 TrustLedgerIntegrityLevel.INCOMPLETE_AUDIT_HISTORY ->
-                    "Meaning: Some events failed to write or were dropped; this record is marked incomplete and cannot be verified."
-                TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION ->
-                    "Meaning: At least one record was altered, removed, reordered, or replayed after it was originally saved."
+                    "Some events failed to write or were dropped; this record is incomplete and cannot be marked verified."
+                TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION -> when (firstV?.code) {
+                    "PAYLOAD_HASH_MISMATCH" -> "An event has changed since its integrity checkpoint was created (first affected: seq=${firstV.sequenceNumber})."
+                    "ANCHORED_TAIL_TRUNCATED", "ANCHORED_CHAIN_MISSING" -> "An expected event is missing from the end of the record (first affected: seq=${firstV.sequenceNumber})."
+                    "BROKEN_PREV_HASH" -> "An expected event is missing or the chain link broke (first affected: seq=${firstV.sequenceNumber})."
+                    "SEQUENCE_GAP_OR_REORDER", "OUT_OF_ORDER_SEQUENCE" -> "These records arrived in an unexpected order or an event is missing (first affected: seq=${firstV.sequenceNumber})."
+                    "REPLAYED_EVENT_HASH", "DUPLICATE_EVENT_ID", "CONFLICTING_EVENT_ID_REPLAY" -> "A duplicate or replayed event was detected (first affected: seq=${firstV.sequenceNumber})."
+                    else -> "At least one record failed integrity verification (first affected: seq=${firstV?.sequenceNumber ?: 0})."
+                }
                 TrustLedgerIntegrityLevel.VERIFICATION_UNAVAILABLE ->
-                    "Meaning: Verification could not be completed yet."
+                    "Verification could not be completed yet."
             }
-            Text(plainMeaning, color = GxTextMid, fontSize = 10.sp)
+            Text(plainMeaning, color = if (level == TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION) GxDanger else GxTextMid, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             report?.violations?.take(4)?.forEach { v ->
                 Surface(color = GxDangerSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

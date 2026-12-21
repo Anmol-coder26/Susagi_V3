@@ -33,6 +33,8 @@ object EducationalContentDetector {
         "digital safety workshop", "cyber fraud scripts", "legitimate banks never", "reviewing sample",
         // Reported third-person scam narratives (not incoming attack instructions)
         "the scammer asked me", "scammer asked me", "the caller asked me",
+        "already reported", "reported the suspicious",
+        "no otp is required", "no otp required", "no otp needed", "bank will never ask",
         // Hindi / Hinglish phrases
         "जागरूकता", "बचने के उपाय", "सुरक्षा उपाय", "सुरक्षा सूचना", "जनहित सूचना", "सावधान रहें",
         "धोखाधड़ी से कैसे बचें", "जागरूक रहें", "साइबर सुरक्षा टिप्स",
@@ -57,7 +59,8 @@ object EducationalContentDetector {
         "click here", "click link", "open this link", "download apk", "install this",
         "transfer now", "send money to", "pay immediately", "share otp", "tell me otp",
         "tell your otp", "tell me the verification code", "give otp", "enter pin", "enter upi pin",
-        "approve request", "accept collect", "connect anydesk", "install teamviewer",
+        "approve request", "approve this payment", "approve payment request", "accept collect", "connect anydesk", "install teamviewer",
+        "install remote support", "install this remote support", "remote support application", "safe account",
         "do not hang up", "do not disconnect", "stay on the line", "room lock",
         "कमरा बंद", "फोन मत काटना", "पैसे भेजो", "ओटीपी बताओ", "पिन दर्ज करो", "तुरंत भेजो",
         "transfer to safe account", "pay to avoid arrest", "call immediately", "call electricity officer",

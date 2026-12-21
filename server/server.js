@@ -1248,6 +1248,9 @@ function createServerApp(options = {}) {
     });
     devAudioRelay.mountRoutes(app);
 
+    const { createDevCompanionRouter } = require('./routes/dev_companion');
+    app.use(createDevCompanionRouter({ authVerifier: verifyAuthToken }));
+
     app.use((err, _req, res, _next) => {
         if (err && err.message === 'CORS origin rejected') {
             return res.status(403).json({ error: 'CORS_FORBIDDEN' });

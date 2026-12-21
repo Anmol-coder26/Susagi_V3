@@ -343,10 +343,20 @@ def main() -> None:
         def __init__(self, prompt_len: int) -> None:
             super().__init__()
             self.prompt_len = prompt_len
+            self._close_brace_ids = {
+                tid for tid in (
+                    tokenizer.encode("}", add_special_tokens=False)
+                    + tokenizer.encode("}\n", add_special_tokens=False)
+                )
+            }
 
         def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kwargs: Any) -> bool:
             gen_ids = input_ids[0, self.prompt_len :]
-            if gen_ids.numel() < 12:
+            n = int(gen_ids.numel())
+            if n < 12:
+                return False
+            last_tok = int(gen_ids[-1].item())
+            if last_tok not in self._close_brace_ids and (n % 8 != 0):
                 return False
             decoded = tokenizer.decode(gen_ids, skip_special_tokens=True)
             return is_balanced_json_complete(decoded)

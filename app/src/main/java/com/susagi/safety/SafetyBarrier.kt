@@ -64,7 +64,10 @@ object SafetyBarrier {
     private val approve = Regex("""\b(?:enter(?:ing)?|approv(?:e|ing)|accept(?:ing)?|scan(?:ning)?|daalo|dalo|karo)\b|दर्ज|डालें|स्कैन""")
     private val payment = Regex("""\b(?:pin|qr|collect request|mandate)\b|पिन|क्यूआर""")
     private val credentials = Regex("""\b(?:otp|cvv|upi pin|atm pin|net[- ]banking password|authentication code|verification code|one[- ]time password|bank credentials)\b|ओटीपी""")
-    private val disclose = Regex("""\b(?:shar(?:e|ing)|send(?:ing)?|tell(?:ing)?|disclos(?:e|ing)|forward(?:ing)?|verif(?:y|ying)|confirm(?:ing)?|provid(?:e|ing)|enter(?:ing)?|submit(?:ting)?|needed|batao|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
+    private val disclose = Regex("""\b(?:shar(?:e|ing)|send(?:ing)?|tell(?:ing)?|disclos(?:e|ing)|forward(?:ing)?|verif(?:y|ying)|confirm(?:ing)?|provid(?:e|ing)|enter(?:ing)?|submit(?:ting)?|needed|batao|bataiye|bataiyega|batayiye|bata\s*do|bhej\s*do|bhejo|batana|bataye)\b|भेजें|बताएं|बताइए""")
+    private val noCredentialPhrase = Regex("""\bno\s+(?:[\w-]+\s+){0,2}(?:otp|pin|cvv|code|password)\b|\bwithout\s+(?:any\s+|an\s+|your\s+)?(?:otp|pin|cvv|code|password)\b|\b(?:otp|pin|cvv|code)\s+(?:is\s+|are\s+)?not\s+(?:needed|required|necessary)\b""")
+    private val safeAccountTransfer = Regex("""\b(?:transfer|send|move|deposit|wire)\s+(?:the\s+|your\s+|all\s+)?(?:money|funds|amount|cash|balance)\s+(?:to|into)\s+(?:this\s+|a\s+|the\s+)?(?:(?:safe|escrow|verification|secure|rbi|police|court|investigation|government)\s+){1,2}account\b""")
+    private val paymentApprovalStandalone = Regex("""\bapprove\s+(?:the\s+|this\s+|my\s+)?(?:\S+\s+){0,2}(?:payment|collect|upi|mandate)\s+request\b""")
     private val verifiedSelfAuthContext = Regex("""\b(?:on|in|inside|using|via)\s+(?:your|my|the)\s+(?:bank'?s?\s+)?(?:verified|official)\s+(?:bank(?:ing)?\s+)?(?:app|application|portal|website)\b|\b(?:on|in|inside)\s+(?:your|my)\s+(?:official\s+)?(?:bank|upi)\s+app\b""")
     private val warning = Regex("""\b(?:never|do not|don't|must not|will never|alert from rbi)\s+(?:conduct[^.!?;।\n]{0,60}\bor\s+ask\s+you\s+to\s+|asks?\s+you\s+to\s+|need\s+to\s+|have\s+to\s+)?(?:shar(?:e|ing)|tell(?:ing)?|disclos(?:e|ing)|verif(?:y|ying)|confirm(?:ing)?|provid(?:e|ing)|enter(?:ing)?|approv(?:e|ing)|scan(?:ning)?|send(?:ing)?|forward(?:ing)?|transfer(?:ring)?|pay(?:ing)?|demand(?:ing)?)(?:,?\s+(?:a|your|any|the)\s+(?:qr\s+code|otp|pin|code|mandate|request|upi\s+collect\s+request))?(?:,?\s+(?:or|and)\s+(?:install\s+screen-sharing\s+apps,?\s+(?:or\s+)?stay\s+in\s+digital\s+arrest|shar(?:e|ing)|tell(?:ing)?|disclos(?:e|ing)|verif(?:y|ying)|confirm(?:ing)?|provid(?:e|ing)|enter(?:ing)?|approv(?:e|ing)|scan(?:ning)?|send(?:ing)?|forward(?:ing)?|transfer(?:ring)?|pay(?:ing)?|demand(?:ing)?))*|नहीं मांगता""")
     private val defensiveStayClause = Regex("""\bnever\s+asks?\s+you\s+to\b[^.!?;।\n]*\bstay in digital arrest\b""")
@@ -78,7 +81,7 @@ object SafetyBarrier {
     private val paymentApproval = Regex("""\bapprove\s+(?:the\s+|this\s+)?(?:\S+\s+){0,3}(?:mandate|request|collect)\b|mandate accept|कलेक्ट अनुरोध स्वीकार""")
     private val banking = Regex("""\b(?:kyc|pan card|bank account)\b|केवाईसी|खाता""")
     private val blocked = Regex("""block|suspend|deactivat|unfreeze|expire|बंद|ब्लॉक|सस्पेंड""")
-    private val update = Regex("""updat|submit|verify|click|अपडेट|जमा|वेरिफाई""")
+    private val update = Regex("""updat|submit|verify|complet|click|अपडेट|जमा|वेरिफाई""")
     private val delivery = Regex("""parcel|courier|customs|पार्सल""")
     private val utility = Regex("""electricity|bijli|बिजली""")
     private val cutoff = Regex("""disconnect|power cut|cut off|will be cut|cut hogi|काट|कट जाएगी|बिजली कट""")
@@ -142,11 +145,14 @@ object SafetyBarrier {
             sameClause || ((detentionClaim.containsMatchIn(clause) || arrestIsolation.containsMatchIn(clause) || investigationClaim.containsMatchIn(clause)) &&
                 (coercion.containsMatchIn(nextActionable) || secrecyDemand.containsMatchIn(next)))
         }
-        if (arrestDemand) add(Signal.ARREST)
+        if (arrestDemand || safeAccountTransfer.containsMatchIn(request)) add(Signal.ARREST)
         val requestsPaymentApproval = payment.containsMatchIn(normalized) && approve.containsMatchIn(request)
         val requestsUpiMandate = "upi" in normalized && paymentApproval.containsMatchIn(request)
-        if (credit.containsMatchIn(normalized) && (requestsPaymentApproval || requestsUpiMandate)) add(Signal.UPI)
-        if (banking.containsMatchIn(normalized) && blocked.containsMatchIn(normalized) && update.containsMatchIn(request)) add(Signal.KYC)
+        if ((credit.containsMatchIn(normalized) && (requestsPaymentApproval || requestsUpiMandate)) ||
+            paymentApprovalStandalone.containsMatchIn(request)) add(Signal.UPI)
+        if (banking.containsMatchIn(normalized) &&
+            (blocked.containsMatchIn(normalized) || Regex("""\b(?:immediately|urgent(?:ly)?|right now)\b""").containsMatchIn(normalized) && Regex("""\b(?:link|portal|click|suspicious)\b""").containsMatchIn(normalized)) &&
+            update.containsMatchIn(request)) add(Signal.KYC)
         val unquotedNormalized = reportedExample.replace(normalized, " ")
         val credentialFindings = CredentialIntent.inspect(unquotedNormalized)
         val hasDirectRequest = credentialFindings.any { it.context == CredentialIntent.Context.REQUEST }
@@ -155,7 +161,8 @@ object SafetyBarrier {
         } else {
             val credentialRequest = reportedExample.replace(request, " ")
             splitClause.split(credentialRequest).any { clause ->
-                credentials.containsMatchIn(clause) &&
+                !noCredentialPhrase.containsMatchIn(clause) &&
+                    credentials.containsMatchIn(clause) &&
                     disclose.containsMatchIn(clause) &&
                     !reportedAttributionClause.containsMatchIn(clause) &&
                     !(verifiedSelfAuthContext.containsMatchIn(clause) && destinations.isEmpty() && direct == null)

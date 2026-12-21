@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SuSagi Trusted-Contact Companion &amp; Dev Voice Relay</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0f172a; color:#f1f5f9; margin:0; padding:24px; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:12px; padding:16px; margin-bottom:16px; max-width:760px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .warn { background:#78350f; color:#fef3c7; padding:6px 10px; border-radius:6px; font-size:12px; display:inline-block; margin-bottom:12px; }
+  input, button { padding:8px 12px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#f8fafc; margin:4px 4px 4px 0; }
+  button { background:#2563eb; border:none; cursor:pointer; font-weight:600; }
+  button.ok { background:#059669; }
+  .alert { border-left:4px solid #ef4444; background:#0f172a; padding:10px; border-radius:6px; margin-top:8px; }
+  pre { font-size:11px; color:#94a3b8; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>SuSagi Guardian — Local Companion Client</h1>
+  <div class="warn">DEVELOPMENT ONLY · Trusted-contact alerts are LOCAL_COMPANION_ALERT_NOT_CARRIER_SMS · Voice uses Development Voice Relay (NOT production Agora)</div>
+
+  <div class="card">
+    <h3>1. Authenticate Local Session</h3>
+    <input id="appKey" type="password" placeholder="Calling App Key (from server/.env.demo.local)" size="36" />
+    <input id="pid" type="text" value="trusted-contact-demo" placeholder="Participant ID" />
+    <button onclick="signIn()">Sign In</button>
+    <div id="authStatus" style="font-size:12px;color:#94a3b8;margin-top:6px;">Not authenticated</div>
+  </div>
+
+  <div class="card">
+    <h3>2. Trusted-Contact Alerts (Explicit Consent · Minimized Payload)</h3>
+    <input id="contactLabel" type="text" value="Priya (Synthetic Demo Contact)" />
+    <button onclick="enroll()">Enroll Synthetic Contact</button>
+    <button onclick="pollAlerts()">Poll &amp; Receive Alerts</button>
+    <div id="alerts"></div>
+  </div>
+
+  <div class="card">
+    <h3>3. Development Voice Relay Peer (Non-Agora)</h3>
+    <input id="roomCode" type="text" value="gx_demo01" placeholder="Channel (gx_...)" />
+    <button onclick="joinRelay()">Join Relay WebSocket</button>
+    <button onclick="sendTestPcm()">Send 200ms Test Tone</button>
+    <pre id="relayLog">Idle.</pre>
+  </div>
+
+<script>
+let token = '';
+let ws = null;
+const clientId = 'browser-companion-' + Math.random().toString(16).slice(2, 8);
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, json: await res.json() };
+}
+
+async function signIn() {
+  const key = document.getElementById('appKey').value.trim();
+  const pid = document.getElementById('pid').value.trim();
+  const res = await fetch('/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-calling-app-key': key },
+    body: JSON.stringify({ participantId: pid, deviceId: clientId }),
+  });
+  const data = await res.json();
+  if (res.ok && data.sessionToken) {
+    token = data.sessionToken;
+    document.getElementById('authStatus').textContent = 'Signed in as ' + data.participantId + ' (' + clientId + ')';
+  } else {
+    document.getElementById('authStatus').textContent = 'Auth failed: HTTP ' + res.status;
+  }
+}
+
+async function enroll() {
+  const label = document.getElementById('contactLabel').value.trim();
+  const r = await api('POST', '/api/dev/companion/enroll', { contactLabel: label, synthetic: true, explicitConsent: true });
+  document.getElementById('alerts').innerHTML = '<pre>' + JSON.stringify(r.json, null, 2) + '</pre>';
+}
+
+async function pollAlerts() {
+  const r = await api('GET', '/api/dev/companion/alerts?markReceived=true&clientId=' + encodeURIComponent(clientId));
+  const box = document.getElementById('alerts');
+  box.innerHTML = '';
+  for (const a of (r.json.alerts || [])) {
+    const div = document.createElement('div');
+    div.className = 'alert';
+    div.innerHTML = '<strong>' + a.riskBand + ' · ' + a.status + '</strong><br/>' + a.message +
+      '<br/><small>Ref: ' + a.incidentId + ' | Provider: ' + a.provider + '</small><br/>' +
+      (a.status !== 'RECIPIENT_ACKNOWLEDGED' ? '<button class="ok" onclick="ackAlert(\'' + a.alertId + '\')">Acknowledge Alert</button>' : '<em>Acknowledged at ' + new Date(a.acknowledgedAtMs).toLocaleTimeString() + '</em>');
+    box.appendChild(div);
+  }
+}
+
+async function ackAlert(id) {
+  await api('POST', '/api/dev/companion/alerts/' + id + '/ack', { clientId });
+  await pollAlerts();
+}
+
+function logRelay(msg) {
+  const el = document.getElementById('relayLog');
+  el.textContent = (el.textContent + '\n' + new Date().toLocaleTimeString() + ' ' + msg).trim().split('\n').slice(-12).join('\n');
+}
+
+function joinRelay() {
+  const ch = document.getElementById('roomCode').value.trim();
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/dev/relay/ws?channel=${encodeURIComponent(ch)}&token=${encodeURIComponent(token)}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => logRelay('Connected to Development Voice Relay: ' + ch);
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') logRelay('CTRL: ' + ev.data);
+    else logRelay('RX PCM bytes=' + ev.data.byteLength);
+  };
+  ws.onclose = () => logRelay('Disconnected.');
+}
+
+function sendTestPcm() {
+  if (!ws || ws.readyState !== 1) return logRelay('Not connected.');
+  const samples = new Int16Array(3200); // 200ms @ 16kHz
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 6000);
+  ws.send(samples.buffer);
+  logRelay('TX PCM bytes=' + samples.byteLength);
+}
+</script>
+</body>
+</html>

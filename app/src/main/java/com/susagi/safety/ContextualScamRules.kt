@@ -34,7 +34,10 @@ internal object ContextualScamRules {
             if (unlock.containsMatchIn(part) && (advancePayment.containsMatchIn(part) || payFee.containsMatchIn(part))) add(Signal.ADVANCE_FEE)
             if (frozenBalance.containsMatchIn(part) && (payFee.containsMatchIn(part) || demand.containsMatchIn(part))) add(Signal.ADVANCE_FEE)
             if (accountVerification.containsMatchIn(part) && (advancePayment.containsMatchIn(part) || payFee.containsMatchIn(part))) add(Signal.ADVANCE_FEE)
-            if (remote.containsMatchIn(part) && install.containsMatchIn(part) && financial.containsMatchIn(part))
+            val educationalRemote = Regex("""\b(?:why|how|what|explain)\b.*\b(?:cybercriminals|scammers|fraudsters|attackers|hackers|victims)\b|\bvictims?\s+to\s+(?:install|download)\b""")
+            if (remote.containsMatchIn(part) && install.containsMatchIn(part) &&
+                !educationalRemote.containsMatchIn(part) &&
+                (financial.containsMatchIn(part) || Regex("""\b(?:remote support|remote desktop|screen.sharing)\s+(?:app|application|software|tool)\b|any ?desk|team ?viewer|rust ?desk""").containsMatchIn(part)))
                 add(Signal.REMOTE_ACCESS)
             if (demand.containsMatchIn(part)) {
                 if (offer.containsMatchIn(part) && advance.containsMatchIn(part)) add(Signal.ADVANCE_FEE)

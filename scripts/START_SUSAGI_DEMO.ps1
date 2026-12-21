@@ -329,16 +329,20 @@ if ($aiReadyInfo -and (Test-Path $certPath)) {
     Remove-Item $tmpStage -Force -ErrorAction SilentlyContinue
 }
 
-# Launch SuSagi and verify process alive
+# Launch SuSagi and verify process alive (retry up to 20s on cold-booting emulators)
 & $AdbExe shell am start -n "com.susagi.guardian2/com.guardian.app.MainActivity" | Out-Null
-Start-Sleep -Seconds 3
+$appPid = ""
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$appPid = (& $AdbExe shell pidof com.susagi.guardian2 2>$null)
+for ($try = 1; $try -le 10; $try++) {
+    Start-Sleep -Seconds 2
+    $rawPid = (& $AdbExe shell pidof com.susagi.guardian2 2>$null)
+    $appPid = if ($rawPid) { "$rawPid".Trim() } else { "" }
+    if ($appPid) { break }
+}
 $ErrorActionPreference = $prevEap
-$appPid = if ($appPid) { "$appPid".Trim() } else { "" }
 if (-not $appPid) {
-    Write-Error "SuSagi failed to start (no PID found for com.susagi.guardian2)."
+    Write-Error "SuSagi failed to start (no PID found for com.susagi.guardian2 after 20s)."
     exit 1
 }
 Write-Host "[Demo 8/8] SuSagi launched and running (PID $appPid)."
