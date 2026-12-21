@@ -11,6 +11,7 @@ function createTrustLedgerRouter(options = {}) {
     const engine = options.engine || new TrustLedgerEngine({
         storePath: options.storePath,
         checkpointSecret: options.checkpointSecret,
+        previousCheckpointSecrets: options.previousCheckpointSecrets,
     });
     const authVerifier = options.authVerifier || ((_req, res, _next) => {
         return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Authentication middleware required' });
@@ -27,6 +28,8 @@ function createTrustLedgerRouter(options = {}) {
             hashAlgorithm: 'SHA-256',
             checkpointSignatureAlgorithm: 'HMAC-SHA256',
             checkpointKeyMode: engine.checkpointKeyMode,
+            checkpointKeyId: engine.checkpointKeyId || '',
+            previousKeyCount: Array.isArray(engine.previousCheckpointSecrets) ? engine.previousCheckpointSecrets.length : 0,
             canonicalFormat: 'v1|prevHash|incidentId|sessionId|sequenceNumber|eventType|timestampMs|actor|modelIdentity|riskBand|summary|sortedEvidenceRefsCsv',
             allowedEventTypes: Array.from(ALLOWED_EVENT_TYPES),
             endpoints: {

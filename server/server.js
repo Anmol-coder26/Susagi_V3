@@ -1217,6 +1217,7 @@ function createServerApp(options = {}) {
         authVerifier: verifyAuthToken,
         storePath: options.trustledgerStorePath ?? env.TRUSTLEDGER_STORE_PATH,
         checkpointSecret: options.trustledgerCheckpointSecret ?? env.TRUSTLEDGER_CHECKPOINT_SECRET,
+        previousCheckpointSecrets: options.trustledgerPreviousCheckpointSecrets ?? env.TRUSTLEDGER_PREVIOUS_CHECKPOINT_SECRETS,
     });
 
     const devRelayAllowed = () => (!APP_ID || !APP_CERTIFICATE || String(env.ALLOW_DEV_AUDIO_RELAY ?? 'false').toLowerCase() === 'true');

@@ -94,6 +94,7 @@ data class BackendHealthStatus(
     val signedSessionConfigured: Boolean = false,
     val sessionAuthenticated: Boolean = false,
     val mode: String = "unknown",
+    val devRelayAvailable: Boolean = false,
     val summary: String
 )
 
@@ -428,6 +429,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                     val srvAppId = agoraObj?.optBoolean("appIdConfigured", false) ?: false
                     val srvCert = agoraObj?.optBoolean("certificateConfigured", false) ?: false
                     val mode = agoraObj?.optString("mode", "unknown").orEmpty()
+                    val devRelay = agoraObj?.optBoolean("devRelayAvailable", false) ?: false
                     val signedSession = authObj?.optBoolean("signedSessionConfigured", false) ?: false
                     var sessionAuthed = false
                     if (signedSession && effectiveKey.isNotBlank()) {
@@ -452,6 +454,7 @@ class VoipCallViewModel @JvmOverloads constructor(
                         signedSessionConfigured = signedSession,
                         sessionAuthenticated = sessionAuthed,
                         mode = mode,
+                        devRelayAvailable = devRelay,
                         summary = summary
                     )
                 }

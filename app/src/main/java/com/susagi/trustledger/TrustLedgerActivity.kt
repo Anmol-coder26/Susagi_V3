@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -84,7 +85,9 @@ import com.susagi.agent.orchestration.SecurityObservation
 import com.susagi.agent.orchestration.SgiGuardianRuntime
 import com.susagi.call.VoipCallViewModel
 import com.susagi.intelligence.CanonicalInputType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -126,6 +129,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     val failedWriteCount by TrustLedgerRecorder.failedWritesCount.collectAsState()
     val syncSnapshot by syncManager.snapshot.collectAsState()
     val recentTraces by SgiGuardianRuntime.recentTraces.collectAsState()
+    val runtimeStatus by SgiGuardianRuntime.runtimeStatus.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Timeline, 2=Demo Sandbox
     var incidents by remember { mutableStateOf<List<TrustLedgerIncidentSummary>>(emptyList()) }
@@ -142,11 +146,19 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     var backendStatusText by remember { mutableStateOf("Checking backend...") }
     var clonedSourceIncidentId by remember { mutableStateOf<String?>(null) }
 
-    // Live interactive scan state (Phase 2: judge enters any unseen message or URL)
+    // Live interactive scan state (Phase 2 & 4: progressive 5-stage tracker + cancellation)
     var scanInput by remember { mutableStateOf("") }
     var isAnalyzing by remember { mutableStateOf(false) }
+    var activeScanJob by remember { mutableStateOf<Job?>(null) }
+    var currentStageIndex by remember { mutableIntStateOf(0) }
+    var stageTimingsText by remember { mutableStateOf<List<String>>(emptyList()) }
     var fastStageBanner by remember { mutableStateOf<String?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
+
+    // Local neural AI research server state (Phase 3: zero baked secrets)
+    var stagedAiCfg by remember { mutableStateOf(SgiGuardianRuntime.readStagedLocalResearchAiConfig(context)) }
+    var aiConnectionStatus by remember { mutableStateOf("Not checked") }
+    var aiBusy by remember { mutableStateOf(false) }
 
     // Compact backend configuration drawer state (Phase 6: no secrets baked in APK)
     var showBackendConfig by remember { mutableStateOf(false) }
@@ -197,6 +209,26 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
 
     LaunchedEffect(Unit) {
         TrustLedgerConfig.isEnabled(context)
+        stagedAiCfg = SgiGuardianRuntime.readStagedLocalResearchAiConfig(context)
+        if (stagedAiCfg != null) {
+            val prefs = SgiGuardianRuntime.memorySystem.getVerifiedPreferences()
+            if (prefs.explicitRemoteAiConsent && prefs.remoteAiActiveDisclaimerAccepted) {
+                aiBusy = true
+                val res = SgiGuardianRuntime.connectStagedLocalResearchAi(context, grantConsentNow = false)
+                aiConnectionStatus = res.getOrElse { "Staged AI unavailable: ${it.message}" }
+                aiBusy = false
+            } else {
+                aiConnectionStatus = "Staged local AI ready (${stagedAiCfg!!.modelLabel}) — tap Connect to authorize (Experimental)"
+            }
+        } else {
+            aiConnectionStatus = if (runtimeStatus.hostedAdapterVerified ||
+                runtimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
+            ) {
+                runtimeStatus.hostedStatusLabel
+            } else {
+                "No neural AI connected — using Offline Deterministic Screening"
+            }
+        }
         reloadAll()
         probeBackend()
     }
@@ -303,25 +335,45 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                     maxLines = 4
                                 )
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = {
-                                            scanInput = "Urgent bank notice: verify PAN & share 6-digit OTP immediately at https://kyc-update-alert.example/verify or account blocked."
-                                            scanError = null
-                                        },
-                                        label = { Text("Fill Phishing Sample", fontSize = 10.sp) }
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = {
-                                            scanInput = "Consumer awareness reminder: real bank staff never ask for OTP, UPI PIN, or APK downloads."
-                                            scanError = null
-                                        },
-                                        label = { Text("Fill Benign Sample", fontSize = 10.sp) }
-                                    )
+                                    listOf(
+                                        "Benign" to "Consumer awareness reminder: real bank staff never ask for OTP, UPI PIN, or APK downloads.",
+                                        "Financial Scam" to "Urgent bank notice: verify PAN & share 6-digit OTP immediately at https://kyc-update-alert.example/verify or account blocked.",
+                                        "Ambiguous" to "Hi, calling regarding your account verification from our office. Please confirm when you are free to discuss.",
+                                        "Hinglish" to "Bhai aapka SBI account band hone wala hai, turant KYC link https://sbi-kyc-help.example/login par OTP bhejo.",
+                                        "Unseen URL" to "https://secure-parcel-reattempt-fee.example/pay?ref=8821",
+                                        "Normal Bank Chat" to "Thanks for transferring Rs 1,250 for dinner tonight. Received in my bank account, no OTP or link needed."
+                                    ).forEach { (chipLabel, sampleText) ->
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = {
+                                                scanInput = sampleText
+                                                scanError = null
+                                            },
+                                            label = { Text(chipLabel, fontSize = 10.sp) }
+                                        )
+                                    }
                                 }
                                 if (isAnalyzing) {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    val stageLabels = listOf(
+                                        "1. Preliminary deterministic screen",
+                                        "2. Neural AI reasoning (if connected)",
+                                        "3. Investigative security tools",
+                                        "4. Final evidence-grounded assessment",
+                                        "5. Ledger sync & checkpoint check"
+                                    )
+                                    val stageLabel = stageLabels.getOrNull(currentStageIndex - 1) ?: "Preparing investigation..."
+                                    Text("Active stage: $stageLabel", color = GxPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (stageTimingsText.isNotEmpty()) {
+                                    Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("EXECUTION STAGES (ACTUAL TIMINGS)", color = GxTextLo, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                            stageTimingsText.forEach { line ->
+                                                Text(line, color = GxTextHi, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                            }
+                                        }
+                                    }
                                 }
                                 fastStageBanner?.let { banner ->
                                     Surface(color = GxPrimarySoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
@@ -331,90 +383,152 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                 scanError?.let { err ->
                                     Text(err, color = GxDanger, fontSize = 11.sp)
                                 }
-                                Button(
-                                    enabled = !isAnalyzing,
-                                    onClick = {
-                                        val cleanText = scanInput.trim()
-                                        if (cleanText.isBlank()) {
-                                            scanError = "Enter a message or URL first."
-                                            return@Button
-                                        }
-                                        isAnalyzing = true
-                                        scanError = null
-                                        fastStageBanner = "Starting preliminary deterministic screen..."
-                                        scope.launch {
-                                            try {
-                                                // Explicit user action activates TrustLedger recording
-                                                TrustLedgerConfig.setEnabled(context, true)
-                                                val sid = "tl-live-" + UUID.randomUUID().toString().replace("-", "").take(8)
-                                                val looksLikeUrl = cleanText.startsWith("http://", ignoreCase = true) ||
-                                                    cleanText.startsWith("https://", ignoreCase = true) ||
-                                                    cleanText.startsWith("hxxp", ignoreCase = true)
-                                                val channel = if (looksLikeUrl && !cleanText.contains(" ")) {
-                                                    CanonicalInputType.URL
-                                                } else {
-                                                    CanonicalInputType.MESSAGE
-                                                }
-                                                val urlMatches = Regex("""(?:https?://|hxxps?://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
-                                                    .findAll(cleanText).map { it.value }.distinct().toList()
-                                                val digest = TrustLedgerCanonicalizer.sha256Prefix(cleanText, 12)
-                                                TrustLedgerRecorder.recordAsync(
-                                                    context = context,
-                                                    incidentId = sid,
-                                                    sessionId = sid,
-                                                    eventType = TrustLedgerEventType.TRANSCRIPT_CAPTURED,
-                                                    actor = "TrustLedgerUI",
-                                                    riskBand = "UNKNOWN",
-                                                    summary = "stage=USER_SUBMITTED channel=${channel.name} digest=$digest urls=${urlMatches.size}"
-                                                )
-                                                val obs = SecurityObservation(
-                                                    sessionId = sid,
-                                                    inputChannel = channel,
-                                                    source = "user_manual_scan",
-                                                    language = "en",
-                                                    rawContent = cleanText.take(4096),
-                                                    extractedUrls = urlMatches,
-                                                    authorizationContext = SgiGuardianRuntime.resolveTrustedAuthorization(
-                                                        context = context,
-                                                        sessionId = sid,
-                                                        isCallObservation = false,
-                                                        explicitSubmissionByUser = true
-                                                    )
-                                                )
-                                                val orch = SgiGuardianRuntime.getOrchestrator(context)
-                                                val trace = withContext(Dispatchers.IO) {
-                                                    orch.investigate(
-                                                        observation = obs,
-                                                        onFastGuardianResult = { fast: FastGuardianStageResult ->
-                                                            scope.launch(Dispatchers.Main) {
-                                                                fastStageBanner =
-                                                                    "Preliminary screen (${fast.fastScreeningLatencyMs} ms, deterministic — not completed neural AI): " +
-                                                                    "${fast.preliminaryRiskBand} (${fast.recommendedPreliminaryAction}). Running investigation..."
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                                SgiGuardianRuntime.recordDirectInvestigationTrace(trace)
-                                                withContext(Dispatchers.IO) {
-                                                    TrustLedgerRecorder.drainPendingWrites(context, timeoutMs = 5_000L)
-                                                    if (!TrustLedgerConfig.isDemoSyncDelayed(context)) {
-                                                        syncManager.syncPendingEvents()
-                                                    }
-                                                }
-                                                reloadAll(preferIncidentId = sid)
-                                                fastStageBanner = "Recorded incident $sid (${trace.canonicalAssessment.riskBand})."
-                                                selectedTab = 1
-                                            } catch (t: Throwable) {
-                                                scanError = "Analysis failed: ${t.message ?: t.javaClass.simpleName}"
-                                            } finally {
-                                                isAnalyzing = false
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        enabled = !isAnalyzing,
+                                        onClick = {
+                                            val cleanText = scanInput.trim()
+                                            if (cleanText.isBlank()) {
+                                                scanError = "Enter a message or URL first."
+                                                return@Button
                                             }
+                                            if (isAnalyzing || activeScanJob?.isActive == true) return@Button
+                                            isAnalyzing = true
+                                            scanError = null
+                                            currentStageIndex = 1
+                                            stageTimingsText = emptyList()
+                                            val stagedLines = mutableListOf<String>()
+                                            fastStageBanner = "Stage 1: Running immediate preliminary deterministic screen..."
+                                            val tTotalStart = System.currentTimeMillis()
+                                            activeScanJob = scope.launch {
+                                                try {
+                                                    TrustLedgerConfig.setEnabled(context, true)
+                                                    val sid = "tl-live-" + UUID.randomUUID().toString().replace("-", "").take(8)
+                                                    val looksLikeUrl = cleanText.startsWith("http://", ignoreCase = true) ||
+                                                        cleanText.startsWith("https://", ignoreCase = true) ||
+                                                        cleanText.startsWith("hxxp", ignoreCase = true)
+                                                    val channel = if (looksLikeUrl && !cleanText.contains(" ")) {
+                                                        CanonicalInputType.URL
+                                                    } else {
+                                                        CanonicalInputType.MESSAGE
+                                                    }
+                                                    val urlMatches = Regex("""(?:https?://|hxxps?://)[^\s<>"\)]+""", RegexOption.IGNORE_CASE)
+                                                        .findAll(cleanText).map { it.value }.distinct().toList()
+                                                    val digest = TrustLedgerCanonicalizer.sha256Prefix(cleanText, 12)
+                                                    TrustLedgerRecorder.recordAsync(
+                                                        context = context,
+                                                        incidentId = sid,
+                                                        sessionId = sid,
+                                                        eventType = TrustLedgerEventType.TRANSCRIPT_CAPTURED,
+                                                        actor = "TrustLedgerUI",
+                                                        riskBand = "UNKNOWN",
+                                                        summary = "stage=USER_SUBMITTED channel=${channel.name} digest=$digest urls=${urlMatches.size}"
+                                                    )
+                                                    val obs = SecurityObservation(
+                                                        sessionId = sid,
+                                                        inputChannel = channel,
+                                                        source = "user_manual_scan",
+                                                        language = if (Regex("""\b(bhai|aapka|turant|bhejo|mera|nahi|hai)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanText)) "hi-Latn" else "en",
+                                                        rawContent = cleanText.take(4096),
+                                                        extractedUrls = urlMatches,
+                                                        authorizationContext = SgiGuardianRuntime.resolveTrustedAuthorization(
+                                                            context = context,
+                                                            sessionId = sid,
+                                                            isCallObservation = false,
+                                                            explicitSubmissionByUser = true
+                                                        )
+                                                    )
+                                                    val neuralActive = SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()?.currentStatus() ==
+                                                        com.susagi.agent.contracts.InferenceStatus.READY ||
+                                                        SgiGuardianRuntime.runtimeStatus.value.nativeLifecycleState ==
+                                                        com.susagi.edgeai.ModelManager.ModelLifecycleState.READY
+                                                    val orch = SgiGuardianRuntime.getOrchestrator(context)
+                                                    var stage1Ms = 0L
+                                                    val tInvestStart = System.currentTimeMillis()
+                                                    val trace = withContext(Dispatchers.IO) {
+                                                        orch.investigate(
+                                                            observation = obs,
+                                                            onFastGuardianResult = { fast: FastGuardianStageResult ->
+                                                                stage1Ms = fast.fastScreeningLatencyMs
+                                                                scope.launch(Dispatchers.Main) {
+                                                                    currentStageIndex = if (neuralActive) 2 else 3
+                                                                    stagedLines.add("Stage 1 · Preliminary screen: ${fast.fastScreeningLatencyMs} ms (${fast.preliminaryRiskBand}, deterministic)")
+                                                                    stageTimingsText = stagedLines.toList()
+                                                                    fastStageBanner = if (neuralActive) {
+                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic — NOT completed neural AI): ${fast.preliminaryRiskBand}. Stage 2: Querying neural AI..."
+                                                                    } else {
+                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic): ${fast.preliminaryRiskBand}. Neural AI not connected — running security tools..."
+                                                                    }
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                    val tInvestMs = System.currentTimeMillis() - tInvestStart
+                                                    val execModel = SgiGuardianRuntime.resolveExecutedModelIdentity(
+                                                        trace,
+                                                        SgiGuardianRuntime.activeRemoteReferenceClientSnapshot()?.capability?.originClassification
+                                                    )
+                                                    val genuineNeural = trace.inferenceTelemetry?.isGenuineModelExecution == true
+                                                    val neuralTel = trace.inferenceTelemetry
+                                                    val neuralMs = if (neuralTel != null && neuralTel.generationStartedAtMs > 0L && neuralTel.generationCompletedAtMs >= neuralTel.generationStartedAtMs) {
+                                                        neuralTel.generationCompletedAtMs - neuralTel.generationStartedAtMs
+                                                    } else 0L
+                                                    if (stage1Ms == 0L) {
+                                                        stagedLines.add("Stage 1 · Preliminary screen: ${trace.fastGuardianPreliminary?.fastScreeningLatencyMs ?: 0L} ms (deterministic)")
+                                                    }
+                                                    stagedLines.add(
+                                                        if (genuineNeural) "Stage 2 · Neural reasoning: $neuralMs ms (${trace.aiModelUsed})"
+                                                        else "Stage 2 · Neural reasoning: skipped (unprovisioned/unavailable)"
+                                                    )
+                                                    stagedLines.add(
+                                                        "Stage 3 · Tools executed (${trace.toolCallsExecuted.size}): ${trace.toolCallsExecuted.joinToString(",") { it.toolId }.ifBlank { "none" }}"
+                                                    )
+                                                    stagedLines.add(
+                                                        "Stage 4 · Assessment: ${trace.canonicalAssessment.riskBand} (${tInvestMs} ms total) · ${SgiGuardianRuntime.formatHumanModelProvenance(execModel)}"
+                                                    )
+                                                    currentStageIndex = 5
+                                                    stageTimingsText = stagedLines.toList()
+
+                                                    val tSyncStart = System.currentTimeMillis()
+                                                    SgiGuardianRuntime.recordDirectInvestigationTrace(trace)
+                                                    withContext(Dispatchers.IO) {
+                                                        TrustLedgerRecorder.drainPendingWrites(context, timeoutMs = 5_000L)
+                                                        if (!TrustLedgerConfig.isDemoSyncDelayed(context)) {
+                                                            syncManager.syncPendingEvents()
+                                                        }
+                                                    }
+                                                    val tSyncMs = System.currentTimeMillis() - tSyncStart
+                                                    reloadAll(preferIncidentId = sid)
+                                                    val finalLevel = incidents.firstOrNull { it.incidentId == sid }?.integrityLevel?.name ?: "PENDING"
+                                                    stagedLines.add("Stage 5 · Ledger sync/verify: $tSyncMs ms ($finalLevel)")
+                                                    stageTimingsText = stagedLines.toList()
+                                                    val totalMs = System.currentTimeMillis() - tTotalStart
+                                                    fastStageBanner = "Completed $sid in $totalMs ms · ${trace.canonicalAssessment.riskBand} · ${SgiGuardianRuntime.formatHumanModelProvenance(execModel)}"
+                                                    selectedTab = 1
+                                                } catch (_: CancellationException) {
+                                                    fastStageBanner = "Analysis cancelled safely — no partial assessment finalized."
+                                                } catch (t: Throwable) {
+                                                    scanError = "Analysis failed: ${t.message ?: t.javaClass.simpleName}"
+                                                } finally {
+                                                    isAnalyzing = false
+                                                    currentStageIndex = 0
+                                                    activeScanJob = null
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GxPrimary),
+                                        shape = GxShapeSm
+                                    ) {
+                                        Text(if (isAnalyzing) "Analyzing..." else "Analyze & Record Incident", fontSize = 12.sp)
+                                    }
+                                    if (isAnalyzing) {
+                                        OutlinedButton(
+                                            onClick = { activeScanJob?.cancel() },
+                                            shape = GxShapeSm
+                                        ) {
+                                            Text("Cancel", color = GxDanger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GxPrimary),
-                                    shape = GxShapeSm
-                                ) {
-                                    Text(if (isAnalyzing) "Analyzing..." else "Analyze & Record Incident", fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
@@ -523,7 +637,87 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                             ) {
                                                 Text("Save & Test Connection", fontSize = 11.sp)
                                             }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text("Local Neural AI Research Server (Experimental · RESEARCH_REFERENCE)", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text(aiConnectionStatus, color = GxTextMid, fontSize = 10.sp)
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                if (stagedAiCfg != null) {
+                                                    Button(
+                                                        enabled = !aiBusy,
+                                                        onClick = {
+                                                            aiBusy = true
+                                                            aiConnectionStatus = "Verifying pinned TLS & adapter SHA-256..."
+                                                            scope.launch {
+                                                                val res = SgiGuardianRuntime.connectStagedLocalResearchAi(context, grantConsentNow = true)
+                                                                aiConnectionStatus = res.getOrElse { "Connect failed: ${it.message}" }
+                                                                aiBusy = false
+                                                            }
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = GxWarning),
+                                                        shape = GxShapeSm
+                                                    ) {
+                                                        Text(if (aiBusy) "Connecting..." else "Connect Local Qwen AI", fontSize = 11.sp, color = GxBase, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                if (SgiGuardianRuntime.activeRemoteReferenceClientSnapshot() != null) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            SgiGuardianRuntime.disconnectRemoteReferenceModel()
+                                                            aiConnectionStatus = "Disconnected — reverted to Offline Deterministic Screening"
+                                                        },
+                                                        shape = GxShapeSm
+                                                    ) {
+                                                        Text("Disconnect AI", fontSize = 11.sp, color = GxDanger)
+                                                    }
+                                                }
+                                            }
                                         }
+                                    }
+                                }
+                                if (!showBackendConfig && stagedAiCfg != null &&
+                                    runtimeStatus.capabilityTierLabel != com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE
+                                ) {
+                                    Surface(color = GxWarningSoft, shape = GxShapeSm, border = BorderStroke(1.dp, GxWarning.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.padding(8.dp).fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Local Qwen AI (${stagedAiCfg!!.modelLabel}) staged — Experimental",
+                                                color = GxTextHi,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Button(
+                                                enabled = !aiBusy,
+                                                onClick = {
+                                                    aiBusy = true
+                                                    aiConnectionStatus = "Connecting pinned TLS..."
+                                                    scope.launch {
+                                                        val res = SgiGuardianRuntime.connectStagedLocalResearchAi(context, grantConsentNow = true)
+                                                        aiConnectionStatus = res.getOrElse { "Connect failed: ${it.message}" }
+                                                        aiBusy = false
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = GxWarning),
+                                                shape = GxShapeSm
+                                            ) {
+                                                Text(if (aiBusy) "..." else "Enable AI", fontSize = 10.sp, color = GxBase, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!showBackendConfig && runtimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE) {
+                                    Surface(color = GxSafeSoft, shape = GxShapeSm, border = BorderStroke(0.5.dp, GxSafe.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "Active AI: ${runtimeStatus.hostedStatusLabel} (Experimental — sensitive auto-actions disabled)",
+                                            color = GxSafe,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
                                     }
                                 }
                             }
@@ -570,7 +764,11 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                         color = GxTextMid,
                                         fontSize = 11.sp
                                     )
-                                    Text("Model Provenance: ${inc.modelIdentity}", color = GxTextLo, fontSize = 11.sp)
+                                    Text(
+                                        "Assessment Source: ${SgiGuardianRuntime.formatHumanModelProvenance(inc.modelIdentity)}",
+                                        color = GxTextLo,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }
@@ -826,7 +1024,22 @@ private fun IncidentIntelligenceCard(
         it.eventType == TrustLedgerEventType.NOTIFICATION_DISPATCHED
     }?.summary ?: "No notification dispatched"
     val invHistory = events.map { it.eventType.name }.distinct().joinToString(" → ").ifBlank { "No events" }
-    val provenanceLabel = summary?.modelIdentity ?: trace?.aiModelUsed ?: "Deterministic-Shield"
+    val rawProvenance = summary?.modelIdentity ?: trace?.let { SgiGuardianRuntime.resolveExecutedModelIdentity(it) } ?: "OFFLINE_DETERMINISTIC"
+    val provenanceLabel = SgiGuardianRuntime.formatHumanModelProvenance(rawProvenance)
+    val intactText = when (summary?.integrityLevel) {
+        TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED -> "Yes — record intact and backend-authenticated"
+        TrustLedgerIntegrityLevel.LOCALLY_VERIFIED_HASH_CHAIN -> "Locally intact only — not yet authenticated by backend"
+        TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION -> "Locally intact — waiting to sync and verify with backend"
+        TrustLedgerIntegrityLevel.INCOMPLETE_AUDIT_HISTORY -> "No — audit history has recorded loss/missing events"
+        TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION -> "No — integrity violation detected"
+        else -> "Verification pending"
+    }
+    val backendAuthText = if (checkpoint?.isProductionBackend == true) {
+        "Yes — checkpoint ${checkpoint.checkpointId} (keyId=${checkpoint.checkpointKeyMode})"
+    } else {
+        "No — awaiting authenticated backend checkpoint"
+    }
+    var showTechDetails by remember { mutableStateOf(false) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = GxSurface),
@@ -839,25 +1052,34 @@ private fun IncidentIntelligenceCard(
                 Text("SECURITY INCIDENT INTELLIGENCE", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 summary?.let { IntegrityBadge(it.integrityLevel) }
             }
-            Text("Incident: $incidentId · Type: $incidentType · Time: $tsLabel", color = GxTextHi, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-            Text("Threat Category: $threatCat · Risk: $riskBand", color = if (riskBand == "HIGH" || riskBand == "CRITICAL") GxDanger else GxWarning, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("AI Model Provenance: $provenanceLabel", color = GxTextMid, fontSize = 11.sp)
-            Text("Investigation History: $invHistory", color = GxTextMid, fontSize = 10.sp)
-            Text("Uncertainty: $uncertainty", color = GxTextMid, fontSize = 11.sp)
-            Text("Explanation: $explanation", color = GxTextHi, fontSize = 11.sp)
-            Text(
-                "Evidence (${evidenceRefs.size}): ${evidenceRefs.take(5).joinToString(", ").ifBlank { "none" }}",
-                color = GxTextMid,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
-            )
-            Text("Protective Action: $recAction · Outcome: $actionOutcome", color = GxTextMid, fontSize = 11.sp)
-            Text("Notification Status: $notifStatus", color = GxTextMid, fontSize = 10.sp)
-            Text(
-                "Sync: pending=${summary?.pendingSyncCount ?: 0} · verifyTime=${"%.2f".format(verificationDurationUs / 1000.0)} ms · provider=${checkpoint?.providerLabel ?: syncSnapshot.lastSyncProvider} · losses=${summary?.missedOrFailedCount ?: 0}",
-                color = GxTextLo,
-                fontSize = 10.sp
-            )
+            Text("What happened: $incidentType incident ($incidentId) at $tsLabel", color = GxTextHi, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("Why flagged: $threatCat · Risk: $riskBand", color = if (riskBand == "HIGH" || riskBand == "CRITICAL") GxDanger else GxWarning, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("Assessment Source: $provenanceLabel", color = GxTextMid, fontSize = 11.sp)
+            Text("Summary: $explanation", color = GxTextHi, fontSize = 11.sp)
+            Text("Evidence recorded: ${evidenceRefs.size} reference(s)", color = GxTextMid, fontSize = 11.sp)
+            Text("Actions authorized: $recAction · Outcome: $actionOutcome", color = GxTextMid, fontSize = 11.sp)
+            Text("Record intact: $intactText", color = GxTextMid, fontSize = 11.sp)
+            Text("Backend checkpoint: $backendAuthText", color = GxTextMid, fontSize = 11.sp)
+            Text("Notification status: $notifStatus", color = GxTextLo, fontSize = 10.sp)
+            TextButton(onClick = { showTechDetails = !showTechDetails }) {
+                Text(if (showTechDetails) "Hide Technical Details" else "Show Technical Details", fontSize = 10.sp)
+            }
+            if (showTechDetails) {
+                Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Raw modelIdentity: $rawProvenance", color = GxTextHi, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Text("Investigation History: $invHistory", color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Text("Uncertainty: $uncertainty", color = GxTextMid, fontSize = 9.sp)
+                        Text("Evidence Refs: ${evidenceRefs.take(8).joinToString(", ").ifBlank { "none" }}", color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "Sync: pending=${summary?.pendingSyncCount ?: 0} · verifyTime=${"%.2f".format(verificationDurationUs / 1000.0)} ms · provider=${checkpoint?.providerLabel ?: syncSnapshot.lastSyncProvider} · losses=${summary?.missedOrFailedCount ?: 0}",
+                            color = GxTextLo,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
             if (onCloneToSandbox != null) {
                 Spacer(Modifier.height(4.dp))
                 OutlinedButton(onClick = onCloneToSandbox, shape = GxShapeSm) {
@@ -908,6 +1130,21 @@ private fun VerificationCard(
                 fontFamily = FontFamily.Monospace
             )
             Text(report?.summary ?: "No verification run yet.", color = GxTextMid, fontSize = 12.sp)
+            val plainMeaning = when (level) {
+                TrustLedgerIntegrityLevel.AUTHENTICATED_BACKEND_VERIFIED ->
+                    "Meaning: Every event matches its cryptographic hash and was signed by your configured backend checkpoint."
+                TrustLedgerIntegrityLevel.LOCALLY_VERIFIED_HASH_CHAIN ->
+                    "Meaning: On-device events are internally consistent, but the backend has NOT authenticated a checkpoint yet."
+                TrustLedgerIntegrityLevel.PENDING_BACKEND_VERIFICATION ->
+                    "Meaning: Saved safely on this device and waiting for backend connectivity to authenticate."
+                TrustLedgerIntegrityLevel.INCOMPLETE_AUDIT_HISTORY ->
+                    "Meaning: Some events failed to write or were dropped; this record is marked incomplete and cannot be verified."
+                TrustLedgerIntegrityLevel.INTEGRITY_VIOLATION ->
+                    "Meaning: At least one record was altered, removed, reordered, or replayed after it was originally saved."
+                TrustLedgerIntegrityLevel.VERIFICATION_UNAVAILABLE ->
+                    "Meaning: Verification could not be completed yet."
+            }
+            Text(plainMeaning, color = GxTextMid, fontSize = 10.sp)
             report?.violations?.take(4)?.forEach { v ->
                 Surface(color = GxDangerSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -989,6 +1226,7 @@ private fun LedgerEventRow(
                 Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Event ID: ${ev.eventId} (seq=${ev.sequenceNumber})", color = GxTextHi, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Text("Model Identity: ${ev.modelIdentity.ifBlank { "none" }}", color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                         Text("Event Hash: ${ev.eventHash}", color = GxSafe, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                         Text("Prev Hash:  ${ev.prevHash}", color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                         Text(

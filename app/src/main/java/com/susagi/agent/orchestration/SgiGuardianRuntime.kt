@@ -164,26 +164,96 @@ object SgiGuardianRuntime {
         _assistantAutoOpenRequested.value = open
     }
 
+    /**
+     * Derives the genuinely executed model provenance for TrustLedger and UI displays.
+     * Never attributes a preferred/fallback model capability when deterministic screening ran.
+     */
+    fun resolveExecutedModelIdentity(
+        trace: AgentExecutionTrace,
+        clientOrigin: ModelOriginClassification? = null
+    ): String {
+        if (trace.modelOutputDiscarded) {
+            return "DETERMINISTIC_FALLBACK (MODEL_OUTPUT_DISCARDED)"
+        }
+        val tel = trace.inferenceTelemetry
+        if (tel?.isGenuineModelExecution != true) {
+            return when (trace.inferenceStatus) {
+                InferenceStatus.UNAVAILABLE, InferenceStatus.TIMEOUT, InferenceStatus.MALFORMED_OUTPUT ->
+                    "OFFLINE_DETERMINISTIC (INFERENCE_${trace.inferenceStatus.name})"
+                InferenceStatus.DEGRADED -> "OFFLINE_DETERMINISTIC (DEGRADED)"
+                else -> "OFFLINE_DETERMINISTIC"
+            }
+        }
+        val rawName = tel.modelArtifactId.takeIf { it.isNotBlank() && it != "none" }
+            ?: trace.aiModelUsed.takeIf { it.isNotBlank() }
+            ?: "NEURAL_MODEL"
+        val isHybrid = trace.deterministicBaselineAssessment != null &&
+            trace.canonicalAssessment.explanationSource.contains("DETERMINISTIC", ignoreCase = true)
+        val effectiveOrigin = clientOrigin ?: _runtimeStatus.value.modelOrigin
+        val prefix = when {
+            effectiveOrigin == ModelOriginClassification.REMOTE_REFERENCE ->
+                if (isHybrid) "HYBRID_HOSTED_NEURAL" else "HOSTED_NEURAL"
+            tel.isNativeExecutionVerifiedForRequest() || effectiveOrigin == ModelOriginClassification.NATIVE_RUNTIME_VERIFIED ->
+                if (isHybrid) "HYBRID_NATIVE_NEURAL" else "NATIVE_NEURAL"
+            else ->
+                if (isHybrid) "HYBRID_NEURAL" else "NEURAL_AI"
+        }
+        return "$prefix:$rawName"
+    }
+
+    fun formatHumanModelProvenance(rawIdentity: String): String {
+        val id = rawIdentity.trim()
+        return when {
+            id.isBlank() || id == "OFFLINE_DETERMINISTIC" || id == "Deterministic-Shield" ->
+                "Deterministic Screening (no neural model executed)"
+            id.startsWith("OFFLINE_DETERMINISTIC (") ->
+                "Deterministic Screening — neural inference unavailable"
+            id.startsWith("DETERMINISTIC_FALLBACK") ->
+                "Deterministic Fallback (neural output discarded or unavailable)"
+            id.startsWith("HYBRID_HOSTED_NEURAL:") ->
+                "Hybrid Assessment — Hosted Neural AI + Deterministic Rules (${id.removePrefix("HYBRID_HOSTED_NEURAL:")})"
+            id.startsWith("HOSTED_NEURAL:") ->
+                "Hosted Neural AI (Research Mode — ${id.removePrefix("HOSTED_NEURAL:")})"
+            id.startsWith("HYBRID_NATIVE_NEURAL:") ->
+                "Hybrid Assessment — Native On-Device AI + Deterministic Rules (${id.removePrefix("HYBRID_NATIVE_NEURAL:")})"
+            id.startsWith("NATIVE_NEURAL:") ->
+                "Native On-Device Neural AI (${id.removePrefix("NATIVE_NEURAL:")})"
+            id.startsWith("HYBRID_NEURAL:") ->
+                "Hybrid Assessment (${id.removePrefix("HYBRID_NEURAL:")})"
+            id.startsWith("NEURAL_AI:") ->
+                "Neural AI (${id.removePrefix("NEURAL_AI:")})"
+            id == "DEMO_SYNTHETIC_FIXTURE" ->
+                "Synthetic Demo Fixture (isolated sandbox)"
+            id.equals("llama_3_2_1b_spinquant", ignoreCase = true) ->
+                "Legacy record (unverified fallback label — deterministic check likely ran)"
+            else -> id
+        }
+    }
+
     fun recordDirectInvestigationTrace(trace: AgentExecutionTrace) {
         synchronized(initLock) {
             if (isSubjectRevoked(trace.incidentId, trace.observation.sessionId)) return
+            val origin = customModelClient?.capability?.originClassification
             recordTraceLocked(
                 trace = trace,
-                preferredModelId = customModelClient?.capability?.modelId ?: trace.aiModelUsed
+                preferredModelId = resolveExecutedModelIdentity(trace, origin)
             )
         }
     }
 
     private fun recordTraceLocked(trace: AgentExecutionTrace, preferredModelId: String?) {
         if (_recentTraces.value.any { it.incidentId == trace.incidentId }) return
-        if (trace.isAgenticVerified() && !preferredModelId.isNullOrBlank()) {
+        if (trace.isAgenticVerified() && !preferredModelId.isNullOrBlank() &&
+            !preferredModelId.startsWith("OFFLINE_DETERMINISTIC") &&
+            !preferredModelId.startsWith("DETERMINISTIC_FALLBACK")
+        ) {
             lastAgenticVerifiedModelId = preferredModelId
         }
         _recentTraces.value = (listOf(trace) + _recentTraces.value).take(24)
         persistTraceSummaryLocked(trace)
         refreshStatusLocked(trace)
         val tlIncId = trace.observation.sessionId.ifBlank { trace.incidentId }
-        val tlModel = preferredModelId?.takeIf { it.isNotBlank() } ?: trace.routingDecision.mode.name
+        val tlModel = preferredModelId?.takeIf { it.isNotBlank() } ?: resolveExecutedModelIdentity(trace)
         val tlRisk = com.susagi.trustledger.TrustLedgerCanonicalizer.normalizeRiskBand(trace.canonicalAssessment.riskBand.name)
         val tlEvRefs = trace.registeredEvidence.map { it.evidenceId }
         val catClean = com.susagi.trustledger.TrustLedgerCanonicalizer.sanitizeFreeField(
@@ -697,6 +767,88 @@ object SgiGuardianRuntime {
         }
     }
 
+    data class StagedLocalResearchAiConfig(
+        val endpointUrl: String,
+        val bearerToken: String,
+        val modelName: String,
+        val pinnedCertPem: String,
+        val adapterSha256: String?,
+        val isSpecialized: Boolean,
+        val modelLabel: String
+    )
+
+    fun readStagedLocalResearchAiConfig(context: Context?): StagedLocalResearchAiConfig? {
+        val ctx = context?.applicationContext ?: return null
+        val file = java.io.File(ctx.filesDir, "local_research_ai_config.json")
+        if (!file.isFile) return null
+        return runCatching {
+            val obj = org.json.JSONObject(file.readText(Charsets.UTF_8))
+            val url = obj.optString("endpointUrl", "").trim()
+            val tok = obj.optString("bearerToken", "").trim()
+            if (url.isBlank() || tok.isBlank()) return@runCatching null
+            val sha = obj.optString("adapterSha256", "").trim().takeIf { it.length == 64 }
+            val spec = obj.optBoolean("isSpecialized", sha != null)
+            val modelName = obj.optString("modelName", "Qwen/Qwen2.5-1.5B-Instruct").trim()
+            StagedLocalResearchAiConfig(
+                endpointUrl = url,
+                bearerToken = tok,
+                modelName = modelName,
+                pinnedCertPem = obj.optString("pinnedCertPem", "").trim(),
+                adapterSha256 = sha,
+                isSpecialized = spec,
+                modelLabel = obj.optString("modelLabel", if (spec) modelName else "Qwen2.5-1.5B Base").trim()
+            )
+        }.getOrNull()
+    }
+
+    suspend fun connectStagedLocalResearchAi(
+        context: Context,
+        grantConsentNow: Boolean
+    ): Result<String> {
+        val cfg = readStagedLocalResearchAiConfig(context)
+            ?: return Result.failure(IllegalStateException("NO_STAGED_LOCAL_AI_CONFIG"))
+        if (grantConsentNow) {
+            memorySystem.updateVerifiedPreferences(
+                com.susagi.agent.memory.VerifiedUserPreferences(
+                    explicitRemoteAiConsent = true,
+                    remoteAiActiveDisclaimerAccepted = true
+                )
+            )
+        } else {
+            val prefs = memorySystem.getVerifiedPreferences()
+            if (!prefs.explicitRemoteAiConsent || !prefs.remoteAiActiveDisclaimerAccepted) {
+                return Result.failure(IllegalStateException("CONSENT_REQUIRED"))
+            }
+        }
+        val host = runCatching { java.net.URI(cfg.endpointUrl).host.orEmpty() }.getOrDefault("")
+        if (host.isBlank()) {
+            return Result.failure(IllegalStateException("INVALID_STAGED_ENDPOINT_HOST"))
+        }
+        configureApprovedRemoteReferenceModel(
+            endpointUrl = cfg.endpointUrl,
+            approvedHosts = setOf(host),
+            apiKey = cfg.bearerToken,
+            modelName = cfg.modelName,
+            modelRevision = if (cfg.isSpecialized) cfg.modelLabel else "pretrained-local-ref",
+            pinnedTlsCertificatePem = cfg.pinnedCertPem.takeIf { it.isNotBlank() },
+            timeoutMs = 90_000L,
+            overallDeadlineMs = 180_000L,
+            isPretrainedOnly = !cfg.isSpecialized,
+            adapterRevision = cfg.adapterSha256.orEmpty(),
+            expectedAdapterSha256 = cfg.adapterSha256
+        )
+        val snap = activeRemoteReferenceClientSnapshot()
+            ?: return Result.failure(IllegalStateException("CLIENT_NOT_INITIALIZED"))
+        return snap.fetchServerHealth().mapCatching { h ->
+            val shaShort = h.optString("adapter_sha256", "").take(12).ifBlank { "base" }
+            val adpId = h.optString("adapter_id", "").ifBlank { cfg.modelLabel }
+            refreshStatusLocked(null)
+            "Connected (Experimental Research): $adpId (sha256=$shaShort…)"
+        }.onFailure {
+            disconnectRemoteReferenceModel()
+        }
+    }
+
     const val APPROVED_V33_RESEARCH_MODEL_ID = "qwen2.5-1.5b-qlora-v33-dir011"
     const val APPROVED_V33_ADAPTER_SHA256 = "c9a85ffc2898e0bfb119480220dc8d0dfa1defa64ff14eb45bf8ac1a299168b1"
     const val APPROVED_V34_MODEL_ID = "qwen2.5-1.5b-qlora-v34-dir014"
@@ -879,7 +1031,7 @@ object SgiGuardianRuntime {
                         ) {
                             return@synchronized
                         }
-                        recordTraceLocked(trace, resolvedClient.capability.modelId)
+                        recordTraceLocked(trace, resolveExecutedModelIdentity(trace, resolvedClient.capability.originClassification))
                     }
                 } else null
             )
@@ -892,7 +1044,7 @@ object SgiGuardianRuntime {
                         if (capturedEpoch != generationEpoch.get() || isSubjectRevoked(trace.incidentId, task.sessionId)) {
                             return@startWorker
                         }
-                        recordTraceLocked(trace, resolvedClient.capability.modelId)
+                        recordTraceLocked(trace, resolveExecutedModelIdentity(trace, resolvedClient.capability.originClassification))
                     }
                 }
             }
@@ -1036,8 +1188,17 @@ object SgiGuardianRuntime {
             hostedAdapterVerified = remoteSnapshot?.capability?.isSpecializedModel == true,
             modelOrigin = origin,
             modelId = when (_operatingMode.value) {
-                GuardianOperatingMode.HOSTED_RESEARCH -> latestTrace?.aiModelUsed ?: customModelClient?.capability?.modelId ?: "Hosted-Unconfigured"
-                GuardianOperatingMode.NATIVE_ON_DEVICE -> if (llamaReady) (activeLocalCap?.modelId ?: "ExecuTorch-Local") else (latestTrace?.aiModelUsed ?: "Deterministic-Shield")
+                GuardianOperatingMode.HOSTED_RESEARCH -> {
+                    if (latestTrace?.inferenceTelemetry?.isGenuineModelExecution == true) {
+                        resolveExecutedModelIdentity(latestTrace, ModelOriginClassification.REMOTE_REFERENCE)
+                    } else {
+                        customModelClient?.capability?.modelId ?: "Hosted-Unconfigured"
+                    }
+                }
+                GuardianOperatingMode.NATIVE_ON_DEVICE -> {
+                    if (llamaReady) (activeLocalCap?.modelId ?: "ExecuTorch-Local")
+                    else "Deterministic Screening (no neural model)"
+                }
             },
             modelReady = readiness in setOf(
                 ModelReadinessStage.INFERENCE_SMOKE_VERIFIED,

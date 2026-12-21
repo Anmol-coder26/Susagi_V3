@@ -332,3 +332,64 @@ test('verifyChain independently catches synthetic tampered, gap, and empty ledge
     const ckpt = engine._buildCheckpoint('inc-direct', 2, ev2.eventHash, 1735689606000);
     assert.equal(engine.verifyCheckpointSignature(ckpt).valid, true);
 });
+
+test('19. persistent checkpoint secret reuse and documented key rotation keep historical checkpoints valid', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'susagi-tl-rot-'));
+    const storePath = path.join(tmpDir, 'ledger.json');
+    try {
+        const secretV1 = 'a'.repeat(64);
+        const secretV2 = 'b'.repeat(64);
+        const engine1 = new TrustLedgerEngine({ storePath, checkpointSecret: secretV1 });
+        assert.equal(engine1.checkpointKeyMode, 'CONFIGURED_HMAC_SECRET');
+        const ev1 = buildSignedEvent({
+            eventId: 'rot-1',
+            incidentId: 'inc-rot',
+            sessionId: 'sess-rot',
+            sequenceNumber: 1,
+            eventType: 'TRANSCRIPT_CAPTURED',
+            timestampMs: 1735689700000,
+            actor: 'TrustLedgerUI',
+            summary: 'Initial observation',
+            prevHash: GENESIS_HASH,
+        });
+        const sub1 = await engine1.submitBatch({ ownerUid: 'owner-1', events: [ev1] });
+        assert.equal(sub1.httpStatus, 200);
+        const ckptV1 = sub1.checkpoint;
+        assert.equal(ckptV1.checkpointKeyId, engine1.checkpointKeyId);
+
+        // Restart with SAME secret -> verifies cleanly and appends event #2
+        const engine2 = new TrustLedgerEngine({ storePath, checkpointSecret: secretV1 });
+        assert.equal(engine2.verifyCheckpointSignature(ckptV1).valid, true);
+        assert.equal(engine2.verifyCheckpointSignature(ckptV1).verifiedByPreviousKey, false);
+
+        const ev2 = buildSignedEvent({
+            eventId: 'rot-2',
+            incidentId: 'inc-rot',
+            sessionId: 'sess-rot',
+            sequenceNumber: 2,
+            eventType: 'AI_ASSESSMENT',
+            timestampMs: 1735689705000,
+            actor: 'SgiGuardianRuntime',
+            summary: 'Follow-up assessment',
+            prevHash: ev1.eventHash,
+        });
+        const sub2 = await engine2.submitBatch({ ownerUid: 'owner-1', events: [ev2] });
+        assert.equal(sub2.httpStatus, 200);
+
+        // Rotate to secretV2 WITH retained previous secretV1 -> historical ckptV1 stays verifiable!
+        const engineRotated = new TrustLedgerEngine({
+            storePath,
+            checkpointSecret: secretV2,
+            previousCheckpointSecrets: [secretV1],
+        });
+        const rotCheck = engineRotated.verifyCheckpointSignature(ckptV1);
+        assert.equal(rotCheck.valid, true);
+        assert.equal(rotCheck.verifiedByPreviousKey, true);
+        assert.equal(rotCheck.keyId, engine1.checkpointKeyId);
+        // Without retained secretV1, verification MUST fail closed
+        const engineWrong = new TrustLedgerEngine({ storePath, checkpointSecret: secretV2 });
+        assert.equal(engineWrong.verifyCheckpointSignature(ckptV1).valid, false);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});

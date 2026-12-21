@@ -5,6 +5,8 @@ references/
 .env
 */.env
 server/.env
+server/.env.demo.local
+server/.env.local
 local.properties
 keystore.properties
 *.keystore

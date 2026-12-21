@@ -421,7 +421,7 @@ class TrustLedgerRepository private constructor(context: Context) :
                 eventCount = storedInOrder.size,
                 latestRiskBand = storedInOrder.lastOrNull { it.riskBand != "UNKNOWN" }?.riskBand ?: latest.riskBand,
                 latestTimestampMs = storedInOrder.maxOf { it.timestampMs },
-                modelIdentity = storedInOrder.lastOrNull { it.modelIdentity.isNotBlank() }?.modelIdentity ?: "Deterministic-Shield",
+                modelIdentity = storedInOrder.lastOrNull { it.modelIdentity.isNotBlank() }?.modelIdentity ?: "OFFLINE_DETERMINISTIC",
                 verificationStatus = report.status,
                 integrityLevel = report.integrityLevel,
                 pendingSyncCount = pending,

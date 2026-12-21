@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T14:50:20.294Z",
+  "generatedAt": "2026-12-20T18:10:10.528Z",
   "harnessVersion": "trustledger-eval-v1",
   "usingHarshServerEngine": true,
   "threatModelAssumptionsAndLimitations": [
@@ -17,7 +17,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 0.01,
+        "verifyLatencyMs": 0.032,
         "totalStorageBytes": 21296,
         "bytesPerEvent": 213
       },
@@ -26,9 +26,9 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 1.01,
-        "throughputEventsPerSec": 98961,
-        "verifyLatencyMs": 0.455,
+        "generationMs": 3.255,
+        "throughputEventsPerSec": 30723,
+        "verifyLatencyMs": 1.417,
         "totalStorageBytes": 52580,
         "bytesPerEvent": 525.8,
         "storageOverheadPct": 146.9,
@@ -44,7 +44,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 0.107,
+        "verifyLatencyMs": 0.169,
         "totalStorageBytes": 216898,
         "bytesPerEvent": 216.9
       },
@@ -53,13 +53,13 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 2.542,
-        "throughputEventsPerSec": 393437,
-        "verifyLatencyMs": 2.283,
+        "generationMs": 16.982,
+        "throughputEventsPerSec": 58885,
+        "verifyLatencyMs": 7.628,
         "totalStorageBytes": 532684,
         "bytesPerEvent": 532.7,
         "storageOverheadPct": 145.6,
-        "heapDeltaKb": 1334,
+        "heapDeltaKb": 1322,
         "backendEngineCrossVerified": true
       }
     },
@@ -71,7 +71,7 @@
         "missingDetectionRate": 0,
         "reorderDetectionRate": 0,
         "replayDetectionRate": 0,
-        "verifyLatencyMs": 0.065,
+        "verifyLatencyMs": 0.172,
         "totalStorageBytes": 2208900,
         "bytesPerEvent": 220.9
       },
@@ -80,13 +80,13 @@
         "missingDetectionRate": 1,
         "reorderDetectionRate": 1,
         "replayDetectionRate": 1,
-        "generationMs": 33.792,
-        "throughputEventsPerSec": 295925,
-        "verifyLatencyMs": 20.132,
+        "generationMs": 104.578,
+        "throughputEventsPerSec": 95622,
+        "verifyLatencyMs": 52.336,
         "totalStorageBytes": 5396688,
         "bytesPerEvent": 539.7,
         "storageOverheadPct": 144.3,
-        "heapDeltaKb": 3212,
+        "heapDeltaKb": 3304,
         "backendEngineCrossVerified": true
       }
     }

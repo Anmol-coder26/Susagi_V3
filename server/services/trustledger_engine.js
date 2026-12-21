@@ -361,6 +361,7 @@ class TrustLedgerEngine {
     constructor({
         storePath,
         checkpointSecret,
+        previousCheckpointSecrets = [],
         providerLabel = PROVIDER_LABEL,
         isProductionBackend = true,
     } = {}) {
@@ -368,6 +369,13 @@ class TrustLedgerEngine {
         const configuredSecret = typeof checkpointSecret === 'string' ? checkpointSecret.trim() : '';
         this.checkpointKeyMode = configuredSecret ? 'CONFIGURED_HMAC_SECRET' : 'EPHEMERAL_DEV_SECRET';
         this.checkpointSecret = configuredSecret || crypto.randomBytes(32).toString('hex');
+        const rawPrev = Array.isArray(previousCheckpointSecrets)
+            ? previousCheckpointSecrets
+            : String(previousCheckpointSecrets || '').split(',');
+        this.previousCheckpointSecrets = rawPrev
+            .map((s) => String(s || '').trim())
+            .filter((s) => s.length > 0 && s !== this.checkpointSecret);
+        this.checkpointKeyId = `k-${crypto.createHash('sha256').update(this.checkpointSecret).digest('hex').slice(0, 8)}`;
         this.providerLabel = providerLabel;
         this.isProductionBackend = Boolean(isProductionBackend);
         this.lockChain = Promise.resolve();
@@ -421,10 +429,10 @@ class TrustLedgerEngine {
         ].join('|');
     }
 
-    _signCheckpoint(ckpt) {
+    _signCheckpoint(ckpt, secret = this.checkpointSecret) {
         const payload = this._canonicalCheckpointPayload(ckpt);
         return crypto
-            .createHmac('sha256', this.checkpointSecret)
+            .createHmac('sha256', secret)
             .update(Buffer.from(payload, 'utf8'))
             .digest('hex');
     }
@@ -436,11 +444,28 @@ class TrustLedgerEngine {
         if (typeof checkpoint.checkpointSignature !== 'string' || !SHA256_HEX_REGEX.test(checkpoint.checkpointSignature)) {
             return { valid: false, reason: 'Missing or invalid HMAC-SHA256 checkpointSignature' };
         }
-        const expected = this._signCheckpoint(checkpoint);
-        const matches = constantTimeEqualsHex(expected, checkpoint.checkpointSignature);
-        return matches
-            ? { valid: true, reason: 'Checkpoint HMAC-SHA256 signature verified' }
-            : { valid: false, reason: 'Checkpoint HMAC-SHA256 signature mismatch' };
+        const expected = this._signCheckpoint(checkpoint, this.checkpointSecret);
+        if (constantTimeEqualsHex(expected, checkpoint.checkpointSignature)) {
+            return {
+                valid: true,
+                verifiedByPreviousKey: false,
+                keyId: this.checkpointKeyId,
+                reason: 'Checkpoint HMAC-SHA256 signature verified',
+            };
+        }
+        for (const prevSecret of this.previousCheckpointSecrets) {
+            const prevExpected = this._signCheckpoint(checkpoint, prevSecret);
+            if (constantTimeEqualsHex(prevExpected, checkpoint.checkpointSignature)) {
+                const prevKeyId = `k-${crypto.createHash('sha256').update(prevSecret).digest('hex').slice(0, 8)}`;
+                return {
+                    valid: true,
+                    verifiedByPreviousKey: true,
+                    keyId: prevKeyId,
+                    reason: 'Checkpoint HMAC-SHA256 signature verified with retained rotated key',
+                };
+            }
+        }
+        return { valid: false, verifiedByPreviousKey: false, reason: 'Checkpoint HMAC-SHA256 signature mismatch' };
     }
 
     _buildCheckpoint(incidentId, lastSequenceNumber, rootHash, nowMs = Date.now()) {
@@ -455,6 +480,7 @@ class TrustLedgerEngine {
             isProductionBackend: this.isProductionBackend,
             signatureAlgorithm: 'HMAC-SHA256',
             checkpointKeyMode: this.checkpointKeyMode,
+            checkpointKeyId: this.checkpointKeyId,
         };
         checkpoint.checkpointSignature = this._signCheckpoint(checkpoint);
         return checkpoint;

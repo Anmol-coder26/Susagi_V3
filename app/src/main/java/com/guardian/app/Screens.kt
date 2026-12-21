@@ -298,6 +298,22 @@ fun HomeScreen(
     var showAssistantScreen by remember { mutableStateOf(false) }
     var showModelManagerScreen by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    var trustedContact by remember {
+        mutableStateOf(com.guardian.app.protect.advanced.TrustedContactManager.load(ctx))
+    }
+    var voipHealth by remember {
+        mutableStateOf<com.susagi.call.BackendHealthStatus?>(null)
+    }
+    LaunchedEffect(showTrustedContactScreen) {
+        if (!showTrustedContactScreen) {
+            trustedContact = com.guardian.app.protect.advanced.TrustedContactManager.load(ctx)
+        }
+    }
+    LaunchedEffect(ctx) {
+        voipHealth = runCatching {
+            com.susagi.call.VoipCallViewModel.checkCallingBackendHealth(ctx)
+        }.getOrNull()
+    }
 
     if (showAssistantScreen || autoOpenAssistant) {
         com.susagi.ui.assistant.SuSagiAssistantScreen(
@@ -393,35 +409,40 @@ fun HomeScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Surface(
                         color = GxPrimary,
                         shape = CircleShape,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 state.name.take(2).uppercase().ifBlank { "TG" },
                                 color = Color.White,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         val runtimeStatus by com.susagi.agent.orchestration.SgiGuardianRuntime.runtimeStatus.collectAsState()
                         val homeModeLabel = when {
                             runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.HOSTED_RESEARCH &&
                                 runtimeStatus.capabilityTierLabel == com.susagi.agent.orchestration.CapabilityTierLabel.GENUINE_REMOTE_RESEARCH_INFERENCE ->
-                                "🔬 Mode B: Hosted Research (${runtimeStatus.modelId})"
+                                "Hosted Research AI (${runtimeStatus.modelId})"
                             runtimeStatus.operatingMode == com.susagi.agent.orchestration.GuardianOperatingMode.NATIVE_ON_DEVICE &&
                                 runtimeStatus.nativeLifecycleState == com.susagi.edgeai.ModelManager.ModelLifecycleState.READY ->
-                                "⚡ Mode A: Native AI (${runtimeStatus.nativeModelIdentity})"
-                            else -> "🛡️ Offline Deterministic Shield"
+                                "Native AI (${runtimeStatus.nativeModelIdentity})"
+                            else -> "Offline Deterministic Shield"
                         }
                         val homeModeColor = when {
                             runtimeStatus.nativeLifecycleState == com.susagi.edgeai.ModelManager.ModelLifecycleState.READY &&
@@ -432,21 +453,25 @@ fun HomeScreen(
                         Text(
                             "${state.name}'s Guardian",
                             color = GxTextHi,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                         Text(
                             homeModeLabel,
                             color = homeModeColor,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         color = GxSurfaceAlt,
@@ -459,23 +484,43 @@ fun HomeScreen(
                             color = GxPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                         )
                     }
 
+                    val tc = trustedContact
+                    val (tcLabel, tcFg, tcBg) = when {
+                        tc == null -> Triple("Add Contact", GxTextMid, GxSurfaceAlt)
+                        tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.REVOKED ->
+                            Triple("Revoked", GxDanger, GxDangerSoft)
+                        tc.enabled && tc.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.VERIFIED ->
+                            Triple("${tc.name.trim().split(" ").firstOrNull().orEmpty().ifBlank { "Contact" }.take(10)} Linked", GxSafe, GxSafeSoft)
+                        else ->
+                            Triple("${tc.name.trim().split(" ").firstOrNull().orEmpty().ifBlank { "Contact" }.take(10)} Pending", GxWarning, GxWarning.copy(alpha = 0.14f))
+                    }
                     Surface(
-                        color = GxSafeSoft,
+                        color = tcBg,
                         shape = GxShapePill,
-                        border = BorderStroke(1.dp, GxSafe.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, tcFg.copy(alpha = 0.45f)),
                         modifier = Modifier.clickable { showTrustedContactScreen = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = GxSafe, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Person, contentDescription = null, tint = tcFg, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Mom Linked", color = GxSafe, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = tcLabel,
+                                color = tcFg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -935,7 +980,22 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        val vh = voipHealth
+                        val prodReady = vh?.let {
+                            it.reachable && it.agoraAppIdOnDevice && it.serverAppIdConfigured &&
+                                (it.serverCertificateConfigured || it.mode == "app_id_only_testing")
+                        } == true
+                        val (voipBadge, voipColor, voipSub) = when {
+                            vh == null -> Triple("CHECKING", GxTextLo, "Checking calling backend capability...")
+                            prodReady -> Triple("PROD READY", GxSafe, "Production Agora VoIP credentials active")
+                            vh.reachable && vh.devRelayAvailable -> Triple("DEV RELAY", GxWarning, "Dev audio relay available (no Agora credentials)")
+                            vh.reachable -> Triple("CONFIG REQ.", GxWarning, "Backend online — Agora credentials required")
+                            else -> Triple("OFFLINE", GxDanger, "Calling backend unreachable — offline mode")
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Surface(
                                 color = GxPrimary.copy(alpha = 0.08f),
                                 shape = GxShapeSm,
@@ -946,31 +1006,38 @@ fun HomeScreen(
                                 }
                             }
                             Spacer(Modifier.width(10.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     "Protected Voice Calling",
                                     color = GxTextHi,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "E2EE VoIP with live acoustic threat detector",
+                                    voipSub,
                                     color = GxTextLo,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
                         }
 
+                        Spacer(Modifier.width(8.dp))
                         Surface(
-                            color = GxSafeSoft,
+                            color = voipColor.copy(alpha = 0.14f),
                             shape = GxShapePill,
-                            border = BorderStroke(0.5.dp, GxSafe.copy(alpha = 0.3f))
+                            border = BorderStroke(0.5.dp, voipColor.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                "READY",
-                                color = GxSafe,
+                                voipBadge,
+                                color = voipColor,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -1144,12 +1211,29 @@ fun HomeScreen(
         }
 
         item {
+            val tcCard = trustedContact
+            val tcBadge = when {
+                tcCard == null -> "NOT SET"
+                tcCard.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.REVOKED -> "REVOKED"
+                tcCard.enabled && tcCard.consentStatus == com.guardian.app.protect.advanced.ConsentStatus.VERIFIED -> "VERIFIED"
+                else -> "PENDING"
+            }
+            val tcAccent = when (tcBadge) {
+                "VERIFIED" -> GxSafe
+                "REVOKED" -> GxDanger
+                "PENDING" -> GxWarning
+                else -> GxTextLo
+            }
             FeatureCardItem(
                 title = "Emergency Saved Contact & Family Alert",
-                subtitle = "Auto-dispatches SMS & instant Ably alert to saved trusted contact on fraud",
+                subtitle = if (tcCard != null) {
+                    "Saved: ${tcCard.name.ifBlank { tcCard.phone }} (${tcCard.consentStatus.name}). SMS uses native composer unless carrier provider configured."
+                } else {
+                    "Enroll a consenting trusted contact for redacted SMS alerts on high-risk fraud."
+                },
                 icon = Icons.Default.Person,
-                accentColor = GxSafe,
-                statusBadge = "ACTIVE",
+                accentColor = tcAccent,
+                statusBadge = tcBadge,
                 onClick = { showTrustedContactScreen = true }
             )
         }
