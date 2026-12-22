@@ -667,17 +667,20 @@ fun HomeScreen(
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     "SuSagi AI Assistant",
                                     color = GxTextHi,
                                     fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Text(
                                     "Conversational threat explainer & safety advisor",
                                     color = GxTextLo,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 2
                                 )
                             }
                         }
@@ -692,7 +695,9 @@ fun HomeScreen(
                                 color = GxSafe,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -1131,11 +1136,11 @@ fun HomeScreen(
 
         item {
             FeatureCardItem(
-                title = "Secure Two-Way VoIP Calling",
-                subtitle = "Lab experimental Agora room-code calling with live scam radar and interactive test simulation (Requires LAN/Token backend)",
+                title = "Development Voice Relay",
+                subtitle = "Two-party local PCM voice relay (non-Agora) with live Whisper STT & scam monitoring",
                 icon = Icons.Default.Phone,
-                accentColor = GxPrimary,
-                statusBadge = "EXPERIMENTAL",
+                accentColor = GxWarning,
+                statusBadge = "DEV RELAY",
                 onClick = onOpenVoipCall
             )
         }
@@ -1456,8 +1461,16 @@ private fun FeatureCardItem(
             Spacer(Modifier.width(14.dp))
 
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, color = GxTextHi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        title,
+                        color = GxTextHi,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                     Spacer(Modifier.width(8.dp))
                     Surface(
                         color = accentColor.copy(alpha = 0.12f),
@@ -1466,9 +1479,11 @@ private fun FeatureCardItem(
                         Text(
                             statusBadge,
                             color = accentColor,
-                            fontSize = 8.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
                 }

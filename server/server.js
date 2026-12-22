@@ -158,16 +158,24 @@ function createServerApp(options = {}) {
 
     const app = express();
 
-    app.use(cors({
-        origin(origin, callback) {
-            // Native mobile clients (OkHttp / Android) omit Origin; browser requests must match allowlist.
-            if (!origin || allowedOriginSet.has(origin)) {
-                return callback(null, true);
+    app.use(cors((req, callback) => {
+        const origin = req.headers.origin;
+        const host = String(req.headers.host || '').trim();
+        const isLoopbackHost = /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host);
+        const isSameOriginLoopback = Boolean(
+            origin && isLoopbackHost && (origin === `http://${host}` || origin === `https://${host}`)
+        );
+        // Native mobile clients (OkHttp / Android) omit Origin; browser requests must match allowlist
+        // or exact same-origin loopback (e.g., /companion served directly by this server).
+        const allowed = !origin || allowedOriginSet.has(origin) || isSameOriginLoopback;
+        return callback(
+            allowed ? null : new Error('CORS origin rejected'),
+            {
+                origin: allowed,
+                methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+                allowedHeaders: ['Content-Type', 'Authorization', 'x-calling-app-key', 'x-mock-uid', 'x-participant-uid']
             }
-            return callback(new Error('CORS origin rejected'));
-        },
-        methods: ['GET', 'POST', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', 'Authorization', 'x-calling-app-key', 'x-mock-uid', 'x-participant-uid']
+        );
     }));
     app.use(express.json({ limit: '256kb' }));
 

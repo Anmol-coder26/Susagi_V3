@@ -218,7 +218,8 @@ function createDevAudioRelay({ verifyAuthToken, verifyBearerToken, validateChann
         }
 
         const authHeader = String(req.headers.authorization || '');
-        const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+        const bearerFromHdr = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+        const bearer = bearerFromHdr || String(parsedUrl.searchParams.get('token') || '').trim();
         const authUser = verifyBearerToken(bearer, req);
         if (!authUser || !authUser.uid) {
             socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');

@@ -374,7 +374,73 @@ def build_app(
         print(f"[whisper_stt_server] ws close conn={conn_id} rx_bytes={total_rx_bytes} rx_frames={total_rx_frames}", flush=True)
         return ws
 
+    async def handle_transcribe_wav(request: web.Request) -> web.Response:
+        if not _check_bearer(request, expected_token):
+            return web.json_response({"error": "UNAUTHORIZED"}, status=401)
+        raw = await request.read()
+        if not raw or len(raw) > 5 * 1024 * 1024:
+            return web.json_response({"error": "INVALID_AUDIO_SIZE", "max_bytes": 5 * 1024 * 1024}, status=400)
+        language = (request.query.get("language") or "auto").strip().lower()
+        import io
+        import soundfile as sf
+        try:
+            audio, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=False)
+        except Exception as exc:
+            return web.json_response({"error": f"AUDIO_DECODE_FAILED:{type(exc).__name__}"}, status=400)
+        if audio.ndim == 2:
+            audio = np.mean(audio, axis=1)
+        if sr != 16000 and audio.size > 0:
+            # Simple linear resample to 16kHz for uploaded files with non-16kHz sample rates
+            target_len = int(round(audio.size * (16000.0 / float(sr))))
+            audio = np.interp(
+                np.linspace(0, audio.size - 1, target_len),
+                np.arange(audio.size),
+                audio,
+            ).astype(np.float32)
+        pcm_i16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+        loop = asyncio.get_running_loop()
+        async with infer_lock:
+            transcript, audio_sec, infer_ms = await loop.run_in_executor(
+                None,
+                _transcribe_sync,
+                model,
+                model_id,
+                pcm_i16,
+                language,
+                1,
+            )
+        req_id = f"WRH-{uuid.uuid4().hex[:10].upper()}"
+        await telemetry.record(
+            {
+                "request_id": req_id,
+                "connection_id": "HTTP_WAV",
+                "segment_id": req_id,
+                "is_final": True,
+                "reason": "http_transcribe_wav",
+                "language": language,
+                "audio_bytes": len(pcm_i16),
+                "audio_seconds": audio_sec,
+                "inference_ms": infer_ms,
+                "model_id": f"faster-whisper-{model_id}",
+                "transcript": transcript,
+            },
+            is_partial=False,
+        )
+        return web.json_response(
+            {
+                "requestId": req_id,
+                "transcript": transcript,
+                "language": language,
+                "audioSeconds": audio_sec,
+                "inferenceMs": infer_ms,
+                "model": f"faster-whisper-{model_id}",
+                "device": "cpu",
+                "computeType": compute_type,
+            }
+        )
+
     app.router.add_get("/v1/health", handle_health)
+    app.router.add_post("/v1/transcribe", handle_transcribe_wav)
     app.router.add_get("/ws/stt", handle_ws_stt)
     return app
 

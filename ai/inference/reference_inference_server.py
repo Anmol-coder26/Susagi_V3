@@ -308,6 +308,15 @@ def main() -> None:
         model.generation_config.top_p = None
         model.generation_config.top_k = None
     model.eval()
+    # Short warm-up so first judge request avoids CUDA kernel init penalty
+    if use_cuda:
+        try:
+            _w = tokenizer("hi", return_tensors="pt").to(device)
+            with torch.inference_mode():
+                model.generate(**_w, max_new_tokens=2, do_sample=False, use_cache=True, pad_token_id=tokenizer.eos_token_id)
+            torch.cuda.synchronize()
+        except Exception:
+            pass
     load_sec = round(time.time() - load_t0, 2)
 
     model_revision = args.model_revision or getattr(model.config, "_commit_hash", None) or ""
@@ -514,7 +523,7 @@ def main() -> None:
                     inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
                     prompt_len = int(inputs["input_ids"].shape[1])
                     stopper = StoppingCriteriaList([BalancedJsonStopper(prompt_len)])
-                    with torch.no_grad():
+                    with torch.inference_mode():
                         out_ids = model.generate(
                             **inputs,
                             max_new_tokens=effective_max_new_tokens,

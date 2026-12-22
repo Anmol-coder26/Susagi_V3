@@ -10,12 +10,17 @@
 param(
     [int]$BackendPort = 3001,
     [int]$AiPort = 8443,
+    [int]$WhisperPort = 8765,
     [ValidateSet("v33", "v34r2", "base", "none")]
     [string]$AiModel = "v33",
+    [ValidateSet("nf4", "fp16")]
+    [string]$AiQuantMode = "nf4",
     [string]$AvdName = "Pixel_7",
     [string]$ApkPath = "",
     [string]$ArtifactsRoot = "C:\Users\harsh\.gemini\antigravity\scratch\Susagi_V3\artifacts",
     [string]$PythonExe = "C:\Users\harsh\.venv_susagi_v3\Scripts\python.exe",
+    [string]$WhisperPythonExe = "C:\Users\harsh\.venv_susagi_whisper\Scripts\python.exe",
+    [switch]$SkipWhisper,
     [switch]$NoWindow,
     [switch]$SkipEmulator,
     [switch]$ForceInstall,
@@ -98,7 +103,8 @@ foreach ($entry in @(
     @{ k = "SESSION_TOKEN_SECRET"; n = 32; p = "" },
     @{ k = "TRUSTLEDGER_CHECKPOINT_SECRET"; n = 32; p = "" },
     @{ k = "CALLING_APP_KEY"; n = 12; p = "susagi-local-demo-" },
-    @{ k = "SUSAGI_LOCAL_REF_TOKEN"; n = 24; p = "" }
+    @{ k = "SUSAGI_LOCAL_REF_TOKEN"; n = 24; p = "" },
+    @{ k = "SUSAGI_LOCAL_STT_TOKEN"; n = 24; p = "" }
 )) {
     if (-not $cfg.Contains($entry.k) -or -not $cfg[$entry.k]) {
         $cfg[$entry.k] = $entry.p + (New-RandomHex $entry.n)
@@ -211,7 +217,7 @@ if ($AiModel -ne "none") {
                 "--model-id", "Qwen/Qwen2.5-1.5B-Instruct",
                 "--model-revision", "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
                 "--local-files-only",
-                "--quant-mode", "nf4",
+                "--quant-mode", $AiQuantMode,
                 "--host", "127.0.0.1",
                 "--port", "$AiPort",
                 "--bearer-token-env", "SUSAGI_EPHEMERAL_REF_TOKEN",
@@ -249,6 +255,59 @@ if ($AiModel -ne "none") {
     Write-Host "[Demo 4/8] Local Qwen AI skipped (-AiModel none)."
 }
 
+# 4b. Start isolated CPU INT8 Whisper STT server (faster-whisper-base, 0 bytes VRAM!)
+$whisperReadyInfo = $null
+$whisperReadyFile = Join-Path $AiRtDir "whisper_ready.json"
+$whisperLog = Join-Path $AiRtDir "whisper_stdout.log"
+$whisperErr = Join-Path $AiRtDir "whisper_stderr.log"
+$whisperTel = Join-Path $AiRtDir "whisper_telemetry.json"
+if (-not $SkipWhisper -and (Test-Path $WhisperPythonExe)) {
+    $wExists = $false
+    if (Test-Path $whisperReadyFile) {
+        try {
+            $wr = Get-Content $whisperReadyFile -Raw | ConvertFrom-Json
+            if ($wr.port -eq $WhisperPort) {
+                $wResp = Invoke-WebRequest -Uri "http://127.0.0.1:$WhisperPort/v1/health" -Headers @{ Authorization = "Bearer $($cfg['SUSAGI_LOCAL_STT_TOKEN'])" } -TimeoutSec 2 -ErrorAction Stop
+                if ($wResp.StatusCode -eq 200) { $whisperReadyInfo = $wr; $wExists = $true }
+            }
+        } catch { }
+    }
+    if (-not $wExists) {
+        Remove-Item $whisperReadyFile -Force -ErrorAction SilentlyContinue
+        $env:SUSAGI_EPHEMERAL_STT_TOKEN = $cfg["SUSAGI_LOCAL_STT_TOKEN"]
+        $wSrv = Join-Path $RepoRoot "ai\inference\whisper_stt_server.py"
+        $wArgs = @(
+            $wSrv,
+            "--model-size", "base",
+            "--compute-type", "int8",
+            "--cpu-threads", "4",
+            "--host", "127.0.0.1",
+            "--port", "$WhisperPort",
+            "--bearer-token-env", "SUSAGI_EPHEMERAL_STT_TOKEN",
+            "--telemetry-out", $whisperTel,
+            "--ready-file", $whisperReadyFile
+        )
+        Write-Host "[Demo 4b/8] Starting CPU INT8 Whisper STT server (base) on 127.0.0.1:$WhisperPort..."
+        $wProc = Start-Process -FilePath $WhisperPythonExe -ArgumentList $wArgs -WorkingDirectory $RepoRoot `
+            -RedirectStandardOutput $whisperLog -RedirectStandardError $whisperErr -WindowStyle Hidden -PassThru
+        $pids | Add-Member -NotePropertyName whisperPid -NotePropertyValue $wProc.Id -Force
+        for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-Path $whisperReadyFile) {
+                $whisperReadyInfo = Get-Content $whisperReadyFile -Raw | ConvertFrom-Json
+                break
+            }
+            if ($wProc.HasExited) {
+                Write-Host "[Demo 4b/8] WARN: Whisper STT exited early (code $($wProc.ExitCode)). See $whisperErr"
+                break
+            }
+        }
+    }
+    if ($whisperReadyInfo) {
+        Write-Host "[Demo 4b/8] Whisper STT READY (CPU INT8): model=$($whisperReadyInfo.model_id) port=$WhisperPort"
+    }
+}
+
 ($pids | ConvertTo-Json) | Set-Content -Path $PidFile -Encoding UTF8
 
 if ($SkipEmulator) {
@@ -282,7 +341,10 @@ Write-Host "[Demo 5/8] Emulator connected: $($devLine.Line.Trim())"
 if ($aiReadyInfo) {
     & $AdbExe reverse "tcp:$AiPort" "tcp:$AiPort" | Out-Null
 }
-$RInfo = if ($aiReadyInfo) { "+ AI tcp:$AiPort" } else { "" }
+if ($whisperReadyInfo) {
+    & $AdbExe reverse "tcp:$WhisperPort" "tcp:$WhisperPort" | Out-Null
+}
+$RInfo = ($(if ($aiReadyInfo) { "+ AI tcp:$AiPort " } else { "" }) + $(if ($whisperReadyInfo) { "+ Whisper tcp:$WhisperPort" } else { "" })).Trim()
 Write-Host "[Demo 6/8] adb reverse active: backend tcp:$BackendPort $RInfo"
 
 # 7. Install APK if missing or forced
@@ -327,6 +389,21 @@ if ($aiReadyInfo -and (Test-Path $certPath)) {
     & $AdbExe shell "run-as com.susagi.guardian2 cp /data/local/tmp/susagi_ai_cfg.json files/local_research_ai_config.json && rm -f /data/local/tmp/susagi_ai_cfg.json" 2>$null
     $ErrorActionPreference = $prevEap
     Remove-Item $tmpStage -Force -ErrorAction SilentlyContinue
+}
+if ($whisperReadyInfo) {
+    $wObj = [ordered]@{
+        baseUrl = "http://127.0.0.1:$WhisperPort"
+        bearerToken = [string]$cfg["SUSAGI_LOCAL_STT_TOKEN"]
+        modelId = [string]$whisperReadyInfo.model_id
+    }
+    $tmpW = Join-Path $AiRtDir "staged_whisper.json"
+    [System.IO.File]::WriteAllText($tmpW, ($wObj | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $AdbExe push $tmpW "/data/local/tmp/susagi_whisper_cfg.json" 2>$null | Out-Null
+    & $AdbExe shell "run-as com.susagi.guardian2 cp /data/local/tmp/susagi_whisper_cfg.json files/local_whisper_config.json && rm -f /data/local/tmp/susagi_whisper_cfg.json" 2>$null
+    $ErrorActionPreference = $prevEap
+    Remove-Item $tmpW -Force -ErrorAction SilentlyContinue
 }
 
 # Launch SuSagi and verify process alive (retry up to 20s on cold-booting emulators)

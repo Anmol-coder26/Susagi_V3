@@ -5,129 +5,330 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>SuSagi Trusted-Contact Companion &amp; Dev Voice Relay</title>
 <style>
-  body { font-family: system-ui, sans-serif; background:#0f172a; color:#f1f5f9; margin:0; padding:24px; }
-  .card { background:#1e293b; border:1px solid #334155; border-radius:12px; padding:16px; margin-bottom:16px; max-width:760px; }
-  h1 { font-size:20px; margin:0 0 6px; }
-  .warn { background:#78350f; color:#fef3c7; padding:6px 10px; border-radius:6px; font-size:12px; display:inline-block; margin-bottom:12px; }
-  input, button { padding:8px 12px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#f8fafc; margin:4px 4px 4px 0; }
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; background:#0b1120; color:#f1f5f9; margin:0; padding:18px; }
+  .wrap { max-width:740px; margin:0 auto; }
+  .header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  h1 { font-size:19px; margin:0; }
+  .badge { font-size:11px; font-weight:700; padding:4px 10px; border-radius:999px; background:#334155; color:#cbd5e1; }
+  .badge.ok { background:#065f46; color:#a7f3d0; }
+  .badge.err { background:#7f1d1d; color:#fecaca; }
+  .warn { background:#451a03; border:1px solid #b45309; color:#fde68a; padding:8px 12px; border-radius:8px; font-size:11.5px; margin-bottom:14px; }
+  .card { background:#111827; border:1px solid #1f2937; border-radius:12px; padding:16px; margin-bottom:14px; }
+  h3 { font-size:13px; text-transform:uppercase; letter-spacing:0.6px; color:#93c5fd; margin:0 0 10px; }
+  input, button { padding:9px 12px; border-radius:8px; border:1px solid #374151; background:#0b1120; color:#f8fafc; margin:4px 6px 4px 0; font-size:13px; }
   button { background:#2563eb; border:none; cursor:pointer; font-weight:600; }
   button.ok { background:#059669; }
-  .alert { border-left:4px solid #ef4444; background:#0f172a; padding:10px; border-radius:6px; margin-top:8px; }
-  pre { font-size:11px; color:#94a3b8; white-space:pre-wrap; }
+  button.warnbtn { background:#b45309; }
+  button.ghost { background:#1f2937; border:1px solid #374151; }
+  .alert { border-left:4px solid #ef4444; background:#0f172a; border-radius:8px; padding:12px; margin-top:10px; border-top:1px solid #1e293b; border-right:1px solid #1e293b; border-bottom:1px solid #1e293b; }
+  .alert.low { border-left-color:#10b981; }
+  .alert.medium { border-left-color:#f59e0b; }
+  .alert.acked { border-left-color:#10b981; opacity:0.9; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .meta { font-size:11.5px; color:#94a3b8; margin-top:6px; line-height:1.45; }
+  .action { background:#1e293b; color:#e2e8f0; padding:8px 10px; border-radius:6px; font-size:12px; margin:8px 0; }
+  pre { font-size:11px; color:#94a3b8; white-space:pre-wrap; background:#020617; padding:8px; border-radius:6px; margin-top:8px; }
 </style>
 </head>
 <body>
-  <h1>SuSagi Guardian — Local Companion Client</h1>
-  <div class="warn">DEVELOPMENT ONLY · Trusted-contact alerts are LOCAL_COMPANION_ALERT_NOT_CARRIER_SMS · Voice uses Development Voice Relay (NOT production Agora)</div>
-
-  <div class="card">
-    <h3>1. Authenticate Local Session</h3>
-    <input id="appKey" type="password" placeholder="Calling App Key (from server/.env.demo.local)" size="36" />
-    <input id="pid" type="text" value="trusted-contact-demo" placeholder="Participant ID" />
-    <button onclick="signIn()">Sign In</button>
-    <div id="authStatus" style="font-size:12px;color:#94a3b8;margin-top:6px;">Not authenticated</div>
+<div class="wrap">
+  <div class="header">
+    <h1>SuSagi Trusted-Contact Companion</h1>
+    <span id="connBadge" class="badge">OFFLINE / UNPAIRED</span>
+  </div>
+  <div class="warn">
+    DEVELOPMENT ONLY · Scoped pairing code (no admin key needed) · Alerts: <b>LOCAL_COMPANION_ALERT_NOT_CARRIER_SMS</b> · Voice: <b>Development Voice Relay (non-Agora)</b> · Zero raw transcripts, OTPs, or URLs.
   </div>
 
   <div class="card">
-    <h3>2. Trusted-Contact Alerts (Explicit Consent · Minimized Payload)</h3>
-    <input id="contactLabel" type="text" value="Priya (Synthetic Demo Contact)" />
-    <button onclick="enroll()">Enroll Synthetic Contact</button>
-    <button onclick="pollAlerts()">Poll &amp; Receive Alerts</button>
-    <div id="alerts"></div>
+    <h3>1. Pair as Trusted Contact (No Admin Key)</h3>
+    <div style="font-size:12px;color:#94a3b8;margin-bottom:8px;">
+      On SuSagi Android → <b>TrustLedger → Trusted Contact Companion</b> → tap <b>Enroll &amp; Show Pairing Code</b>, then enter that one-time code below.
+    </div>
+    <input id="pairingCode" type="text" placeholder="SG-XXXX-XXXX" size="18" style="text-transform:uppercase;letter-spacing:1px;" />
+    <input id="clientLabel" type="text" value="browser-companion-01" size="22" />
+    <button onclick="pairCompanion()">Pair Device</button>
+    <button class="ghost" onclick="unpair()">Reset Pairing</button>
+    <div id="pairStatus" class="meta">Not paired.</div>
   </div>
 
   <div class="card">
-    <h3>3. Development Voice Relay Peer (Non-Agora)</h3>
-    <input id="roomCode" type="text" value="gx_demo01" placeholder="Channel (gx_...)" />
-    <button onclick="joinRelay()">Join Relay WebSocket</button>
-    <button onclick="sendTestPcm()">Send 200ms Test Tone</button>
+    <div class="row">
+      <h3 style="margin:0;">2. Incoming Security Alerts</h3>
+      <div>
+        <button class="ghost" onclick="pollAlerts()">Refresh Now</button>
+      </div>
+    </div>
+    <div id="alerts" class="meta" style="margin-top:8px;">Waiting for pairing…</div>
+  </div>
+
+  <div class="card">
+    <h3>3. Development Voice Relay Peer (Optional · Non-Agora)</h3>
+    <div style="font-size:12px;color:#94a3b8;margin-bottom:6px;">
+      Two-party local PCM relay (`16kHz 16-bit LE mono`) using a separate dev calling key. Audio is relayed strictly for authorized lab verification.
+    </div>
+    <input id="relayKey" type="password" placeholder="Calling App Key (optional for voice relay)" size="30" />
+    <input id="roomCode" type="text" value="gx_demo01" size="14" />
+    <button onclick="joinRelay()">Join Relay Call</button>
+    <button class="warnbtn" onclick="sendDemoSpeechWav()">Send Test Tone</button>
+    <button class="ghost" onclick="toggleMic()" id="micBtn">Start Live Mic</button>
+    <button class="ghost" onclick="leaveRelay()">End</button>
     <pre id="relayLog">Idle.</pre>
   </div>
+</div>
 
 <script>
-let token = '';
+const STORAGE_KEY = 'susagi_companion_session_v2';
+let session = null;
+let pollTimer = null;
+const confirmedPresented = new Set();
 let ws = null;
-const clientId = 'browser-companion-' + Math.random().toString(16).slice(2, 8);
+let relayToken = '';
+let audioCtx = null;
+let micStream = null;
+let micNode = null;
+let txBytes = 0;
+let rxBytes = 0;
 
-async function api(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return { status: res.status, json: await res.json() };
+function loadSession() {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    if (raw) session = JSON.parse(raw);
+  } catch (_e) {}
+  updateHeader();
+  if (session && session.recipientToken) startPolling();
 }
 
-async function signIn() {
-  const key = document.getElementById('appKey').value.trim();
-  const pid = document.getElementById('pid').value.trim();
-  const res = await fetch('/auth/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-calling-app-key': key },
-    body: JSON.stringify({ participantId: pid, deviceId: clientId }),
-  });
-  const data = await res.json();
-  if (res.ok && data.sessionToken) {
-    token = data.sessionToken;
-    document.getElementById('authStatus').textContent = 'Signed in as ' + data.participantId + ' (' + clientId + ')';
+function saveSession(s) {
+  session = s;
+  try {
+    if (s) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    else sessionStorage.removeItem(STORAGE_KEY);
+  } catch (_e) {}
+  updateHeader();
+}
+
+function updateHeader(onlineOk, preserveStatus = false) {
+  const badge = document.getElementById('connBadge');
+  const st = document.getElementById('pairStatus');
+  if (!session || !session.recipientToken) {
+    badge.textContent = onlineOk === false ? 'PAIRING ERROR' : 'UNPAIRED';
+    badge.className = onlineOk === false ? 'badge err' : 'badge';
+    if (!preserveStatus) st.textContent = 'Not paired.';
+    return;
+  }
+  st.textContent = `Paired as "${session.contactLabel}" (client=${session.clientId}, scope=${session.scope}, expires=${new Date(session.expiresAtMs).toLocaleTimeString()})`;
+  if (onlineOk === false) {
+    badge.textContent = 'OFFLINE / RETRYING';
+    badge.className = 'badge err';
   } else {
-    document.getElementById('authStatus').textContent = 'Auth failed: HTTP ' + res.status;
+    badge.textContent = 'PAIRED · ONLINE';
+    badge.className = 'badge ok';
   }
 }
 
-async function enroll() {
-  const label = document.getElementById('contactLabel').value.trim();
-  const r = await api('POST', '/api/dev/companion/enroll', { contactLabel: label, synthetic: true, explicitConsent: true });
-  document.getElementById('alerts').innerHTML = '<pre>' + JSON.stringify(r.json, null, 2) + '</pre>';
+async function pairCompanion() {
+  const code = document.getElementById('pairingCode').value.trim().toUpperCase();
+  const clientId = document.getElementById('clientLabel').value.trim() || 'browser-companion-01';
+  if (!code) { document.getElementById('pairStatus').textContent = 'Enter pairing code.'; return; }
+  const res = await fetch('/api/dev/companion/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairingCode: code, clientId }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById('pairStatus').textContent = 'Pairing failed: ' + (data.error || ('HTTP ' + res.status));
+    updateHeader(false, true);
+    return;
+  }
+  saveSession(data);
+  confirmedPresented.clear();
+  startPolling();
+  await pollAlerts();
+}
+
+function unpair() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  confirmedPresented.clear();
+  saveSession(null);
+  document.getElementById('alerts').textContent = 'Waiting for pairing…';
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(pollAlerts, 2000);
+}
+
+async function confirmPresentedAfterRender(alertId) {
+  if (!session || confirmedPresented.has(alertId)) return;
+  confirmedPresented.add(alertId);
+  try {
+    await fetch('/api/dev/companion/recipient/alerts/' + encodeURIComponent(alertId) + '/received', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + session.recipientToken,
+      },
+      body: JSON.stringify({ presentedToUser: true }),
+    });
+  } catch (_e) {
+    confirmedPresented.delete(alertId);
+  }
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 async function pollAlerts() {
-  const r = await api('GET', '/api/dev/companion/alerts?markReceived=true&clientId=' + encodeURIComponent(clientId));
-  const box = document.getElementById('alerts');
-  box.innerHTML = '';
-  for (const a of (r.json.alerts || [])) {
-    const div = document.createElement('div');
-    div.className = 'alert';
-    div.innerHTML = '<strong>' + a.riskBand + ' · ' + a.status + '</strong><br/>' + a.message +
-      '<br/><small>Ref: ' + a.incidentId + ' | Provider: ' + a.provider + '</small><br/>' +
-      (a.status !== 'RECIPIENT_ACKNOWLEDGED' ? '<button class="ok" onclick="ackAlert(\'' + a.alertId + '\')">Acknowledge Alert</button>' : '<em>Acknowledged at ' + new Date(a.acknowledgedAtMs).toLocaleTimeString() + '</em>');
-    box.appendChild(div);
+  if (!session || !session.recipientToken) return;
+  try {
+    const res = await fetch('/api/dev/companion/recipient/alerts', {
+      headers: { 'Authorization': 'Bearer ' + session.recipientToken },
+    });
+    if (res.status === 401 || res.status === 403) {
+      const err = await res.json().catch(() => ({}));
+      document.getElementById('pairStatus').textContent = 'Session ended: ' + (err.error || res.status);
+      updateHeader(false);
+      return;
+    }
+    const data = await res.json();
+    updateHeader(true);
+    const box = document.getElementById('alerts');
+    const alerts = data.alerts || [];
+    if (!alerts.length) {
+      box.innerHTML = '<div class="meta">Connected and listening. No alerts dispatched yet.</div>';
+      return;
+    }
+    box.innerHTML = '';
+    for (const a of alerts) {
+      const div = document.createElement('div');
+      const rb = String(a.riskBand || 'HIGH').toLowerCase();
+      div.className = 'alert ' + (a.status === 'RECIPIENT_ACKNOWLEDGED' ? 'acked' : rb);
+      const tStr = new Date(a.createdAtMs || Date.now()).toLocaleString();
+      const states = (a.timeline || []).map(x => x.state).join(' → ');
+      div.innerHTML =
+        `<div class="row"><strong>${esc(a.riskBand)} · ${esc(a.threatCategory)}</strong><span class="badge ${a.status==='RECIPIENT_ACKNOWLEDGED'?'ok':''}">${esc(a.status)}</span></div>` +
+        `<div class="meta">Incident Ref: <code>${esc(a.incidentId)}</code> · Alert: <code>${esc(a.alertId)}</code> · Time: ${esc(tStr)}</div>` +
+        `<div class="action"><b>Recommended Action:</b> ${esc(a.recommendedAction)}</div>` +
+        `<div class="meta">Delivery States: ${esc(states)}<br/>Channel: ${esc(a.provider)} (NOT carrier SMS)</div>` +
+        `<div style="margin-top:8px;">` +
+        (a.status !== 'RECIPIENT_ACKNOWLEDGED'
+          ? `<button class="ok" onclick="ackAlert('${esc(a.alertId)}')">Acknowledge Alert</button>`
+          : `<span style="color:#6ee7b7;font-size:12px;font-weight:600;">Acknowledged at ${esc(new Date(a.acknowledgedAtMs).toLocaleTimeString())}</span>`) +
+        `</div>`;
+      box.appendChild(div);
+      if (a.status === 'BACKEND_ACCEPTED' || !a.receivedAtMs) {
+        // Explicit recipient receipt ONLY after DOM insertion & browser paint frame!
+        requestAnimationFrame(() => confirmPresentedAfterRender(a.alertId));
+      }
+    }
+  } catch (_e) {
+    updateHeader(false);
   }
 }
 
-async function ackAlert(id) {
-  await api('POST', '/api/dev/companion/alerts/' + id + '/ack', { clientId });
-  await pollAlerts();
+async function ackAlert(alertId) {
+  if (!session) return;
+  const res = await fetch('/api/dev/companion/recipient/alerts/' + encodeURIComponent(alertId) + '/ack', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + session.recipientToken,
+    },
+    body: JSON.stringify({ acknowledgedByUser: true }),
+  });
+  if (res.ok) await pollAlerts();
 }
 
 function logRelay(msg) {
   const el = document.getElementById('relayLog');
-  el.textContent = (el.textContent + '\n' + new Date().toLocaleTimeString() + ' ' + msg).trim().split('\n').slice(-12).join('\n');
+  el.textContent = (el.textContent + '\n' + new Date().toLocaleTimeString() + ' ' + msg).trim().split('\n').slice(-10).join('\n');
 }
 
-function joinRelay() {
+async function joinRelay() {
+  const key = document.getElementById('relayKey').value.trim();
   const ch = document.getElementById('roomCode').value.trim();
+  const pid = (session && session.clientId) || 'browser-caller-01';
+  if (key) {
+    const r = await fetch('/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-calling-app-key': key },
+      body: JSON.stringify({ participantId: pid, deviceId: pid }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.sessionToken) return logRelay('Auth failed: HTTP ' + r.status);
+    relayToken = d.sessionToken;
+  }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/dev/relay/ws?channel=${encodeURIComponent(ch)}&token=${encodeURIComponent(token)}`);
+  // Note: browser WebSocket uses custom subprotocol/header or query note; DevRelay supports query? We pass Authorization via fetch-upgraded Node peer in test OR dev relay token query.
+  ws = new WebSocket(`${proto}//${location.host}/ws/dev-call-audio?channel=${encodeURIComponent(ch)}&token=${encodeURIComponent(relayToken)}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => logRelay('Connected to Development Voice Relay: ' + ch);
+  ws.onopen = () => { txBytes = 0; rxBytes = 0; logRelay('Connected Development Voice Relay: ' + ch); };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') logRelay('CTRL: ' + ev.data);
-    else logRelay('RX PCM bytes=' + ev.data.byteLength);
+    else { rxBytes += ev.data.byteLength; logRelay('RX PCM total=' + rxBytes + 'B'); playPcm16(ev.data); }
   };
-  ws.onclose = () => logRelay('Disconnected.');
+  ws.onclose = () => logRelay('Disconnected (TX=' + txBytes + 'B, RX=' + rxBytes + 'B)');
 }
 
-function sendTestPcm() {
+function playPcm16(buf) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    const i16 = new Int16Array(buf);
+    const ab = audioCtx.createBuffer(1, i16.length, 16000);
+    const ch = ab.getChannelData(0);
+    for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768.0;
+    const src = audioCtx.createBufferSource();
+    src.buffer = ab; src.connect(audioCtx.destination); src.start();
+  } catch (_e) {}
+}
+
+function sendDemoSpeechWav() {
   if (!ws || ws.readyState !== 1) return logRelay('Not connected.');
-  const samples = new Int16Array(3200); // 200ms @ 16kHz
+  const samples = new Int16Array(6400); // 400ms @ 16kHz
   for (let i = 0; i < samples.length; i++) samples[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 6000);
   ws.send(samples.buffer);
-  logRelay('TX PCM bytes=' + samples.byteLength);
+  txBytes += samples.byteLength;
+  logRelay('TX PCM 400ms tone (total=' + txBytes + 'B)');
 }
+
+async function toggleMic() {
+  if (micStream) {
+    micStream.getTracks().forEach(t => t.stop());
+    if (micNode) micNode.disconnect();
+    micStream = null; micNode = null;
+    document.getElementById('micBtn').textContent = 'Start Live Mic';
+    return logRelay('Mic stopped.');
+  }
+  if (!ws || ws.readyState !== 1) return logRelay('Join relay first.');
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000, channelCount: 1 } });
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    const src = audioCtx.createMediaStreamSource(micStream);
+    micNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    micNode.onaudioprocess = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const inp = e.inputBuffer.getChannelData(0);
+      const out = new Int16Array(inp.length);
+      for (let i = 0; i < inp.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(inp[i] * 32767)));
+      ws.send(out.buffer);
+      txBytes += out.byteLength;
+    };
+    src.connect(micNode); micNode.connect(audioCtx.destination);
+    document.getElementById('micBtn').textContent = 'Stop Live Mic';
+    logRelay('Live mic streaming PCM16 @16kHz.');
+  } catch (e) { logRelay('Mic unavailable: ' + e.message); }
+}
+
+function leaveRelay() {
+  if (micStream) toggleMic();
+  if (ws) { ws.close(); ws = null; }
+}
+
+loadSession();
 </script>
 </body>
 </html>

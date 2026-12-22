@@ -1,6 +1,8 @@
 package com.susagi.trustledger
 
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -89,6 +92,7 @@ import com.susagi.intelligence.CanonicalInputType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -166,6 +170,82 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     var backendUrlInput by remember { mutableStateOf(VoipCallViewModel.resolveBackendUrl(context)) }
     var callingKeyInput by remember { mutableStateOf(VoipCallViewModel.resolveCallingAppKey(context)) }
 
+    // Directive 023 Phase 2: Trusted-Contact Companion (scoped pairing code, zero admin key in browser)
+    var companionEnrollment by remember { mutableStateOf<CompanionEnrollmentInfo?>(null) }
+    var companionAlert by remember { mutableStateOf<CompanionAlertInfo?>(null) }
+    var companionBusy by remember { mutableStateOf(false) }
+    var companionNote by remember { mutableStateOf("LOCAL_COMPANION_ALERT_NOT_CARRIER_SMS") }
+    var pendingAlertDialogTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+
+    // Directive 023 Phase 4: Analyze Voice (actual WAV bytes -> faster-whisper CPU INT8 -> Guardian -> Qwen -> TrustLedger)
+    var whisperModelLabel by remember { mutableStateOf<String?>(null) }
+    var voiceBusy by remember { mutableStateOf(false) }
+    var voiceSourceLabel by remember { mutableStateOf<String?>(null) }
+    var voiceTranscriptPreview by remember { mutableStateOf<String?>(null) }
+    var voiceMetricsText by remember { mutableStateOf<String?>(null) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
+    var activeVoiceJob by remember { mutableStateOf<Job?>(null) }
+
+    // Directive 023 Phase 7: Real Interactive On-Device Integrity Benchmark
+    var benchCount by remember { mutableIntStateOf(100) }
+    var benchBusy by remember { mutableStateOf(false) }
+    var benchResult by remember { mutableStateOf<InteractiveBenchmarkResult?>(null) }
+
+    suspend fun getSenderBearer(): String? = withContext(Dispatchers.IO) {
+        val base = VoipCallViewModel.resolveBackendUrl(context)
+        val pid = VoipCallViewModel.resolveOrCreateParticipantId(context)
+        VoipCallViewModel.resolveAuthBearerForActivity(context, pid, forceRefresh = false, backendBaseOverride = base)
+    }
+
+    fun transcribeAndPopulateVoice(wavBytes: ByteArray, sourceTag: String, language: String = "auto") {
+        activeVoiceJob?.cancel()
+        activeVoiceJob = scope.launch {
+            voiceBusy = true
+            voiceError = null
+            voiceSourceLabel = sourceTag
+            voiceTranscriptPreview = null
+            voiceMetricsText = null
+            try {
+                val cfg = DevCompanionAndVoiceClient.loadWhisperConfig(context)
+                if (cfg == null) {
+                    voiceError = "Whisper STT server not staged. Run START_SUSAGI_DEMO.ps1 (port 8765)."
+                    return@launch
+                }
+                val (wUrl, wTok) = cfg
+                val t0 = System.currentTimeMillis()
+                val res = DevCompanionAndVoiceClient.transcribeWavBytes(wUrl, wTok, wavBytes, language)
+                val roundTripMs = System.currentTimeMillis() - t0
+                if (!res.ok || res.transcript.isBlank()) {
+                    voiceError = "Transcription failed: ${res.error ?: "EMPTY_TRANSCRIPT"}"
+                    return@launch
+                }
+                whisperModelLabel = res.modelId
+                voiceTranscriptPreview = res.transcript
+                voiceMetricsText = "Audio: ${"%.2f".format(res.audioSeconds)}s · Whisper CPU: ${res.inferenceMs.toInt()} ms (RT: $roundTripMs ms) · Model: ${res.modelId}"
+                scanInput = res.transcript
+                scanError = null
+            } finally {
+                voiceBusy = false
+                activeVoiceJob = null
+            }
+        }
+    }
+
+    val wavPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (bytes == null || bytes.isEmpty()) {
+                        voiceError = "Could not read selected audio file."
+                    } else {
+                        transcribeAndPopulateVoice(bytes, "Uploaded recording (WAV)")
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun probeBackend() = withContext(Dispatchers.IO) {
         val base = VoipCallViewModel.resolveBackendUrl(context)
         val ok = runCatching {
@@ -208,11 +288,50 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
         }
     }
 
+    LaunchedEffect(companionAlert?.alertId, companionAlert?.status) {
+        val active = companionAlert ?: return@LaunchedEffect
+        if (active.alertId.isBlank() || active.status == "RECIPIENT_ACKNOWLEDGED" || active.status == "DELIVERY_FAILED") return@LaunchedEffect
+        while (true) {
+            delay(2500L)
+            val tok = getSenderBearer() ?: break
+            val base = VoipCallViewModel.resolveBackendUrl(context)
+            val updated = DevCompanionAndVoiceClient.pollAlertStatus(context, base, tok, active.alertId, active.status)
+            if (updated != null) {
+                companionAlert = updated
+                if (updated.status == "RECIPIENT_ACKNOWLEDGED") {
+                    reloadAll(preferIncidentId = updated.incidentId)
+                    break
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         TrustLedgerConfig.isEnabled(context)
         stagedAiCfg = SgiGuardianRuntime.readStagedLocalResearchAiConfig(context)
         reloadAll()
         probeBackend()
+        // Restore companion enrollment + active alert status across force-stop
+        scope.launch(Dispatchers.IO) {
+            val base = VoipCallViewModel.resolveBackendUrl(context)
+            val tok = getSenderBearer()
+            if (tok != null) {
+                val enr = DevCompanionAndVoiceClient.fetchEnrollmentStatus(base, tok)
+                withContext(Dispatchers.Main) { companionEnrollment = enr }
+                val saved = DevCompanionAndVoiceClient.loadLastAlertSnapshot(context)
+                if (saved != null) {
+                    val pol = DevCompanionAndVoiceClient.pollAlertStatus(context, base, tok, saved.first, saved.third)
+                    withContext(Dispatchers.Main) {
+                        companionAlert = pol ?: CompanionAlertInfo(saved.first, saved.second, "HIGH", "Recorded alert", saved.third)
+                    }
+                }
+            }
+            val wCfg = DevCompanionAndVoiceClient.loadWhisperConfig(context)
+            if (wCfg != null) {
+                val model = DevCompanionAndVoiceClient.checkWhisperHealth(wCfg.first, wCfg.second)
+                withContext(Dispatchers.Main) { whisperModelLabel = model }
+            }
+        }
         if (stagedAiCfg != null) {
             if (SgiGuardianRuntime.hasPersistedResearchConsent(context)) {
                 aiBusy = true
@@ -387,6 +506,169 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                         label = { Text("Tamper Sandbox & Benchmarks", fontSize = 10.sp) }
                                     )
                                 }
+                            }
+                        }
+                    }
+                    // Directive 023 Phase 4: Analyze Voice (actual WAV bytes -> faster-whisper CPU INT8 -> scan input)
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = GxSurface),
+                            border = BorderStroke(1.dp, if (whisperModelLabel != null) GxSafe.copy(alpha = 0.5f) else GxBorder),
+                            shape = GxShapeMd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("ANALYZE VOICE (WHISPER CPU INT8)", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                                    Text(
+                                        whisperModelLabel ?: "Whisper offline",
+                                        color = if (whisperModelLabel != null) GxSafe else GxWarning,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Text(
+                                    "Sends genuine 16kHz audio WAV bytes to local Whisper CPU INT8 (zero hardcoded transcripts). Recognized speech populates the investigation box above.",
+                                    color = GxTextMid,
+                                    fontSize = 10.5.sp
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    OutlinedButton(
+                                        onClick = { wavPickerLauncher.launch(arrayOf("audio/*")) },
+                                        enabled = !voiceBusy,
+                                        shape = GxShapeSm
+                                    ) { Text("Import WAV", fontSize = 10.sp) }
+                                    listOf(
+                                        "Voice: Bank OTP" to "B_bank_otp_impersonation.wav",
+                                        "Voice: Refund Lure" to "D_refund_payment_lure.wav",
+                                        "Voice: Hinglish" to "C_hinglish_impersonation.wav",
+                                        "Voice: Casual" to "A_casual_harmless.wav",
+                                        "Voice: Awareness" to "E_security_awareness.wav",
+                                        "Voice: Greeting" to "F_ambiguous_greeting.wav"
+                                    ).forEach { (label, assetName) ->
+                                        FilterChip(
+                                            selected = false,
+                                            enabled = !voiceBusy,
+                                            onClick = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    val bytes = runCatching { context.assets.open("voice_demos/$assetName").use { it.readBytes() } }.getOrNull()
+                                                    withContext(Dispatchers.Main) {
+                                                        if (bytes == null) voiceError = "Asset missing: $assetName"
+                                                        else transcribeAndPopulateVoice(bytes, "Synthetic demonstration audio (WAV): $assetName")
+                                                    }
+                                                }
+                                            },
+                                            label = { Text(label, fontSize = 10.sp) }
+                                        )
+                                    }
+                                }
+                                if (voiceBusy) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LinearProgressIndicator(modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { activeVoiceJob?.cancel(); voiceBusy = false }) {
+                                            Text("Cancel", color = GxDanger, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                                voiceSourceLabel?.let { Text("Source: $it", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                                voiceMetricsText?.let { Text(it, color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
+                                voiceTranscriptPreview?.let {
+                                    Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Transcript: \"$it\"", color = GxTextHi, fontSize = 11.sp, modifier = Modifier.padding(8.dp))
+                                    }
+                                }
+                                voiceError?.let { Text(it, color = GxDanger, fontSize = 10.sp) }
+                            }
+                        }
+                    }
+                    // Directive 023 Phase 2: Trusted-Contact Companion Pairing Card
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = GxSurface),
+                            border = BorderStroke(1.dp, if (companionEnrollment?.paired == true) GxSafe.copy(alpha = 0.5f) else GxBorder),
+                            shape = GxShapeMd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("TRUSTED CONTACT COMPANION", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                                    Text(
+                                        when {
+                                            companionEnrollment?.paired == true -> "PAIRED"
+                                            companionEnrollment?.status == "ENROLLED_ACTIVE" -> "ENROLLED"
+                                            else -> "NOT ENROLLED"
+                                        },
+                                        color = if (companionEnrollment?.paired == true) GxSafe else GxWarning,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Text(
+                                    "Local companion alert channel (NOT carrier SMS). Recipient pairs using a one-time scoped code — zero admin key shared.",
+                                    color = GxTextMid,
+                                    fontSize = 10.5.sp
+                                )
+                                companionEnrollment?.let { enr ->
+                                    if (enr.status == "ENROLLED_ACTIVE") {
+                                        Text("Contact: ${enr.contactLabel}" + (enr.pairedClientId?.let { " · Paired: $it" } ?: ""), color = GxTextHi, fontSize = 10.5.sp)
+                                    }
+                                    enr.pairingCode?.let { code ->
+                                        Surface(color = GxPrimarySoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Pairing Code: $code  (enter at /companion)", color = GxPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(8.dp))
+                                        }
+                                    }
+                                }
+                                companionAlert?.let { al ->
+                                    Surface(color = if (al.status == "RECIPIENT_ACKNOWLEDGED") GxSafeSoft else GxWarningSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                "Latest Alert (${al.incidentId}): ${al.status}",
+                                                color = if (al.status == "RECIPIENT_ACKNOWLEDGED") GxSafe else GxWarning,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (al.timeline.isNotEmpty()) {
+                                                Text(al.timeline.joinToString(" → "), color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                            }
+                                        }
+                                    }
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                companionBusy = true
+                                                val base = VoipCallViewModel.resolveBackendUrl(context)
+                                                val tok = getSenderBearer()
+                                                if (tok == null) {
+                                                    companionNote = "Backend auth unavailable — check Backend Config."
+                                                } else {
+                                                    val res = DevCompanionAndVoiceClient.enrollSyntheticContact(context, base, tok, "Priya (Synthetic Contact)")
+                                                    companionEnrollment = res
+                                                    companionNote = res.error ?: "Pairing code ready — open http://127.0.0.1:3001/companion"
+                                                }
+                                                companionBusy = false
+                                            }
+                                        },
+                                        enabled = !companionBusy,
+                                        shape = GxShapeSm
+                                    ) { Text(if (companionBusy) "..." else "Enroll & Show Pairing Code", fontSize = 10.sp) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val base = VoipCallViewModel.resolveBackendUrl(context)
+                                                val tok = getSenderBearer() ?: return@launch
+                                                companionEnrollment = DevCompanionAndVoiceClient.fetchEnrollmentStatus(base, tok)
+                                            }
+                                        },
+                                        shape = GxShapeSm
+                                    ) { Text("Refresh Status", fontSize = 10.sp) }
+                                }
+                                Text(companionNote, color = GxTextLo, fontSize = 9.sp)
                             }
                         }
                     }
@@ -887,7 +1169,15 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                         withContext(Dispatchers.Main) { selectedTab = 2 }
                                     }
                                 }
-                            }
+                            },
+                            onAlertTrustedContact = selectedIncidentId?.let { incId ->
+                                {
+                                    val rBand = activeIncSummary?.latestRiskBand ?: activeTrace?.canonicalAssessment?.riskBand?.name ?: "HIGH"
+                                    val tCat = activeTrace?.canonicalAssessment?.threatCategory?.ifBlank { "Suspicious Activity" } ?: "Suspicious Activity"
+                                    pendingAlertDialogTarget = Triple(incId, rBand, tCat)
+                                }
+                            },
+                            activeCompanionAlert = companionAlert?.takeIf { it.incidentId == selectedIncidentId }
                         )
                     }
                     item {
@@ -1034,21 +1324,59 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                             onVerify = { scope.launch { reloadAll() } }
                         )
                     }
-                    // Phase 11: Measured benchmark results panel (verified via trustledger_eval.js)
+                    // Directive 023 Phase 7: Real Interactive On-Device Integrity Benchmark
                     item {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = GxSurface),
-                            border = BorderStroke(1.dp, GxBorder),
+                            border = BorderStroke(1.dp, GxPrimary.copy(alpha = 0.45f)),
                             shape = GxShapeMd,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("MEASURED INTEGRITY BENCHMARK (trustledger_eval.js)", color = GxTextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text("Ordinary mutable log: 0% detection (modify / missing / reorder / replay)", color = GxDanger, fontSize = 10.sp)
-                                Text("100 events: 100% detected (20 trials/attack) · verify 1.42 ms · +146.9% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                Text("1,000 events: 100% detected · verify 7.63 ms · +145.6% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                Text("10,000 events: 100% detected · verify 52.34 ms · +144.3% storage", color = GxSafe, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                Text("Limitation: synthetic templates; detection covers post-recording tampering relative to a retained checkpoint — not truthfulness of original input.", color = GxTextLo, fontSize = 9.sp)
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("INTERACTIVE INTEGRITY BENCHMARK (ON-DEVICE)", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                                Text(
+                                    "Executes genuine TrustLedgerCanonicalizer & TrustLedgerVerifier checks on isolated synthetic chains. Never touches real user incidents.",
+                                    color = GxTextMid,
+                                    fontSize = 10.5.sp
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(100, 1_000, 10_000).forEach { cnt ->
+                                        FilterChip(
+                                            selected = benchCount == cnt,
+                                            onClick = { benchCount = cnt },
+                                            label = { Text("$cnt events", fontSize = 10.sp) }
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                benchBusy = true
+                                                benchResult = TrustLedgerBenchmarkRunner.run(benchCount, trialsPerAttack = 5)
+                                                benchBusy = false
+                                            }
+                                        },
+                                        enabled = !benchBusy,
+                                        shape = GxShapeSm
+                                    ) {
+                                        Text(if (benchBusy) "Running..." else "Run Integrity Benchmark", fontSize = 10.sp)
+                                    }
+                                }
+                                if (benchBusy) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                benchResult?.let { br ->
+                                    val tStr = remember(br.measuredAtMs) { SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(br.measuredAtMs)) }
+                                    Surface(color = GxSafeSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("FRESH MEASUREMENT · ${br.eventCount} events (${br.trialsPerAttack} trials/attack) · verify ${br.verifyDurationMs} ms", color = GxSafe, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                            Text("Mutable log baseline: mod=${br.baselineModifiedDetected}/${br.trialsPerAttack}, miss=${br.baselineMissingDetected}/${br.trialsPerAttack}, reorder=${br.baselineReorderDetected}/${br.trialsPerAttack}, replay=${br.baselineReplayDetected}/${br.trialsPerAttack}", color = GxDanger, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                                            Text("TrustLedger protected: mod=${br.protectedModifiedDetected}/${br.trialsPerAttack}, miss=${br.protectedMissingDetected}/${br.trialsPerAttack}, reorder=${br.protectedReorderDetected}/${br.trialsPerAttack}, replay=${br.protectedReplayDetected}/${br.trialsPerAttack}", color = GxSafe, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                                            Text("Storage: ${br.baselineBytesPerEvent} B/ev → ${br.protectedBytesPerEvent} B/ev (+${br.storageOverheadPct}%)", color = GxTextHi, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                                            Text("Env: ${br.executionEnvironment} · At: $tStr", color = GxTextLo, fontSize = 9.sp)
+                                        }
+                                    }
+                                }
+                                Text("Previous Node Reference Measurement (trustledger_eval.js, 20 trials/attack): 0% mutable baseline vs 100% detected (100 ev: 1.42 ms, 1k ev: 7.63 ms, 10k ev: 52.34 ms, +144–147% storage).", color = GxTextLo, fontSize = 9.sp)
                             }
                         }
                     }
@@ -1063,6 +1391,55 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                 }
             }
         }
+    }
+
+    // Directive 023 Phase 2: Explicit Authorization Dialog before dispatching alert to Trusted Contact Companion
+    pendingAlertDialogTarget?.let { (incId, rBand, tCat) ->
+        AlertDialog(
+            onDismissRequest = { pendingAlertDialogTarget = null },
+            title = { Text("Authorize Trusted-Contact Alert?", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Sends a minimized, PII-redacted alert to your paired synthetic contact (LOCAL_COMPANION_ALERT_NOT_CARRIER_SMS — NO real SMS sent, NO raw transcript, OTP, or URL included).\n\n" +
+                        "Incident Ref: $incId\nRisk Band: $rBand\nCategory: $tCat\n\n" +
+                        "Authorization expires in 5 minutes.",
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingAlertDialogTarget = null
+                        scope.launch {
+                            companionBusy = true
+                            val base = VoipCallViewModel.resolveBackendUrl(context)
+                            val tok = getSenderBearer()
+                            if (tok != null) {
+                                val info = DevCompanionAndVoiceClient.dispatchAuthorizedAlert(
+                                    context = context,
+                                    backendUrl = base,
+                                    bearerToken = tok,
+                                    incidentId = incId,
+                                    riskBand = rBand,
+                                    threatCategory = tCat
+                                )
+                                companionAlert = info
+                                companionNote = info.error ?: "Dispatched ${info.alertId} (${info.status}) — waiting for recipient"
+                                TrustLedgerRecorder.drainPendingWrites(context, 3_000L)
+                                reloadAll(preferIncidentId = incId)
+                            } else {
+                                companionNote = "Auth token unavailable — configure Backend Config first."
+                            }
+                            companionBusy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GxDanger)
+                ) { Text("Authorize & Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAlertDialogTarget = null }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -1095,6 +1472,7 @@ private fun IntegrityBadge(level: TrustLedgerIntegrityLevel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IncidentIntelligenceCard(
     incidentId: String,
@@ -1104,7 +1482,9 @@ private fun IncidentIntelligenceCard(
     checkpoint: TrustLedgerCheckpoint?,
     syncSnapshot: TrustLedgerSyncSnapshot,
     verificationDurationUs: Long,
-    onCloneToSandbox: (() -> Unit)? = null
+    onCloneToSandbox: (() -> Unit)? = null,
+    onAlertTrustedContact: (() -> Unit)? = null,
+    activeCompanionAlert: CompanionAlertInfo? = null
 ) {
     val sdfFull = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
     val riskBand = summary?.latestRiskBand ?: trace?.canonicalAssessment?.riskBand?.name ?: "UNKNOWN"
@@ -1185,10 +1565,43 @@ private fun IncidentIntelligenceCard(
                     }
                 }
             }
-            if (onCloneToSandbox != null) {
+            if (onCloneToSandbox != null || onAlertTrustedContact != null) {
                 Spacer(Modifier.height(4.dp))
-                OutlinedButton(onClick = onCloneToSandbox, shape = GxShapeSm) {
-                    Text("Clone Copy to Demo Sandbox", fontSize = 11.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onAlertTrustedContact != null) {
+                        Button(
+                            onClick = onAlertTrustedContact,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (riskBand == "HIGH" || riskBand == "CRITICAL") GxDanger else GxPrimary),
+                            shape = GxShapeSm
+                        ) {
+                            Text("Alert Trusted Contact", fontSize = 11.sp)
+                        }
+                    }
+                    if (onCloneToSandbox != null) {
+                        OutlinedButton(onClick = onCloneToSandbox, shape = GxShapeSm) {
+                            Text("Clone Copy to Demo Sandbox", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            activeCompanionAlert?.let { al ->
+                Surface(
+                    color = if (al.status == "RECIPIENT_ACKNOWLEDGED") GxSafeSoft else GxWarningSoft,
+                    shape = GxShapeSm,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "Trusted Contact Status: ${al.status}" + (al.recipientClientId?.let { " ($it)" } ?: ""),
+                            color = if (al.status == "RECIPIENT_ACKNOWLEDGED") GxSafe else GxWarning,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (al.timeline.isNotEmpty()) {
+                            Text(al.timeline.joinToString(" → "), color = GxTextMid, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Text("Channel: ${al.provider} (NOT carrier SMS)", color = GxTextLo, fontSize = 8.5.sp)
+                    }
                 }
             }
         }

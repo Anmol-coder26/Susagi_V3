@@ -561,10 +561,15 @@ class TrustLedgerRepository private constructor(context: Context) :
         ) > 0
     }
 
-    fun demoDeleteMiddleEvent(sequenceToDelete: Long = 3L): Boolean = synchronized(dbLock) {
+    fun demoDeleteMiddleEvent(sequenceToDelete: Long? = null): Boolean = synchronized(dbLock) {
         val evs = getEventsForIncident(DEMO_INCIDENT_ID, isDemo = true)
-        val targetSeq = if (evs.any { it.sequenceNumber == sequenceToDelete }) sequenceToDelete
-        else if (evs.size >= 3) evs[evs.size / 2].sequenceNumber else sequenceToDelete
+        if (evs.size < 3) return@synchronized false
+        val interior = evs.subList(1, evs.size - 1)
+        val targetSeq = if (sequenceToDelete != null && interior.any { it.sequenceNumber == sequenceToDelete }) {
+            sequenceToDelete
+        } else {
+            interior[interior.size / 2].sequenceNumber
+        }
         writableDatabase.delete(
             TABLE_DEMO_EVENTS,
             "incident_id = ? AND sequence_number = ?",

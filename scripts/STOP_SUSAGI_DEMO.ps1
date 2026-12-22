@@ -21,7 +21,7 @@ if (-not $AdbExe) {
 
 if (Test-Path $PidFile) {
     $p = Get-Content $PidFile -Raw | ConvertFrom-Json
-    foreach ($label in @("aiPid", "backendPid")) {
+    foreach ($label in @("aiPid", "whisperPid", "backendPid")) {
         $procId = $p.$label
         if ($procId) {
             $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
