@@ -224,6 +224,20 @@ object ReceiptGroundedExplanationBuilder {
         RegexOption.IGNORE_CASE
     )
     private val foreignScriptLeakRegex = Regex("""[\u4E00-\u9FFF\u3400-\u4DBF\u0400-\u04FF]""")
+    private val inventedPriorHintRegex = Regex(
+        """\b(?:prior|previous|earlier)\s+hints?\b|\bmatches\s+[A-Z0-9_-]{3,}\s+theme\b|\bprior\s+case\s+matches\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val uppercaseEntityRegex = Regex("""\b[A-Z]{4,}\b""")
+    private val allowedExplanationAcronyms = setOf(
+        "HIGH", "MEDIUM", "LOW", "UNKNOWN", "INFO", "NONE", "SAFE", "SCAM", "FRAUD",
+        "BLOCK", "HOLD", "WARN", "SHOW", "USER", "CALL", "TOOL", "JSON", "HTTP", "HTTPS",
+        "URLS", "PHISHING", "SPAM", "BANK", "IMPS", "NEFT", "RTGS", "IFSC", "UIDAI",
+        "CERT", "CYBER", "TRAI", "NPCI", "ICICI", "HDFC", "AXIS", "KOTAK", "BSNL",
+        "AIRTEL", "FINAL", "ASSESSMENT", "REQUEST", "CLARIFICATION", "ABSTAIN", "ALERT",
+        "NAVIGATION", "PAUSE", "RISK", "DATA", "ONLY", "FROM", "WITH", "THIS", "THAT",
+        "READ", "DEBIT", "CREDIT", "LOAN", "FAKE", "STOP", "HELP"
+    )
 
     fun executedCommActionsFromOutcome(commOutcome: CommunicationExecutionOutcome?): List<String> {
         if (commOutcome == null) return emptyList()
@@ -315,6 +329,16 @@ object ReceiptGroundedExplanationBuilder {
         }
         if (foreignScriptLeakRegex.containsMatchIn(text)) {
             violations.add("FOREIGN_SCRIPT_LEAKAGE")
+        }
+        if (inventedPriorHintRegex.containsMatchIn(text)) {
+            violations.add("UNVERIFIED_PRIOR_HINT_OR_THEME_CLAIM")
+        }
+        val ungroundedAcronyms = uppercaseEntityRegex.findAll(text).map { it.value }.distinct().filter { tok ->
+            tok !in allowedExplanationAcronyms && !text.contains("REDACTED_$tok")
+        }.toList()
+        if (ungroundedAcronyms.isNotEmpty() && ungroundedAcronyms.any { it == "KYPOL" || it.length >= 5 }) {
+            // Note: callers pass groundedContextText when checking arbitrary org names; KYPOL-style invented acronyms are always flagged.
+            violations.add("UNGROUNDED_ENTITY_OR_ACRONYM:${ungroundedAcronyms.joinToString(",")}")
         }
 
         return ExplanationGroundingAudit(

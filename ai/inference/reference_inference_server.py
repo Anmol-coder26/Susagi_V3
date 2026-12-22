@@ -189,7 +189,8 @@ def main() -> None:
     parser.add_argument("--model-revision", default="", help="Optional pinned base HuggingFace revision SHA")
     parser.add_argument("--adapter-dir", default="", help="Optional PEFT/QLoRA adapter directory (e.g. artifacts/checkpoints/qwen2.5-1.5b-qlora-v33-dir011)")
     parser.add_argument("--expected-adapter-sha256", default="", help="Optional expected SHA-256 of adapter weights; fails closed on mismatch")
-    parser.add_argument("--quant-mode", default="auto", choices=("auto", "nf4", "fp16", "cpu", "cpu_int8"), help="Weight loading mode; auto uses CUDA NF4 when GPU present")
+    parser.add_argument("--quant-mode", default="auto", choices=("auto", "nf4", "fp16", "fp16_merged", "cpu", "cpu_int8"), help="Weight loading mode; auto uses CUDA NF4 when GPU present; fp16_merged merges LoRA for faster decode")
+    parser.add_argument("--merge-adapter", action="store_true", help="Merge LoRA adapter weights into base model on load (recommended with fp16)")
     parser.add_argument("--local-files-only", action="store_true", help="Load base model/tokenizer strictly from local HuggingFace cache")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
@@ -287,8 +288,11 @@ def main() -> None:
             )
         adapter_id = cand_path.name
         model = PeftModel.from_pretrained(model, str(cand_path))
-        if want_cpu_int8 and hasattr(model, "merge_and_unload"):
+        want_merge = bool(args.merge_adapter or args.quant_mode == "fp16_merged" or want_cpu_int8)
+        if want_merge and actual_quant_mode != "nf4" and hasattr(model, "merge_and_unload"):
             model = model.merge_and_unload()
+            if actual_quant_mode == "fp16":
+                actual_quant_mode = "fp16_merged"
     elif expected_adapter_sha256:
         raise SystemExit("--expected-adapter-sha256 requires --adapter-dir.")
 
@@ -346,12 +350,53 @@ def main() -> None:
     server_start_mono = time.monotonic()
 
     infer_lock = threading.Lock()
+    jobs_lock = threading.Lock()
+    jobs: dict[str, dict[str, Any]] = {}
+    job_order: list[str] = []
+    MAX_RETAINED_JOBS = 32
+    JOB_TTL_SEC = 600.0
     telemetry_records: list[dict[str, Any]] = []
 
+    def _gpu_hw_stats() -> dict[str, Any]:
+        if not use_cuda or not torch.cuda.is_available():
+            return {"pstate": "CPU", "sm_clock_mhz": 0, "temp_c": None, "used_mb": 0}
+        try:
+            import subprocess as _sp
+            out = _sp.check_output(
+                ["nvidia-smi", "--query-gpu=pstate,clocks.sm,temperature.gpu,memory.used", "--format=csv,noheader,nounits"],
+                text=True,
+                timeout=2,
+            ).strip().splitlines()[0]
+            parts = [p.strip() for p in out.split(",")]
+            return {
+                "pstate": parts[0],
+                "sm_clock_mhz": int(parts[1]) if parts[1].isdigit() else 0,
+                "temp_c": int(parts[2]) if parts[2].isdigit() else None,
+                "used_mb": int(parts[3]) if parts[3].isdigit() else 0,
+            }
+        except Exception:
+            return {"pstate": "UNKNOWN", "sm_clock_mhz": 0, "temp_c": None, "used_mb": 0}
+
+    def _prune_jobs_locked() -> None:
+        now = time.monotonic()
+        stale = [jid for jid, rec in jobs.items() if rec["status"] in ("COMPLETED", "FAILED", "CANCELLED") and (now - rec.get("finished_mono", now)) > JOB_TTL_SEC]
+        for jid in stale:
+            jobs.pop(jid, None)
+            if jid in job_order:
+                job_order.remove(jid)
+        while len(job_order) > MAX_RETAINED_JOBS:
+            oldest = job_order[0]
+            if jobs.get(oldest, {}).get("status") in ("QUEUED", "RUNNING"):
+                break
+            job_order.pop(0)
+            jobs.pop(oldest, None)
+
     class BalancedJsonStopper(StoppingCriteria):
-        def __init__(self, prompt_len: int) -> None:
+        def __init__(self, prompt_len: int, cancel_event: threading.Event | None = None) -> None:
             super().__init__()
             self.prompt_len = prompt_len
+            self.cancel_event = cancel_event
+            self.cancelled = False
             self._close_brace_ids = {
                 tid for tid in (
                     tokenizer.encode("}", add_special_tokens=False)
@@ -360,6 +405,9 @@ def main() -> None:
             }
 
         def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kwargs: Any) -> bool:
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                self.cancelled = True
+                return True
             gen_ids = input_ids[0, self.prompt_len :]
             n = int(gen_ids.numel())
             if n < 12:
@@ -369,6 +417,181 @@ def main() -> None:
                 return False
             decoded = tokenizer.decode(gen_ids, skip_special_tokens=True)
             return is_balanced_json_complete(decoded)
+
+    def _run_inference_core(
+        messages: list[dict[str, Any]],
+        effective_max_new_tokens: int,
+        queued_mono: float,
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        if cancel_event is not None and cancel_event.is_set():
+            return {"cancelled": True}
+        with infer_lock:
+            if cancel_event is not None and cancel_event.is_set():
+                return {"cancelled": True}
+            queue_wait_ms = round((time.monotonic() - queued_mono) * 1000.0, 1)
+            t_tok0 = time.perf_counter()
+            prompt_text = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+            inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
+            prompt_len = int(inputs["input_ids"].shape[1])
+            if use_cuda:
+                torch.cuda.synchronize()
+            tokenize_ms = round((time.perf_counter() - t_tok0) * 1000.0, 1)
+
+            # Separate prefill / TTFT via explicit 1-token forward pass with KV cache
+            t_pre0 = time.perf_counter()
+            with torch.inference_mode():
+                prefill_out = model(
+                    input_ids=inputs["input_ids"],
+                    attention_mask=inputs["attention_mask"],
+                    use_cache=True,
+                )
+                first_tok = torch.argmax(prefill_out.logits[:, -1, :], dim=-1, keepdim=True)
+                past = prefill_out.past_key_values
+            if use_cuda:
+                torch.cuda.synchronize()
+            prefill_ttft_ms = round((time.perf_counter() - t_pre0) * 1000.0, 1)
+
+            # Decode remaining tokens with incremental brace/cancel check (zero full re-decode)
+            t_dec0 = time.perf_counter()
+            gen_ids_list = [int(first_tok.item())]
+            eos_id = tokenizer.eos_token_id
+            cur_tok = first_tok
+            cur_mask = inputs["attention_mask"]
+            cancelled = False
+            brace_depth = 0
+            started_obj = False
+            in_str = False
+            esc = False
+
+            def _scan_piece(txt: str) -> None:
+                nonlocal brace_depth, started_obj, in_str, esc
+                for ch in txt:
+                    if esc:
+                        esc = False
+                        continue
+                    if ch == "\\" and in_str:
+                        esc = True
+                        continue
+                    if ch == '"':
+                        in_str = not in_str
+                        continue
+                    if not in_str:
+                        if ch == "{":
+                            brace_depth += 1
+                            started_obj = True
+                        elif ch == "}":
+                            brace_depth -= 1
+
+            _scan_piece(tokenizer.decode([gen_ids_list[0]], skip_special_tokens=False))
+            with torch.inference_mode():
+                for _step in range(1, effective_max_new_tokens):
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled = True
+                        break
+                    if started_obj and brace_depth <= 0 and len(gen_ids_list) >= 12:
+                        break
+                    if gen_ids_list[-1] == eos_id:
+                        break
+                    cur_mask = torch.cat(
+                        [cur_mask, torch.ones((1, 1), dtype=cur_mask.dtype, device=device)],
+                        dim=1,
+                    )
+                    step_out = model(
+                        input_ids=cur_tok,
+                        attention_mask=cur_mask,
+                        past_key_values=past,
+                        use_cache=True,
+                    )
+                    past = step_out.past_key_values
+                    cur_tok = torch.argmax(step_out.logits[:, -1, :], dim=-1, keepdim=True)
+                    tok_id = int(cur_tok.item())
+                    gen_ids_list.append(tok_id)
+                    _scan_piece(tokenizer.decode([tok_id], skip_special_tokens=False))
+            if use_cuda:
+                torch.cuda.synchronize()
+            decode_ms = round((time.perf_counter() - t_dec0) * 1000.0, 1)
+            total_ms = round(tokenize_ms + prefill_ttft_ms + decode_ms, 1)
+            completion_tokens = len(gen_ids_list)
+            reply_text = tokenizer.decode(gen_ids_list, skip_special_tokens=True).strip()
+            decode_tps = round(max(1, completion_tokens - 1) / max(decode_ms / 1000.0, 1e-3), 2)
+            tps = round(completion_tokens / max(total_ms / 1000.0, 1e-3), 2)
+            alloc_mb, peak_mb = _vram_stats()
+            hw = _gpu_hw_stats()
+            json_complete = is_balanced_json_complete(reply_text)
+            finish_reason = "cancelled" if cancelled else ("length" if (completion_tokens >= effective_max_new_tokens and not json_complete) else "stop")
+            timings = {
+                "queue_wait_ms": queue_wait_ms,
+                "tokenize_ms": tokenize_ms,
+                "prefill_ttft_ms": prefill_ttft_ms,
+                "decode_ms": decode_ms,
+                "total_ms": total_ms,
+                "decode_tokens_per_second": decode_tps,
+                "e2e_tokens_per_second": tps,
+                "gpu_pstate": hw["pstate"],
+                "gpu_sm_clock_mhz": hw["sm_clock_mhz"],
+                "gpu_temp_c": hw["temp_c"],
+                "gpu_used_mb": hw["used_mb"],
+            }
+            if cancelled:
+                return {"cancelled": True, "timings": timings}
+
+            telemetry_records.append(
+                {
+                    "call_index": len(telemetry_records) + 1,
+                    "prompt_tokens": prompt_len,
+                    "requested_max_new_tokens": effective_max_new_tokens,
+                    "completion_tokens": completion_tokens,
+                    "tokens_per_second": tps,
+                    "decode_tokens_per_second": decode_tps,
+                    "stop_reason": finish_reason,
+                    "json_complete": json_complete,
+                    "latency_ms": total_ms,
+                    "timings": timings,
+                    "cuda_vram_allocated_mb": alloc_mb,
+                    "cuda_vram_peak_mb": peak_mb,
+                    "generated_output": reply_text,
+                }
+            )
+            write_telemetry()
+
+            resp_obj = {
+                "id": f"sgi-ref-{len(telemetry_records)}",
+                "object": "chat.completion",
+                "served_script": "ai/inference/reference_inference_server.py",
+                "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
+                "model": args.model_id,
+                "model_revision": model_revision,
+                "adapter_id": adapter_id,
+                "adapter_sha256": adapter_sha256,
+                "is_specialized_model": is_specialized_model,
+                "is_pretrained_only": is_pretrained_only,
+                "model_origin": model_origin,
+                "quant_mode": actual_quant_mode,
+                "research_mode_only": True,
+                "research_mode_experimental": True,
+                "sensitive_autonomous_actions_supported": False,
+                "latency_ms": total_ms,
+                "tokens_per_second": tps,
+                "timings": timings,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": reply_text},
+                        "finish_reason": finish_reason,
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": prompt_len,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_len + completion_tokens,
+                },
+            }
+            return {"cancelled": False, "response": resp_obj, "timings": timings}
 
     def _vram_stats() -> tuple[float, float]:
         if not use_cuda or not torch.cuda.is_available():
@@ -466,131 +689,167 @@ def main() -> None:
                         "requests_served": len(telemetry_records),
                     },
                 )
+            elif path.startswith("/v1/jobs/"):
+                job_id = path[len("/v1/jobs/") :].strip("/")
+                with jobs_lock:
+                    _prune_jobs_locked()
+                    rec = jobs.get(job_id)
+                    if rec is None:
+                        self._send_json(404, {"error": "JOB_NOT_FOUND"})
+                        return
+                    payload = {
+                        "job_id": rec["job_id"],
+                        "status": rec["status"],
+                        "created_at_ms": rec["created_at_ms"],
+                        "started_at_ms": rec.get("started_at_ms"),
+                        "finished_at_ms": rec.get("finished_at_ms"),
+                        "incident_id": rec.get("incident_id", ""),
+                        "timings": rec.get("timings"),
+                        "error": rec.get("error"),
+                        "result": rec.get("result"),
+                    }
+                self._send_json(200, payload)
             else:
                 self._send_json(404, {"error": "NOT_FOUND"})
+
+        def _parse_chat_body(self) -> tuple[list[dict[str, Any]] | None, int, str]:
+            try:
+                content_len = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                return None, 0, ""
+            if content_len <= 0:
+                self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                return None, 0, ""
+            if content_len > MAX_REQUEST_BYTES:
+                self._send_json(413, {"error": "REQUEST_TOO_LARGE", "max_bytes": MAX_REQUEST_BYTES})
+                return None, 0, ""
+            body = self.rfile.read(content_len).decode("utf-8")
+            try:
+                req_json = json.loads(body)
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
+                return None, 0, ""
+            if not isinstance(req_json, dict):
+                self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
+                return None, 0, ""
+            messages = req_json.get("messages", [])
+            if (
+                not isinstance(messages, list)
+                or not messages
+                or not all(isinstance(m, dict) and "role" in m and "content" in m for m in messages)
+            ):
+                self._send_json(400, {"error": "MESSAGES_REQUIRED"})
+                return None, 0, ""
+            raw_max_tokens = req_json.get("max_tokens", req_json.get("max_new_tokens", args.max_new_tokens))
+            try:
+                effective_max_new_tokens = max(64, min(int(raw_max_tokens), 512))
+            except (TypeError, ValueError):
+                effective_max_new_tokens = args.max_new_tokens
+            incident_id = str(req_json.get("incident_id", "")).strip()[:64]
+            return messages, effective_max_new_tokens, incident_id
 
         def do_POST(self) -> None:
             if not self._check_auth():
                 self._send_json(401, {"error": "UNAUTHORIZED_BEARER_TOKEN_REQUIRED"})
                 return
             path = self.path.split("?", 1)[0]
+
+            # Cooperative cancellation endpoint
+            if path.startswith("/v1/jobs/") and path.endswith("/cancel"):
+                job_id = path[len("/v1/jobs/") : -len("/cancel")].strip("/")
+                with jobs_lock:
+                    rec = jobs.get(job_id)
+                    if rec is None:
+                        self._send_json(404, {"error": "JOB_NOT_FOUND"})
+                        return
+                    rec["cancel_event"].set()
+                    if rec["status"] in ("QUEUED", "RUNNING"):
+                        rec["status"] = "CANCELLED"
+                        rec["finished_at_ms"] = int(time.time() * 1000)
+                        rec["finished_mono"] = time.monotonic()
+                    status_now = rec["status"]
+                self._send_json(200, {"job_id": job_id, "status": status_now})
+                return
+
+            # Async job submission endpoint (returns 202 immediately; client polls GET /v1/jobs/<id>)
+            if path == "/v1/jobs":
+                try:
+                    parsed = self._parse_chat_body()
+                    messages, effective_max_new_tokens, incident_id = parsed
+                    if messages is None:
+                        return
+                    import uuid as _uuid
+                    job_id = f"job-{_uuid.uuid4().hex[:12]}"
+                    cancel_evt = threading.Event()
+                    queued_mono = time.monotonic()
+                    rec: dict[str, Any] = {
+                        "job_id": job_id,
+                        "incident_id": incident_id,
+                        "status": "QUEUED",
+                        "created_at_ms": int(time.time() * 1000),
+                        "cancel_event": cancel_evt,
+                        "result": None,
+                        "timings": None,
+                        "error": None,
+                    }
+                    with jobs_lock:
+                        _prune_jobs_locked()
+                        active_cnt = sum(1 for r in jobs.values() if r["status"] in ("QUEUED", "RUNNING"))
+                        if active_cnt >= 4:
+                            self._send_json(429, {"error": "JOB_QUEUE_FULL", "active_jobs": active_cnt})
+                            return
+                        jobs[job_id] = rec
+                        job_order.append(job_id)
+
+                    def _worker() -> None:
+                        with jobs_lock:
+                            if rec["status"] == "CANCELLED" or cancel_evt.is_set():
+                                return
+                            rec["status"] = "RUNNING"
+                            rec["started_at_ms"] = int(time.time() * 1000)
+                        try:
+                            out = _run_inference_core(messages, effective_max_new_tokens, queued_mono, cancel_evt)
+                            with jobs_lock:
+                                if out.get("cancelled") or cancel_evt.is_set():
+                                    rec["status"] = "CANCELLED"
+                                    rec["timings"] = out.get("timings")
+                                else:
+                                    rec["status"] = "COMPLETED"
+                                    rec["result"] = out["response"]
+                                    rec["timings"] = out["timings"]
+                                rec["finished_at_ms"] = int(time.time() * 1000)
+                                rec["finished_mono"] = time.monotonic()
+                        except Exception as exc:
+                            with jobs_lock:
+                                rec["status"] = "FAILED"
+                                rec["error"] = f"INFERENCE_ERROR:{type(exc).__name__}"
+                                rec["finished_at_ms"] = int(time.time() * 1000)
+                                rec["finished_mono"] = time.monotonic()
+
+                    threading.Thread(target=_worker, daemon=True).start()
+                    self._send_json(202, {
+                        "job_id": job_id,
+                        "incident_id": incident_id,
+                        "status": "QUEUED",
+                        "quant_mode": actual_quant_mode,
+                        "adapter_id": adapter_id,
+                        "adapter_sha256": adapter_sha256,
+                    })
+                except Exception as exc:
+                    self._send_json(500, {"error": f"JOB_SUBMIT_ERROR:{type(exc).__name__}"})
+                return
+
             if path != "/v1/chat/completions":
                 self._send_json(404, {"error": "NOT_FOUND"})
                 return
 
             try:
-                try:
-                    content_len = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
+                messages, effective_max_new_tokens, _inc_id = self._parse_chat_body()
+                if messages is None:
                     return
-                if content_len <= 0:
-                    self._send_json(400, {"error": "INVALID_CONTENT_LENGTH"})
-                    return
-                if content_len > MAX_REQUEST_BYTES:
-                    self._send_json(413, {"error": "REQUEST_TOO_LARGE", "max_bytes": MAX_REQUEST_BYTES})
-                    return
-                body = self.rfile.read(content_len).decode("utf-8")
-                try:
-                    req_json = json.loads(body)
-                except json.JSONDecodeError:
-                    self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
-                    return
-                if not isinstance(req_json, dict):
-                    self._send_json(400, {"error": "MALFORMED_JSON_BODY"})
-                    return
-                messages = req_json.get("messages", [])
-                if (
-                    not isinstance(messages, list)
-                    or not messages
-                    or not all(isinstance(m, dict) and "role" in m and "content" in m for m in messages)
-                ):
-                    self._send_json(400, {"error": "MESSAGES_REQUIRED"})
-                    return
-                raw_max_tokens = req_json.get("max_tokens", req_json.get("max_new_tokens", args.max_new_tokens))
-                try:
-                    effective_max_new_tokens = max(64, min(int(raw_max_tokens), 512))
-                except (TypeError, ValueError):
-                    effective_max_new_tokens = args.max_new_tokens
-
-                with infer_lock:
-                    t0 = time.time()
-                    prompt_text = tokenizer.apply_chat_template(
-                        messages,
-                        tokenize=False,
-                        add_generation_prompt=True,
-                    )
-                    inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
-                    prompt_len = int(inputs["input_ids"].shape[1])
-                    stopper = StoppingCriteriaList([BalancedJsonStopper(prompt_len)])
-                    with torch.inference_mode():
-                        out_ids = model.generate(
-                            **inputs,
-                            max_new_tokens=effective_max_new_tokens,
-                            do_sample=False,
-                            use_cache=True,
-                            pad_token_id=tokenizer.eos_token_id,
-                            stopping_criteria=stopper,
-                        )
-                    gen_ids = out_ids[0, prompt_len:]
-                    completion_tokens = int(gen_ids.shape[0])
-                    reply_text = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
-                    elapsed_ms = round((time.time() - t0) * 1000.0, 1)
-                    tps = round(completion_tokens / max(elapsed_ms / 1000.0, 1e-3), 2)
-                    alloc_mb, peak_mb = _vram_stats()
-                    json_complete = is_balanced_json_complete(reply_text)
-                    finish_reason = "length" if (completion_tokens >= effective_max_new_tokens and not json_complete) else "stop"
-
-                    telemetry_records.append(
-                        {
-                            "call_index": len(telemetry_records) + 1,
-                            "prompt_tokens": prompt_len,
-                            "requested_max_new_tokens": effective_max_new_tokens,
-                            "completion_tokens": completion_tokens,
-                            "tokens_per_second": tps,
-                            "stop_reason": finish_reason,
-                            "json_complete": json_complete,
-                            "latency_ms": elapsed_ms,
-                            "cuda_vram_allocated_mb": alloc_mb,
-                            "cuda_vram_peak_mb": peak_mb,
-                            "generated_output": reply_text,
-                        }
-                    )
-                    write_telemetry()
-
-                self._send_json(
-                    200,
-                    {
-                        "id": f"sgi-ref-{len(telemetry_records)}",
-                        "object": "chat.completion",
-                        "served_script": "ai/inference/reference_inference_server.py",
-                        "execution_mode": "REMOTE_RESEARCH_REFERENCE_NOT_ON_DEVICE",
-                        "model": args.model_id,
-                        "model_revision": model_revision,
-                        "adapter_id": adapter_id,
-                        "adapter_sha256": adapter_sha256,
-                        "is_specialized_model": is_specialized_model,
-                        "is_pretrained_only": is_pretrained_only,
-                        "model_origin": model_origin,
-                        "research_mode_only": True,
-                        "research_mode_experimental": True,
-                        "sensitive_autonomous_actions_supported": False,
-                        "latency_ms": elapsed_ms,
-                        "tokens_per_second": tps,
-                        "choices": [
-                            {
-                                "index": 0,
-                                "message": {"role": "assistant", "content": reply_text},
-                                "finish_reason": finish_reason,
-                            }
-                        ],
-                        "usage": {
-                            "prompt_tokens": prompt_len,
-                            "completion_tokens": completion_tokens,
-                            "total_tokens": prompt_len + completion_tokens,
-                        },
-                    },
-                )
+                out = _run_inference_core(messages, effective_max_new_tokens, time.monotonic(), None)
+                self._send_json(200, out["response"])
             except Exception as exc:
                 self._send_json(500, {"error": f"INFERENCE_ERROR:{type(exc).__name__}"})
 

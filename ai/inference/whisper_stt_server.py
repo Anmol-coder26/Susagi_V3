@@ -38,6 +38,21 @@ def _pcm16_rms(pcm_bytes: bytes) -> float:
     return float(np.sqrt(np.mean(samples * samples)))
 
 
+def _dedupe_transcript_overlap(prev_text: str, curr_text: str) -> str:
+    """Removes repeated word overlap across rolling chunk windows without altering novel content."""
+    prev_words = prev_text.strip().split()
+    curr_words = curr_text.strip().split()
+    if not prev_words or not curr_words:
+        return curr_text.strip()
+    max_ov = min(len(prev_words), len(curr_words), 8)
+    for k in range(max_ov, 1, -1):
+        tail = [w.lower().strip(".,!?;:") for w in prev_words[-k:]]
+        head = [w.lower().strip(".,!?;:") for w in curr_words[:k]]
+        if tail == head:
+            return " ".join(curr_words[k:]).strip()
+    return curr_text.strip()
+
+
 def _transcribe_sync(
     model: Any,
     model_id: str,
@@ -158,8 +173,9 @@ def build_app(
         max_buffer_bytes = 16000 * 2 * 12  # 12s max rolling window cap so long monologues emit finals steadily
         vad_rms_threshold = 220.0
 
-        infer_queue: asyncio.Queue[tuple[Any, ...]] = asyncio.Queue()
+        infer_queue: asyncio.Queue[tuple[Any, ...]] = asyncio.Queue(maxsize=4)
         partial_queued = False
+        last_final_text = ""
 
         async def _send_transcript_event(payload: dict[str, Any]) -> None:
             if ws.closed:
@@ -170,7 +186,7 @@ def build_app(
                 print(f"[whisper_stt_server] ws send skipped conn={conn_id}: {exc}", flush=True)
 
         async def transcribe_worker() -> None:
-            nonlocal last_partial_text, partial_queued
+            nonlocal last_partial_text, partial_queued, last_final_text
             loop = asyncio.get_running_loop()
             while True:
                 job = await infer_queue.get()
@@ -254,18 +270,22 @@ def build_app(
                                 is_partial=False,
                             )
                             if transcript:
-                                await _send_transcript_event(
-                                    {
-                                        "requestId": req_id,
-                                        "segmentId": seg_id,
-                                        "transcript": transcript,
-                                        "isFinal": True,
-                                        "model": f"faster-whisper-{model_id}",
-                                        "timestampMs": int(time.time() * 1000),
-                                        "audioSeconds": audio_sec,
-                                        "inferenceMs": infer_ms,
-                                    }
-                                )
+                                deduped = _dedupe_transcript_overlap(last_final_text, transcript)
+                                if deduped:
+                                    last_final_text = (last_final_text + " " + deduped).strip() if last_final_text else deduped
+                                    await _send_transcript_event(
+                                        {
+                                            "requestId": req_id,
+                                            "segmentId": seg_id,
+                                            "transcript": deduped,
+                                            "fullSegmentTranscript": transcript,
+                                            "isFinal": True,
+                                            "model": f"faster-whisper-{model_id}",
+                                            "timestampMs": int(time.time() * 1000),
+                                            "audioSeconds": audio_sec,
+                                            "inferenceMs": infer_ms,
+                                        }
+                                    )
                         finally:
                             if done_evt is not None:
                                 done_evt.set()
@@ -278,11 +298,17 @@ def build_app(
             nonlocal last_partial_infer_bytes, partial_queued
             if not pcm_buf or partial_queued:
                 return
+            if infer_queue.full():
+                # Backpressure: skip partial inference when worker is saturated with newer audio
+                return
             snapshot = bytes(pcm_buf[-max_buffer_bytes:])
             last_partial_infer_bytes = len(pcm_buf)
             partial_queued = True
             print(f"[whisper_stt_server] queue_partial conn={conn_id} bytes={len(snapshot)}", flush=True)
-            infer_queue.put_nowait(("partial", snapshot, active_segment_id, language))
+            try:
+                infer_queue.put_nowait(("partial", snapshot, active_segment_id, language))
+            except asyncio.QueueFull:
+                partial_queued = False
 
         async def flush_utterance(reason: str, wait_done: bool = False) -> None:
             nonlocal pcm_buf, speech_bytes, trailing_silence_bytes, last_partial_infer_bytes, last_partial_text, active_segment_id, segment_counter
@@ -304,7 +330,16 @@ def build_app(
             active_segment_id = f"{conn_id}-SEG-{segment_counter}"
             done_evt = asyncio.Event() if wait_done else None
             print(f"[whisper_stt_server] queue_final conn={conn_id} reason={reason} bytes={len(snapshot)}", flush=True)
-            infer_queue.put_nowait(("final", snapshot, seg_done, reason, language, done_evt))
+            if infer_queue.full():
+                # Drop oldest queued partial to guarantee backpressure-safe delivery of finalized speech
+                try:
+                    dropped = infer_queue.get_nowait()
+                    infer_queue.task_done()
+                    if dropped[0] != "partial":
+                        infer_queue.put_nowait(dropped)
+                except asyncio.QueueEmpty:
+                    pass
+            await infer_queue.put(("final", snapshot, seg_done, reason, language, done_evt))
             if done_evt is not None:
                 await done_evt
 

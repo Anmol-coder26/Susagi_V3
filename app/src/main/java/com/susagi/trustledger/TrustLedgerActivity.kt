@@ -155,6 +155,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     var scanInput by remember { mutableStateOf("") }
     var isAnalyzing by remember { mutableStateOf(false) }
     var activeScanJob by remember { mutableStateOf<Job?>(null) }
+    var activeScanEpoch by remember { mutableIntStateOf(0) }
     var currentStageIndex by remember { mutableIntStateOf(0) }
     var stageTimingsText by remember { mutableStateOf<List<String>>(emptyList()) }
     var fastStageBanner by remember { mutableStateOf<String?>(null) }
@@ -189,6 +190,7 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     // Directive 023 Phase 7: Real Interactive On-Device Integrity Benchmark
     var benchCount by remember { mutableIntStateOf(100) }
     var benchBusy by remember { mutableStateOf(false) }
+    var benchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var benchResult by remember { mutableStateOf<InteractiveBenchmarkResult?>(null) }
 
     suspend fun getSenderBearer(): String? = withContext(Dispatchers.IO) {
@@ -546,7 +548,8 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                         "Voice: Hinglish" to "C_hinglish_impersonation.wav",
                                         "Voice: Casual" to "A_casual_harmless.wav",
                                         "Voice: Awareness" to "E_security_awareness.wav",
-                                        "Voice: Greeting" to "F_ambiguous_greeting.wav"
+                                        "Voice: Greeting" to "F_ambiguous_greeting.wav",
+                                        "Voice: Unseen PAN" to "G_unseen_kyc_pan_lure.wav"
                                     ).forEach { (label, assetName) ->
                                         FilterChip(
                                             selected = false,
@@ -756,12 +759,13 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                 return@Button
                                             }
                                             if (isAnalyzing || activeScanJob?.isActive == true) return@Button
+                                            val myEpoch = ++activeScanEpoch
                                             isAnalyzing = true
                                             scanError = null
                                             currentStageIndex = 1
                                             stageTimingsText = emptyList()
                                             val stagedLines = mutableListOf<String>()
-                                            fastStageBanner = "Stage 1: Running immediate preliminary deterministic screen..."
+                                            fastStageBanner = "Preliminary Risk Assessment: screening input..."
                                             val tTotalStart = System.currentTimeMillis()
                                             activeScanJob = scope.launch {
                                                 try {
@@ -814,24 +818,33 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                                             observation = obs,
                                                             onFastGuardianResult = { fast: FastGuardianStageResult ->
                                                                 stage1Ms = fast.fastScreeningLatencyMs
+                                                                // Stage A: Persist preliminary deterministic assessment separately in TrustLedger
+                                                                TrustLedgerRecorder.recordAsync(
+                                                                    context = context,
+                                                                    incidentId = sid,
+                                                                    sessionId = sid,
+                                                                    eventType = TrustLedgerEventType.WARNING_PRESENTED,
+                                                                    actor = "FastDeterministicScreen",
+                                                                    modelIdentity = "OFFLINE_DETERMINISTIC",
+                                                                    riskBand = fast.preliminaryRiskBand.name,
+                                                                    summary = "stage=PRELIMINARY_ASSESSMENT risk=${fast.preliminaryRiskBand.name} category=${fast.preliminaryThreatCategory} latencyMs=${fast.fastScreeningLatencyMs}",
+                                                                    evidenceRefs = fast.fastEvidenceIds
+                                                                )
                                                                 scope.launch(Dispatchers.Main) {
+                                                                    if (myEpoch != activeScanEpoch) return@launch
                                                                     currentStageIndex = if (neuralActive) 3 else 4
-                                                                    stagedLines.add("Stage 1 · Fast screening: ${fast.fastScreeningLatencyMs} ms (${fast.preliminaryRiskBand}, deterministic)")
-                                                                    if (fast.preliminaryRiskBand == com.susagi.safety.Risk.HIGH) {
-                                                                        stagedLines.add("Stage 2 · Preliminary warning raised (${fast.recommendedPreliminaryAction})")
-                                                                    } else {
-                                                                        stagedLines.add("Stage 2 · Preliminary warning: none (${fast.preliminaryRiskBand})")
-                                                                    }
+                                                                    stagedLines.add("Stage A · Preliminary Risk Assessment: ${fast.fastScreeningLatencyMs} ms (${fast.preliminaryRiskBand}, deterministic)")
                                                                     stageTimingsText = stagedLines.toList()
                                                                     fastStageBanner = if (neuralActive) {
-                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic — NOT completed neural AI): ${fast.preliminaryRiskBand}. Stage 3: Running neural AI..."
+                                                                        "Preliminary Risk Assessment: ${fast.preliminaryRiskBand} (${fast.fastScreeningLatencyMs} ms, deterministic) · AI Investigation in Progress..."
                                                                     } else {
-                                                                        "Preliminary (${fast.fastScreeningLatencyMs} ms, deterministic): ${fast.preliminaryRiskBand}. Neural AI unavailable — running tools..."
+                                                                        "Preliminary Risk Assessment: ${fast.preliminaryRiskBand} (${fast.fastScreeningLatencyMs} ms, deterministic) · Neural AI unavailable — running tools..."
                                                                     }
                                                                 }
                                                             }
                                                         )
                                                     }
+                                                    if (myEpoch != activeScanEpoch) return@launch
                                                     val tInvestMs = System.currentTimeMillis() - tInvestStart
                                                     val execModel = SgiGuardianRuntime.resolveExecutedModelIdentity(
                                                         trace,
@@ -1349,16 +1362,30 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                     }
                                     Button(
                                         onClick = {
-                                            scope.launch {
+                                            benchJob?.cancel()
+                                            benchJob = scope.launch {
                                                 benchBusy = true
-                                                benchResult = TrustLedgerBenchmarkRunner.run(benchCount, trialsPerAttack = 5)
-                                                benchBusy = false
+                                                try {
+                                                    benchResult = TrustLedgerBenchmarkRunner.run(benchCount, trialsPerAttack = 5)
+                                                } catch (_: kotlinx.coroutines.CancellationException) {
+                                                    // Cancelled cleanly
+                                                } finally {
+                                                    benchBusy = false
+                                                }
                                             }
                                         },
                                         enabled = !benchBusy,
                                         shape = GxShapeSm
                                     ) {
                                         Text(if (benchBusy) "Running..." else "Run Integrity Benchmark", fontSize = 10.sp)
+                                    }
+                                    if (benchBusy) {
+                                        OutlinedButton(
+                                            onClick = { benchJob?.cancel() },
+                                            shape = GxShapeSm
+                                        ) {
+                                            Text("Cancel", color = GxDanger, fontSize = 10.sp)
+                                        }
                                     }
                                 }
                                 if (benchBusy) {
@@ -1368,11 +1395,12 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                     val tStr = remember(br.measuredAtMs) { SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(br.measuredAtMs)) }
                                     Surface(color = GxSafeSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("FRESH MEASUREMENT · ${br.eventCount} events (${br.trialsPerAttack} trials/attack) · verify ${br.verifyDurationMs} ms", color = GxSafe, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                            Text("Mutable log baseline: mod=${br.baselineModifiedDetected}/${br.trialsPerAttack}, miss=${br.baselineMissingDetected}/${br.trialsPerAttack}, reorder=${br.baselineReorderDetected}/${br.trialsPerAttack}, replay=${br.baselineReplayDetected}/${br.trialsPerAttack}", color = GxDanger, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                                            Text("TrustLedger protected: mod=${br.protectedModifiedDetected}/${br.trialsPerAttack}, miss=${br.protectedMissingDetected}/${br.trialsPerAttack}, reorder=${br.protectedReorderDetected}/${br.trialsPerAttack}, replay=${br.protectedReplayDetected}/${br.trialsPerAttack}", color = GxSafe, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                                            Text("Storage: ${br.baselineBytesPerEvent} B/ev → ${br.protectedBytesPerEvent} B/ev (+${br.storageOverheadPct}%)", color = GxTextHi, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                                            Text("Env: ${br.executionEnvironment} · At: $tStr", color = GxTextLo, fontSize = 9.sp)
+                                            Text("FRESH MEASUREMENT · ${br.eventCount} events (${br.trialsPerAttack} trials/attack) · clean verify ${br.verifyDurationMs} ms · total ${br.totalBenchmarkDurationMs} ms", color = GxSafe, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                            Text("A. Mutable plain log: mod=${br.baselineModifiedDetected}/${br.trialsPerAttack}, miss=${br.baselineMissingDetected}/${br.trialsPerAttack}, reord=${br.baselineReorderDetected}/${br.trialsPerAttack}, replay=${br.baselineReplayDetected}/${br.trialsPerAttack}, trunc=${br.baselineTailTruncDetected}/${br.trialsPerAttack}, fp=${br.baselineFalseAlarms}/${br.trialsPerAttack}", color = GxDanger, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                            Text("B. Sequence-only log: mod=${br.seqOnlyModifiedDetected}/${br.trialsPerAttack}, miss=${br.seqOnlyMissingDetected}/${br.trialsPerAttack}, reord=${br.seqOnlyReorderDetected}/${br.trialsPerAttack}, replay=${br.seqOnlyReplayDetected}/${br.trialsPerAttack}, trunc=${br.seqOnlyTailTruncDetected}/${br.trialsPerAttack}, fp=${br.seqOnlyFalseAlarms}/${br.trialsPerAttack}", color = GxWarning, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                            Text("C. TrustLedger (hash+ckpt): mod=${br.protectedModifiedDetected}/${br.trialsPerAttack}, miss=${br.protectedMissingDetected}/${br.trialsPerAttack}, reord=${br.protectedReorderDetected}/${br.trialsPerAttack}, replay=${br.protectedReplayDetected}/${br.trialsPerAttack}, trunc=${br.protectedTailTruncDetected}/${br.trialsPerAttack}, fp=${br.protectedFalseAlarms}/${br.trialsPerAttack}", color = GxSafe, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                            Text("Storage: ${br.baselineBytesPerEvent} B/ev → ${br.protectedBytesPerEvent} B/ev (+${br.storageOverheadPct}%)", color = GxTextHi, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                            Text("Env: ${br.executionEnvironment} · At: $tStr (all baselines executed dynamically)", color = GxTextLo, fontSize = 8.5.sp)
                                         }
                                     }
                                 }

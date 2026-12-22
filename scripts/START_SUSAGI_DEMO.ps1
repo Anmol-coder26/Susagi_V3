@@ -13,8 +13,9 @@ param(
     [int]$WhisperPort = 8765,
     [ValidateSet("v33", "v34r2", "base", "none")]
     [string]$AiModel = "v33",
-    [ValidateSet("nf4", "fp16")]
-    [string]$AiQuantMode = "nf4",
+    [ValidateSet("nf4", "fp16", "fp16_merged")]
+    [string]$AiQuantMode = "fp16_merged",
+    [switch]$OpenCompanion,
     [string]$AvdName = "Pixel_7",
     [string]$ApkPath = "",
     [string]$ArtifactsRoot = "C:\Users\harsh\.gemini\antigravity\scratch\Susagi_V3\artifacts",
@@ -45,6 +46,12 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 }
 $NodeVer = (node -v).Trim()
 Write-Host "[Demo 1/8] Node.js detected: $NodeVer"
+try {
+    $osMem = Get-CimInstance Win32_OperatingSystem
+    $freeGb = [math]::Round($osMem.FreePhysicalMemory / 1MB, 2)
+    $totGb = [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 2)
+    Write-Host "[Demo 1/8] Host RAM: $freeGb GB free / $totGb GB total (AI quant=$AiQuantMode; pass -AiQuantMode nf4 if VRAM tight)"
+} catch { }
 
 $AdbExe = (Get-Command adb -ErrorAction SilentlyContinue).Source
 if (-not $AdbExe) {
@@ -224,12 +231,13 @@ if ($AiModel -ne "none") {
                 "--cert-out", $certPath,
                 "--telemetry-out", $telemetryOut,
                 "--ready-file", $readyFile,
-                "--max-new-tokens", "280"
+                "--max-new-tokens", "200"
             )
+            if ($AiQuantMode -eq "fp16_merged") { $pyArgs += "--merge-adapter" }
             if ($sel) {
                 $pyArgs += @("--adapter-dir", $sel.dir, "--expected-adapter-sha256", $sel.sha)
             }
-            Write-Host "[Demo 4/8] Starting genuine local Qwen HTTPS/NF4 server ($AiModel) on 127.0.0.1:$AiPort..."
+            Write-Host "[Demo 4/8] Starting genuine local Qwen HTTPS/$AiQuantMode server ($AiModel) on 127.0.0.1:$AiPort..."
             $aProc = Start-Process -FilePath $PythonExe -ArgumentList $pyArgs -WorkingDirectory $RepoRoot `
                 -RedirectStandardOutput $aiLog -RedirectStandardError $aiErr -WindowStyle Hidden -PassThru
             $pids.aiPid = $aProc.Id
@@ -267,8 +275,8 @@ if (-not $SkipWhisper -and (Test-Path $WhisperPythonExe)) {
         try {
             $wr = Get-Content $whisperReadyFile -Raw | ConvertFrom-Json
             if ($wr.port -eq $WhisperPort) {
-                $wResp = Invoke-WebRequest -Uri "http://127.0.0.1:$WhisperPort/v1/health" -Headers @{ Authorization = "Bearer $($cfg['SUSAGI_LOCAL_STT_TOKEN'])" } -TimeoutSec 2 -ErrorAction Stop
-                if ($wResp.StatusCode -eq 200) { $whisperReadyInfo = $wr; $wExists = $true }
+                $wResp = Invoke-RestMethod -Uri "http://127.0.0.1:$WhisperPort/v1/health" -Headers @{ Authorization = "Bearer $($cfg['SUSAGI_LOCAL_STT_TOKEN'])" } -TimeoutSec 2 -ErrorAction Stop
+                if ($wResp.status -eq "ok") { $whisperReadyInfo = $wr; $wExists = $true }
             }
         } catch { }
     }
@@ -349,7 +357,7 @@ Write-Host "[Demo 6/8] adb reverse active: backend tcp:$BackendPort $RInfo"
 
 # 7. Install APK if missing or forced
 if (-not $ApkPath) {
-    $pkgCand = Join-Path (Split-Path -Parent $RepoRoot) "SUSAGI_NEXATHON_FINAL_V2\01_APK\susagi-v3-trustledger-debug.apk"
+    $pkgCand = Join-Path (Split-Path -Parent $RepoRoot) "SUSAGI_NEXATHON_FINAL_V5\01_APK\susagi-v3-dir024-debug.apk"
     $bldCand = Join-Path $RepoRoot "app\build\outputs\apk\debug\app-debug.apk"
     $ApkPath = if (Test-Path $pkgCand) { $pkgCand } else { $bldCand }
 }
@@ -423,11 +431,20 @@ if (-not $appPid) {
     exit 1
 }
 Write-Host "[Demo 8/8] SuSagi launched and running (PID $appPid)."
+if ($OpenCompanion) {
+    try {
+        Start-Process "http://127.0.0.1:$BackendPort/companion" | Out-Null
+        Write-Host "[Demo 8/8] Opened Trusted-Contact Companion: http://127.0.0.1:$BackendPort/companion"
+    } catch { }
+}
 Write-Host ""
-Write-Host "=== READY FOR JUDGE DEMO ==="
+Write-Host "=== READY FOR JUDGE DEMO (DIRECTIVE 024) ==="
 Write-Host "  Backend URL (via adb reverse): http://127.0.0.1:$BackendPort"
+Write-Host "  Companion URL (zero admin key): http://127.0.0.1:$BackendPort/companion"
 Write-Host "  TrustLedger Store:             $StorePath"
-$AiStatusLine = if ($aiReadyInfo) { "ACTIVE (Experimental RESEARCH_REFERENCE: $($aiReadyInfo.adapter_id)) - tap Enable AI inside TrustLedger" } else { "INACTIVE (Deterministic Screening mode)" }
+$AiStatusLine = if ($aiReadyInfo) { "ACTIVE (Experimental RESEARCH_REFERENCE: $($aiReadyInfo.adapter_id), quant=$($aiReadyInfo.quant_mode)) - async /v1/jobs enabled" } else { "INACTIVE (Deterministic Screening mode)" }
+$WhisperLine = if ($whisperReadyInfo) { "ACTIVE (CPU INT8: $($whisperReadyInfo.model_id) on 127.0.0.1:$WhisperPort, /v1/transcribe + /ws/stt)" } else { "INACTIVE (text-only mode)" }
 Write-Host "  Local AI Server:               $AiStatusLine"
+Write-Host "  Whisper Speech Server:         $WhisperLine"
 Write-Host "  Backend Calling Key:           stored in $ConfigFile (never logged)"
 Write-Host "  Safe Shutdown:                 powershell -ExecutionPolicy Bypass -File .\scripts\STOP_SUSAGI_DEMO.ps1"

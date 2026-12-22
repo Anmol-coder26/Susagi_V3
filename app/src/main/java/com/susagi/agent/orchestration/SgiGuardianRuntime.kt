@@ -1001,11 +1001,13 @@ object SgiGuardianRuntime {
             modelName = cfg.modelName,
             modelRevision = if (cfg.isSpecialized) cfg.modelLabel else "pretrained-local-ref",
             pinnedTlsCertificatePem = cfg.pinnedCertPem.takeIf { it.isNotBlank() },
-            timeoutMs = 90_000L,
-            overallDeadlineMs = 150_000L,
+            timeoutMs = 30_000L,
+            overallDeadlineMs = 180_000L,
             isPretrainedOnly = !cfg.isSpecialized,
             adapterRevision = cfg.adapterSha256.orEmpty(),
-            expectedAdapterSha256 = cfg.adapterSha256
+            expectedAdapterSha256 = cfg.adapterSha256,
+            useAsyncJobs = true,
+            compactGroundedPrompt = true
         )
         val snap = activeRemoteReferenceClientSnapshot()
             ?: return Result.failure(IllegalStateException("CLIENT_NOT_INITIALIZED"))
@@ -1060,7 +1062,9 @@ object SgiGuardianRuntime {
         overallDeadlineMs: Long = 180_000L,
         isPretrainedOnly: Boolean = true,
         adapterRevision: String = "",
-        expectedAdapterSha256: String? = null
+        expectedAdapterSha256: String? = null,
+        useAsyncJobs: Boolean = false,
+        compactGroundedPrompt: Boolean = false
     ) {
         customRemoteDeadlineMs = overallDeadlineMs
         val requiresSpecializedIdentity = !isPretrainedOnly ||
@@ -1085,7 +1089,10 @@ object SgiGuardianRuntime {
             timeoutMs = timeoutMs,
             expectedAdapterSha256 = resolvedExpectedSha256,
             isPretrainedOnly = isPretrainedOnly && resolvedExpectedSha256 == null,
-            adapterRevision = resolvedExpectedSha256 ?: adapterRevision
+            adapterRevision = resolvedExpectedSha256 ?: adapterRevision,
+            useAsyncJobs = useAsyncJobs,
+            compactGroundedPrompt = compactGroundedPrompt,
+            asyncJobMaxWaitMs = overallDeadlineMs
         )
         synchronized(initLock) {
             hostedResearchClient = client
