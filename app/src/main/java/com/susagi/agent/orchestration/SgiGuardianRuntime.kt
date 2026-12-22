@@ -29,6 +29,7 @@ import com.susagi.safety.Risk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -294,6 +295,16 @@ object SgiGuardianRuntime {
             evidenceRefs = tlEvRefs
         )
         if (tlRisk != "LOW" || trace.canonicalAssessment.recommendedProtectiveAction != com.susagi.intelligence.ProtectiveActionRecommendation.ALLOW_WITH_GUIDANCE) {
+            val rawAct = trace.rawProposedProtectiveAction?.takeIf { it.isNotBlank() }
+            val normAct = trace.proposedProtectiveAction?.takeIf { it.isNotBlank() }
+                ?: trace.canonicalAssessment.recommendedProtectiveAction.name
+            val actionNote = if (!rawAct.isNullOrBlank() && rawAct != normAct) {
+                "rawAction=$rawAct normalizedAction=$normAct policyAction=${trace.canonicalAssessment.recommendedProtectiveAction.name}"
+            } else {
+                "action=${trace.canonicalAssessment.recommendedProtectiveAction.name}"
+            }
+            val authState = trace.communicationAuthorization?.let { if (it.authorized) "AUTHORIZED" else "DENIED(${it.reason})" } ?: "RECOMMENDATION_ONLY"
+            val execState = trace.communicationExecutionOutcome?.rtcMediaStatus?.name ?: "NOT_EXECUTED"
             com.susagi.trustledger.TrustLedgerRecorder.recordAsync(
                 context = persistedAppContext,
                 incidentId = tlIncId,
@@ -302,7 +313,7 @@ object SgiGuardianRuntime {
                 actor = "SgiGuardianRuntime",
                 modelIdentity = tlModel,
                 riskBand = tlRisk,
-                summary = "stage=PROTECTIVE_ACTION_PROPOSED action=${trace.canonicalAssessment.recommendedProtectiveAction.name} risk=$tlRisk",
+                summary = "stage=PROTECTIVE_ACTION_PROPOSED $actionNote policy=$authState exec=$execState risk=$tlRisk",
                 evidenceRefs = tlEvRefs
             )
         }
@@ -644,6 +655,71 @@ object SgiGuardianRuntime {
     private var researchAiHealthVerified: Boolean = false
 
     @Volatile
+    private var autoRecoveryJob: kotlinx.coroutines.Job? = null
+
+    @Volatile
+    private var autoRecoveryRunning: Boolean = false
+
+    private val autoRecoveryLock = Any()
+
+    fun cancelBoundedResearchAiAutoRecovery() {
+        synchronized(autoRecoveryLock) {
+            autoRecoveryJob?.cancel()
+            autoRecoveryJob = null
+            autoRecoveryRunning = false
+        }
+    }
+
+    /**
+     * Directive 025 Phase 8: Bounded single-flight automatic recovery with exponential backoff.
+     * - Respects explicit persisted user consent; stops immediately on user disconnect or revoke.
+     * - Preserves TLS certificate pinning and SHA-256 adapter verification on every attempt.
+     * - Never claims NEURAL_AI_CONNECTED before an authenticated health check succeeds.
+     */
+    fun ensureAutoRecoveryRunning(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        if (!hasPersistedResearchConsent(appCtx) || readStagedLocalResearchAiConfig(appCtx) == null) return
+        if (researchAiHealthVerified && hostedResearchClient != null) return
+        synchronized(autoRecoveryLock) {
+            if (autoRecoveryRunning && autoRecoveryJob?.isActive == true) return
+            autoRecoveryRunning = true
+            autoRecoveryJob = runtimeScope.launch(Dispatchers.IO) {
+                val backoffsMs = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L, 30_000L)
+                try {
+                    for ((idx, waitMs) in backoffsMs.withIndex()) {
+                        kotlinx.coroutines.delay(waitMs)
+                        if (!hasPersistedResearchConsent(appCtx) || readStagedLocalResearchAiConfig(appCtx) == null) break
+                        if (researchAiHealthVerified && hostedResearchClient != null) break
+                        val res = connectStagedLocalResearchAi(appCtx, grantConsentNow = false)
+                        if (res.isSuccess) break
+                        val errMsg = res.exceptionOrNull()?.message.orEmpty()
+                        if (errMsg.contains("MISMATCH", ignoreCase = true) ||
+                            errMsg.contains("CERT", ignoreCase = true) ||
+                            errMsg.contains("HTTP_401", ignoreCase = true)
+                        ) {
+                            // Fail closed immediately on auth/pin/SHA violations — do not spin!
+                            break
+                        }
+                        if (idx == backoffsMs.lastIndex) {
+                            synchronized(initLock) {
+                                updateResearchAiStateLocked(
+                                    NeuralAiConnectionState.AI_UNAVAILABLE,
+                                    "Auto-recovery stopped after ${backoffsMs.size} attempts ($errMsg). Tap Retry AI."
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(autoRecoveryLock) {
+                        autoRecoveryRunning = false
+                        autoRecoveryJob = null
+                    }
+                }
+            }
+        }
+    }
+
+    @Volatile
     private var lastResearchAiState: NeuralAiConnectionState = NeuralAiConnectionState.FAST_SCREENING_ONLY
 
     @Volatile
@@ -690,6 +766,7 @@ object SgiGuardianRuntime {
             researchAiHealthVerified = false
             _operatingMode.value = GuardianOperatingMode.NATIVE_ON_DEVICE
             if (revokeConsent) {
+                cancelBoundedResearchAiAutoRecovery()
                 val cur = memorySystem.getVerifiedPreferences()
                 memorySystem.updateVerifiedPreferences(
                     cur.copy(explicitRemoteAiConsent = false, remoteAiActiveDisclaimerAccepted = false)
@@ -1017,6 +1094,7 @@ object SgiGuardianRuntime {
             val msg = "Hosted Research (Experimental): $adpId (sha256=$shaShort…)"
             synchronized(initLock) {
                 researchAiHealthVerified = true
+                cancelBoundedResearchAiAutoRecovery()
                 _operatingMode.value = GuardianOperatingMode.HOSTED_RESEARCH
                 persistOperatingModeLocked()
                 updateResearchAiStateLocked(NeuralAiConnectionState.NEURAL_AI_CONNECTED, msg)
@@ -1038,6 +1116,9 @@ object SgiGuardianRuntime {
                 updateResearchAiStateLocked(nextState, reason)
             }
             replaceModelClient(null)
+            if (nextState == NeuralAiConnectionState.AI_UNAVAILABLE && hasPersistedResearchConsent(appCtx)) {
+                ensureAutoRecoveryRunning(appCtx)
+            }
         }
     }
 
@@ -1264,6 +1345,7 @@ object SgiGuardianRuntime {
      */
     fun releaseResources() {
         synchronized(initLock) {
+            cancelBoundedResearchAiAutoRecovery()
             generationEpoch.incrementAndGet()
             persistenceRestoredForProcess = false
             scheduler.stopWorker()

@@ -193,6 +193,10 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
     var benchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var benchResult by remember { mutableStateOf<InteractiveBenchmarkResult?>(null) }
 
+    // Directive 025 Phases 6 & 7: Authenticated Development Voice Call (Non-Agora) + Whisper Streaming
+    val devCallState by DevVoiceCallBridge.state.collectAsState()
+    var devCallRoomInput by remember { mutableStateOf("gx_demo01") }
+
     suspend fun getSenderBearer(): String? = withContext(Dispatchers.IO) {
         val base = VoipCallViewModel.resolveBackendUrl(context)
         val pid = VoipCallViewModel.resolveOrCreateParticipantId(context)
@@ -339,6 +343,9 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                 aiBusy = true
                 val res = SgiGuardianRuntime.restoreAuthorizedResearchAiIfConsented(context)
                 aiConnectionStatus = res.getOrElse { "AI unavailable: ${it.message}" }
+                if (res.isFailure) {
+                    SgiGuardianRuntime.ensureAutoRecoveryRunning(context)
+                }
                 aiBusy = false
             } else {
                 aiConnectionStatus = "Staged local AI ready (${stagedAiCfg!!.modelLabel}) — tap Enable AI to authorize (Experimental)"
@@ -672,6 +679,166 @@ fun TrustLedgerDashboard(onBack: () -> Unit = {}) {
                                     ) { Text("Refresh Status", fontSize = 10.sp) }
                                 }
                                 Text(companionNote, color = GxTextLo, fontSize = 9.sp)
+                            }
+                        }
+                    }
+                    // Directive 025 Phases 6 & 7: Authenticated Development Voice Call (Non-Agora) + Live Whisper Streaming
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = GxSurface),
+                            border = BorderStroke(
+                                1.dp,
+                                when (devCallState.status) {
+                                    "CONNECTED" -> GxSafe.copy(alpha = 0.6f)
+                                    "RINGING", "PAUSED" -> GxWarning.copy(alpha = 0.7f)
+                                    else -> GxBorder
+                                }
+                            ),
+                            shape = GxShapeMd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("DEVELOPMENT VOICE CALL (NON-AGORA)", color = GxPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    Text(
+                                        devCallState.status,
+                                        color = when (devCallState.status) {
+                                            "CONNECTED" -> GxSafe
+                                            "RINGING", "PAUSED" -> GxWarning
+                                            "ERROR" -> GxDanger
+                                            else -> GxTextMid
+                                        },
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    "Inbound/lab PCM relay (`16kHz`) → live Whisper CPU streaming → instant shield + async Qwen AI → TrustLedger. NOT production Agora.",
+                                    color = GxTextMid,
+                                    fontSize = 10.sp
+                                )
+                                OutlinedTextField(
+                                    value = devCallRoomInput,
+                                    onValueChange = { devCallRoomInput = it },
+                                    label = { Text("Room Code", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                devCallState.incomingCall?.let { inc ->
+                                    Surface(color = GxWarningSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("Incoming Dev Call from ${inc.callerId} (room ${inc.channelName})", color = GxWarning, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = { DevVoiceCallBridge.acceptOrJoinCall(context, inc.channelName, sendAcceptAction = true) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = GxSafe),
+                                                    shape = GxShapeSm
+                                                ) { Text("Accept Call", fontSize = 10.sp, color = GxBase, fontWeight = FontWeight.Bold) }
+                                                OutlinedButton(
+                                                    onClick = { DevVoiceCallBridge.declineIncomingCall(context) },
+                                                    shape = GxShapeSm
+                                                ) { Text("Decline", fontSize = 10.sp, color = GxDanger) }
+                                            }
+                                        }
+                                    }
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (devCallState.status !in setOf("CONNECTED", "PAUSED", "CONNECTING")) {
+                                        Button(
+                                            onClick = { DevVoiceCallBridge.acceptOrJoinCall(context, devCallRoomInput, sendAcceptAction = false) },
+                                            shape = GxShapeSm
+                                        ) { Text("Join Dev Call", fontSize = 10.sp) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (devCallState.status == "LISTENING") DevVoiceCallBridge.stopListeningForCalls()
+                                                else DevVoiceCallBridge.startListeningForCalls(context)
+                                            },
+                                            shape = GxShapeSm
+                                        ) { Text(if (devCallState.status == "LISTENING") "Stop Listening" else "Listen for Calls", fontSize = 10.sp) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { DevVoiceCallBridge.toggleMute() },
+                                            shape = GxShapeSm
+                                        ) { Text(if (devCallState.isMuted) "Unmute" else "Mute", fontSize = 10.sp) }
+                                        Button(
+                                            onClick = { DevVoiceCallBridge.togglePauseCall(context) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = GxWarning),
+                                            shape = GxShapeSm
+                                        ) { Text(if (devCallState.isPaused) "Resume Audio" else "Pause Audio", fontSize = 10.sp, color = GxBase, fontWeight = FontWeight.Bold) }
+                                        Button(
+                                            onClick = {
+                                                DevVoiceCallBridge.endCall(notifyPeer = true)
+                                                scope.launch { delay(500); reloadAll(preferIncidentId = devCallState.callIncidentId.ifBlank { null }) }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = GxDanger),
+                                            shape = GxShapeSm
+                                        ) { Text("End Call", fontSize = 10.sp) }
+                                    }
+                                }
+                                if (devCallState.callIncidentId.isNotBlank()) {
+                                    Text(
+                                        "Incident: ${devCallState.callIncidentId} · RX: ${devCallState.rxBytes} B (${devCallState.rxChunks} ch) · Whisper WS: ${if (devCallState.whisperStreamingConnected) "LIVE" else "OFF"}",
+                                        color = GxTextLo,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                if (devCallState.partialTranscript.isNotBlank()) {
+                                    Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Live: ${devCallState.partialTranscript}", color = GxPrimary, fontSize = 10.5.sp, modifier = Modifier.padding(6.dp))
+                                    }
+                                }
+                                if (devCallState.finalTranscripts.isNotEmpty()) {
+                                    Surface(color = GxSurfaceAlt, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Text(devCallState.finalTranscripts.joinToString(" "), color = GxTextHi, fontSize = 10.5.sp, modifier = Modifier.padding(6.dp))
+                                    }
+                                }
+                                devCallState.preliminaryWarning?.let { w ->
+                                    Surface(color = GxWarningSoft, shape = GxShapeSm, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Stage A Call Warning: $w", color = GxWarning, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(6.dp))
+                                    }
+                                }
+                                devCallState.neuralRiskBand?.let { band ->
+                                    Surface(
+                                        color = if (band == "HIGH" || band == "CRITICAL") GxDangerSoft else GxSafeSoft,
+                                        shape = GxShapeSm,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                "Stage B Neural Call Verdict: $band · ${devCallState.neuralCategory.orEmpty()}",
+                                                color = if (band == "HIGH" || band == "CRITICAL") GxDanger else GxSafe,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            devCallState.neuralExplanation?.let { Text(it, color = GxTextHi, fontSize = 10.sp) }
+                                            devCallState.neuralModelIdentity?.let { Text("Source: $it", color = GxTextLo, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace) }
+                                            if (band == "HIGH" || band == "CRITICAL" || band == "REVIEW") {
+                                                Button(
+                                                    onClick = {
+                                                        pendingAlertDialogTarget = Triple(
+                                                            devCallState.callIncidentId,
+                                                            band,
+                                                            devCallState.neuralCategory ?: "SUSPICIOUS_CALL"
+                                                        )
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = GxDanger),
+                                                    shape = GxShapeSm
+                                                ) { Text("Alert Trusted Contact", fontSize = 10.sp) }
+                                            }
+                                        }
+                                    }
+                                }
+                                devCallState.actionReceipt?.let { Text(it, color = GxSafe, fontSize = 9.sp, fontFamily = FontFamily.Monospace) }
+                                devCallState.error?.let { Text(it, color = GxDanger, fontSize = 9.5.sp) }
+                                if (devCallState.callIncidentId.isNotBlank() && devCallState.status == "ENDED") {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            reloadAll(preferIncidentId = devCallState.callIncidentId)
+                                            selectedTab = 1
+                                        }
+                                    }) { Text("Open Call Incident Timeline →", fontSize = 10.5.sp) }
+                                }
                             }
                         }
                     }

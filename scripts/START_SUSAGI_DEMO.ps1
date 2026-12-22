@@ -28,6 +28,7 @@ param(
     [switch]$RotateSecrets
 )
 $ErrorActionPreference = "Stop"
+$LaunchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ServerDir = Join-Path $RepoRoot "server"
@@ -104,7 +105,19 @@ function Write-ProtectedDotEnv([string]$Path, $Map) {
     } catch { }
 }
 
+if (Test-Path $ConfigFile) {
+    try {
+        $null = Get-Content $ConfigFile -Encoding UTF8 -ErrorAction Stop
+    } catch {
+        Write-Error "Existing protected config $ConfigFile cannot be read ($($_.Exception.Message)). Refusing to silently overwrite checkpoint secrets."
+        exit 1
+    }
+}
 $cfg = Read-DotEnv $ConfigFile
+if ((Test-Path $ConfigFile) -and (-not $cfg.Contains("TRUSTLEDGER_CHECKPOINT_SECRET") -or -not $cfg["TRUSTLEDGER_CHECKPOINT_SECRET"])) {
+    Write-Error "Existing $ConfigFile is missing TRUSTLEDGER_CHECKPOINT_SECRET. Refusing to silently rotate checkpoint key; inspect or pass -RotateSecrets explicitly."
+    exit 1
+}
 $changed = $false
 foreach ($entry in @(
     @{ k = "SESSION_TOKEN_SECRET"; n = 32; p = "" },
@@ -357,9 +370,11 @@ Write-Host "[Demo 6/8] adb reverse active: backend tcp:$BackendPort $RInfo"
 
 # 7. Install APK if missing or forced
 if (-not $ApkPath) {
-    $pkgCand = Join-Path (Split-Path -Parent $RepoRoot) "SUSAGI_NEXATHON_FINAL_V5\01_APK\susagi-v3-dir024-debug.apk"
+    $parentRoot = Split-Path -Parent $RepoRoot
+    $v6Cand = Join-Path $parentRoot "SUSAGI_NEXATHON_FINAL_V6\01_APK\susagi-v3-dir025-debug.apk"
+    $v5Cand = Join-Path $parentRoot "SUSAGI_NEXATHON_FINAL_V5\01_APK\susagi-v3-dir024-debug.apk"
     $bldCand = Join-Path $RepoRoot "app\build\outputs\apk\debug\app-debug.apk"
-    $ApkPath = if (Test-Path $pkgCand) { $pkgCand } else { $bldCand }
+    $ApkPath = if (Test-Path $v6Cand) { $v6Cand } elseif (Test-Path $v5Cand) { $v5Cand } else { $bldCand }
 }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
@@ -437,14 +452,33 @@ if ($OpenCompanion) {
         Write-Host "[Demo 8/8] Opened Trusted-Contact Companion: http://127.0.0.1:$BackendPort/companion"
     } catch { }
 }
+$LaunchStopwatch.Stop()
+$totalSec = [math]::Round($LaunchStopwatch.Elapsed.TotalSeconds, 1)
+$companionOk = $false
+try {
+    $cr = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/companion" -UseBasicParsing -TimeoutSec 3
+    $companionOk = ($cr.StatusCode -eq 200)
+} catch { }
+$aiLiveOk = $false
+if ($aiReadyInfo -and $aiReadyInfo.pid) {
+    $aiLiveOk = ($null -ne (Get-Process -Id $aiReadyInfo.pid -ErrorAction SilentlyContinue))
+    if ($aiLiveOk -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+        $hc = (& curl.exe -sk --max-time 3 -H "Authorization: Bearer $($cfg['SUSAGI_LOCAL_REF_TOKEN'])" "https://127.0.0.1:$AiPort/v1/health" 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not ($hc -match '"status"\s*:\s*"(ok|ready)"')) { $aiLiveOk = $false }
+    }
+}
+$wLiveOk = ($null -ne $whisperReadyInfo)
+$devCallReady = [bool]($Health.agora.devRelayAvailable -eq $true)
 Write-Host ""
-Write-Host "=== READY FOR JUDGE DEMO (DIRECTIVE 024) ==="
-Write-Host "  Backend URL (via adb reverse): http://127.0.0.1:$BackendPort"
-Write-Host "  Companion URL (zero admin key): http://127.0.0.1:$BackendPort/companion"
-Write-Host "  TrustLedger Store:             $StorePath"
-$AiStatusLine = if ($aiReadyInfo) { "ACTIVE (Experimental RESEARCH_REFERENCE: $($aiReadyInfo.adapter_id), quant=$($aiReadyInfo.quant_mode)) - async /v1/jobs enabled" } else { "INACTIVE (Deterministic Screening mode)" }
-$WhisperLine = if ($whisperReadyInfo) { "ACTIVE (CPU INT8: $($whisperReadyInfo.model_id) on 127.0.0.1:$WhisperPort, /v1/transcribe + /ws/stt)" } else { "INACTIVE (text-only mode)" }
-Write-Host "  Local AI Server:               $AiStatusLine"
-Write-Host "  Whisper Speech Server:         $WhisperLine"
-Write-Host "  Backend Calling Key:           stored in $ConfigFile (never logged)"
-Write-Host "  Safe Shutdown:                 powershell -ExecutionPolicy Bypass -File .\scripts\STOP_SUSAGI_DEMO.ps1"
+Write-Host "=== READINESS SUMMARY (DIRECTIVE 025) - startup=${totalSec}s ==="
+Write-Host ("  {0,-22} {1}" -f "Backend", $(if ($backendHealthy) { "READY (http://127.0.0.1:$BackendPort)" } else { "UNAVAILABLE" }))
+Write-Host ("  {0,-22} {1}" -f "TrustLedger", $(if ($Spec.schemaVersion) { "READY ($($Spec.schemaVersion), keyId=$($Spec.checkpointKeyId), mode=$($Spec.checkpointKeyMode))" } else { "UNAVAILABLE" }))
+Write-Host ("  {0,-22} {1}" -f "Whisper", $(if ($wLiveOk) { "READY ($($whisperReadyInfo.model_id) CPU INT8 on :$WhisperPort)" } else { "UNAVAILABLE" }))
+Write-Host ("  {0,-22} {1}" -f "Neural AI", $(if ($aiLiveOk) { "READY (Experimental $($aiReadyInfo.adapter_id), quant=$($aiReadyInfo.quant_mode))" } else { "UNAVAILABLE (Deterministic Screening active)" }))
+Write-Host ("  {0,-22} {1}" -f "Companion", $(if ($companionOk) { "READY (http://127.0.0.1:$BackendPort/companion, zero admin key)" } else { "UNAVAILABLE" }))
+Write-Host ("  {0,-22} {1}" -f "Android Emulator", $(if ($appPid) { "READY ($($devLine.Line.Trim()), app PID $appPid)" } else { "UNAVAILABLE" }))
+Write-Host ("  {0,-22} {1}" -f "Development Calling", $(if ($devCallReady) { "AVAILABLE (DEV_ONLY_AUDIO_RELAY_NOT_PRODUCTION_AGORA)" } else { "UNAVAILABLE" }))
+Write-Host "  Selected APK:          $ApkPath"
+Write-Host "  TrustLedger Store:     $StorePath"
+Write-Host "  Backend Calling Key:   stored in $ConfigFile (never logged)"
+Write-Host "  Safe Shutdown:         powershell -ExecutionPolicy Bypass -File .\scripts\STOP_SUSAGI_DEMO.ps1"

@@ -55,13 +55,45 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
     const storePath = dataPath || path.join(__dirname, '..', '.data', 'dev_companion_store.json');
 
     let state = { enrollments: {}, pairings: {}, recipientSessions: {}, alerts: [] };
+    let migratedLegacyPairings = false;
     try {
         if (fs.existsSync(storePath)) {
             const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8'));
             if (parsed && typeof parsed === 'object') {
+                const rawPairings = parsed.pairings || {};
+                const cleanPairings = {};
+                const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+                for (const [k, entry] of Object.entries(rawPairings)) {
+                    if (!entry || typeof entry !== 'object') {
+                        migratedLegacyPairings = true;
+                        continue;
+                    }
+                    const hashKey = (typeof entry.pairingCodeHash === 'string' && entry.pairingCodeHash.length === 64)
+                        ? entry.pairingCodeHash
+                        : sha256Hex(String(k).trim().toUpperCase());
+                    if (k !== hashKey) migratedLegacyPairings = true;
+                    // Prune expired/revoked pairing entries older than 24h while keeping active/recent redemption hashes
+                    const isOldInactive = (entry.expiresAtMs && entry.expiresAtMs < cutoffMs) &&
+                        (entry.redeemedAtMs || entry.revokedAtMs || entry.expiresAtMs < cutoffMs);
+                    if (isOldInactive) {
+                        migratedLegacyPairings = true;
+                        continue;
+                    }
+                    cleanPairings[hashKey] = {
+                        ...entry,
+                        pairingCodeHash: hashKey,
+                    };
+                }
+                const cleanEnrollments = {};
+                for (const [uid, enr] of Object.entries(parsed.enrollments || {})) {
+                    if (enr && typeof enr === 'object') {
+                        if (enr.pairingCode) migratedLegacyPairings = true;
+                        cleanEnrollments[uid] = { ...enr, pairingCode: null };
+                    }
+                }
                 state = {
-                    enrollments: parsed.enrollments || {},
-                    pairings: parsed.pairings || {},
+                    enrollments: cleanEnrollments,
+                    pairings: cleanPairings,
                     recipientSessions: parsed.recipientSessions || {},
                     alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
                 };
@@ -76,6 +108,10 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
             fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
             fs.renameSync(tmp, storePath);
         } catch (_err) {}
+    }
+
+    if (migratedLegacyPairings) {
+        persist();
     }
 
     function verifyRecipientToken(req, res, next) {
@@ -149,9 +185,11 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
             : 'tc-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 
         const pairingCode = generatePairingCode();
+        const pairingCodeHash = sha256Hex(pairingCode);
         const pairingExpiresAtMs = now + PAIRING_TTL_MS;
-        state.pairings[pairingCode] = {
-            pairingCodeHash: sha256Hex(pairingCode),
+        // Directive 025 Phase 9: Store ONLY SHA-256 hash as key (zero plaintext pairing codes persisted on disk).
+        state.pairings[pairingCodeHash] = {
+            pairingCodeHash,
             ownerUid,
             contactId,
             contactLabel,
@@ -160,7 +198,7 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
             redeemedAtMs: null,
             revokedAtMs: null,
         };
-        const enrollment = {
+        const persistedEnrollment = {
             ownerUid,
             contactId,
             contactLabel,
@@ -169,13 +207,14 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
             enrolledAtMs: now,
             paired: Boolean(existing && existing.contactId === contactId && existing.paired),
             pairedClientId: (existing && existing.contactId === contactId) ? (existing.pairedClientId || null) : null,
-            pairingCode,
+            // Directive 025 Phase 9: NEVER persist plaintext one-time pairing code to disk.
+            pairingCode: null,
             pairingExpiresAtMs,
             provider: COMPANION_PROVIDER_LABEL,
         };
-        state.enrollments[ownerUid] = enrollment;
+        state.enrollments[ownerUid] = persistedEnrollment;
         persist();
-        return res.status(200).json(enrollment);
+        return res.status(200).json({ ...persistedEnrollment, pairingCode });
     });
 
     router.get('/api/dev/companion/enrollment', authVerifier, (req, res) => {
@@ -212,10 +251,17 @@ function createDevCompanionRouter({ authVerifier, dataPath }) {
     // RECIPIENT: Pair using ONLY the scoped pairing code (never requires admin CALLING_APP_KEY!)
     router.post('/api/dev/companion/pair', (req, res) => {
         const rawCode = String(req.body?.pairingCode || '').trim().toUpperCase();
+        const rawCodeHash = sha256Hex(rawCode);
         const clientId = String(req.body?.clientId || ('browser-' + crypto.randomBytes(3).toString('hex')))
             .replace(/[^A-Za-z0-9_-]/g, '')
             .slice(0, 64);
-        const pairing = state.pairings[rawCode];
+        let pairing = null;
+        for (const [k, entry] of Object.entries(state.pairings)) {
+            if (entry && constantTimeEqualsHex(entry.pairingCodeHash || k, rawCodeHash)) {
+                pairing = entry;
+                break;
+            }
+        }
         if (!pairing) {
             return res.status(401).json({ error: 'INVALID_PAIRING_CODE', provider: COMPANION_PROVIDER_LABEL });
         }

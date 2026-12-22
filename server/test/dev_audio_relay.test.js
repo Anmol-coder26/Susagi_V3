@@ -231,11 +231,98 @@ test('dev-only two-client audio relay enforces auth, invites, exchanges bidirect
         assert.equal(pauseRes.accepted, true);
         assert.equal(pauseRes.status, 'PAUSED');
         assert.equal(pauseRes.provider, 'DEV_ONLY_AUDIO_RELAY_NOT_PRODUCTION_AGORA');
+
+        // 7. Directive 025 Phase 6: Open lab invite ('*') & /dev/call/status check
+        const openInv = await (await fetch(`${base}/dev/call/invite`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authA.sessionToken}` },
+            body: JSON.stringify({ channelName: 'gx_open01', calleeId: '*' }),
+        })).json();
+        assert.equal(openInv.status, 'RINGING');
+        const pendingOpenB = await (await fetch(`${base}/dev/call/pending`, {
+            headers: { Authorization: `Bearer ${authB.sessionToken}` },
+        })).json();
+        assert.ok(pendingOpenB.calls.some((c) => c.channelName === 'gx_open01'));
+        const statusOpen = await (await fetch(`${base}/dev/call/status?channel=gx_open01`, {
+            headers: { Authorization: `Bearer ${authB.sessionToken}` },
+        })).json();
+        assert.equal(statusOpen.call.status, 'RINGING');
     } finally {
         wsA?.socket?.destroy();
         wsB?.socket?.destroy();
         app.locals.stopBackgroundTasks();
         await new Promise((r) => server.close(r));
         process.env = prevEnv;
+    }
+});
+
+test('Directive 025 Phase 9: dev_companion stores only SHA-256 pairing keys, migrates legacy keys, and enforces single-use', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const express = require('express');
+    const { createDevCompanionRouter } = require('../routes/dev_companion');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'susagi-comp-test-'));
+    const storeFile = path.join(tmpDir, 'dev_companion_store.json');
+    const legacyCode = 'SG-TEST-1234';
+    const legacyHash = crypto.createHash('sha256').update(legacyCode).digest('hex');
+    fs.writeFileSync(storeFile, JSON.stringify({
+        enrollments: {},
+        pairings: {
+            [legacyCode]: {
+                pairingCodeHash: legacyHash,
+                ownerUid: 'legacy-owner',
+                contactId: 'tc-legacy',
+                contactLabel: 'Legacy Synthetic',
+                createdAtMs: Date.now() - 1000,
+                expiresAtMs: Date.now() + 60000,
+                redeemedAtMs: Date.now() - 500,
+                revokedAtMs: null,
+            },
+        },
+        recipientSessions: {},
+        alerts: [],
+    }), 'utf8');
+
+    const app = express();
+    app.use(express.json());
+    const auth = (req, _res, next) => { req.user = { uid: 'sender-u1' }; next(); };
+    app.use(createDevCompanionRouter({ authVerifier: auth, dataPath: storeFile }));
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+        // Legacy plaintext key migrated to hash-only key on startup
+        const afterMig = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+        assert.equal(Object.keys(afterMig.pairings).some((k) => k.startsWith('SG-')), false);
+        assert.ok(afterMig.pairings[legacyHash]);
+
+        // Enroll new code -> disk stores ONLY SHA-256 hash key
+        const enr = await (await fetch(`${base}/api/dev/companion/enroll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contactLabel: 'Priya Synthetic', synthetic: true, explicitConsent: true }),
+        })).json();
+        assert.ok(enr.pairingCode && enr.pairingCode.startsWith('SG-'));
+        const onDiskRaw = fs.readFileSync(storeFile, 'utf8');
+        assert.equal(onDiskRaw.includes(enr.pairingCode), false, 'Plaintext pairing code must NOT persist on disk');
+
+        // Single-use pairing succeeds once and rejects replay with 409
+        const p1 = await fetch(`${base}/api/dev/companion/pair`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pairingCode: enr.pairingCode, clientId: 'edge-01' }),
+        });
+        assert.equal(p1.status, 200);
+        const p2 = await fetch(`${base}/api/dev/companion/pair`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pairingCode: enr.pairingCode, clientId: 'edge-02' }),
+        });
+        assert.equal(p2.status, 409);
+    } finally {
+        await new Promise((r) => server.close(r));
+        fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });

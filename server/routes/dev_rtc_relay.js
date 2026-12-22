@@ -130,11 +130,27 @@ function createDevAudioRelay({ verifyAuthToken, verifyBearerToken, validateChann
         app.get('/dev/call/pending', guardMiddleware, verifyAuthToken, (req, res) => {
             const pending = [];
             for (const call of devCalls.values()) {
-                if (call.calleeId === req.user.uid && call.status === 'RINGING') {
+                const openLabMatch = call.calleeId === '*' && call.callerId !== req.user.uid;
+                if ((call.calleeId === req.user.uid || openLabMatch) && call.status === 'RINGING') {
                     pending.push(call);
                 }
             }
             return res.json({ calls: pending, provider: DEV_PROVIDER_LABEL });
+        });
+
+        app.get('/dev/call/status', guardMiddleware, verifyAuthToken, (req, res) => {
+            const channelName = validateChannelName(req.query?.channel || req.query?.channelName || '');
+            if (!channelName) {
+                return res.status(400).json({ error: 'INVALID_CHANNEL', provider: DEV_PROVIDER_LABEL });
+            }
+            const call = devCalls.get(channelName);
+            const room = wsRooms.get(channelName);
+            return res.json({
+                channelName,
+                call: call || null,
+                peerCount: room ? room.size : 0,
+                provider: DEV_PROVIDER_LABEL,
+            });
         });
 
         app.post('/dev/call/:action', guardMiddleware, verifyAuthToken, (req, res) => {

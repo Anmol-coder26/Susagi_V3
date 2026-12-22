@@ -581,6 +581,7 @@ data class AgentExecutionTrace(
     val memoryHintsUsed: List<String> = emptyList(),
     val modelOutputDiscarded: Boolean = false,
     val proposedProtectiveAction: String? = null,
+    val rawProposedProtectiveAction: String? = null,
     val communicationAuthorization: CentralActionAuthorization? = null,
     val communicationExecutionOutcome: CommunicationExecutionOutcome? = null,
     val iterationDecisions: List<IterationDecisionRecord> = emptyList(),
@@ -667,6 +668,9 @@ data class AgentExecutionTrace(
         })
         val primaryDestAuth = destinationRecords.firstOrNull()?.authorization
         root.put("proposedProtectiveAction", proposedProtectiveAction ?: primaryDestAuth?.boundActionType?.name ?: "NONE")
+        if (!rawProposedProtectiveAction.isNullOrBlank()) {
+            root.put("rawProposedProtectiveAction", rawProposedProtectiveAction)
+        }
         root.put(
             "independentAuthorization",
             primaryDestAuth?.takeIf { !it.authorized }?.reason
@@ -1722,7 +1726,19 @@ class GuardianAgentOrchestrator(
                             verifiedModelDec.proposedProtectiveAction in (highProtectiveProposals + reviewProtectiveProposals))) ||
                     modelHighSeverityFinding) -> {
                 modelInfluenced = true
-                val modelCat = verifiedModelDec?.threatCategories?.firstOrNull()?.uppercase(Locale.ROOT)
+                val rawModelCat = verifiedModelDec?.threatCategories?.firstOrNull()?.uppercase(Locale.ROOT)
+                // Directive 025 Phase 5: Do not overclaim LEGAL_AUTHORITY_IMPERSONATION unless transcript supports legal/law-enforcement authority.
+                val modelCat = if (rawModelCat == "LEGAL_AUTHORITY_IMPERSONATION") {
+                    val obsLower = observation.rawContent.lowercase(Locale.ROOT)
+                    val hasLegalEvidence = listOf(
+                        "police", "court", "cbi", "arrest", "warrant", "fir", "judge",
+                        "lawyer", "summons", "cyber cell", "narcotics", "customs", "crime branch",
+                        "digital arrest", "enforcement directorate", "high court", "supreme court"
+                    ).any { it in obsLower }
+                    if (hasLegalEvidence) rawModelCat else "AUTHORITY_OR_ENTITY_IMPERSONATION"
+                } else {
+                    rawModelCat
+                }
                 val mergedEvidence = (
                     baseTopAssessment.detectedEvidence +
                         (highDestAssessment?.detectedEvidence ?: emptyList()) +
@@ -2143,6 +2159,7 @@ class GuardianAgentOrchestrator(
             memoryHintsUsed = memoryHintsResult.hints,
             modelOutputDiscarded = modelOutputDiscarded,
             proposedProtectiveAction = proposedCommAction?.name ?: finalModelDecision?.proposedProtectiveAction,
+            rawProposedProtectiveAction = finalModelDecision?.rawProposedProtectiveAction,
             communicationAuthorization = commAuthorization,
             communicationExecutionOutcome = commOutcome,
             iterationDecisions = iterationDecisions.toList(),

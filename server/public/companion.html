@@ -64,16 +64,35 @@
   </div>
 
   <div class="card">
-    <h3>3. Development Voice Relay Peer (Optional · Non-Agora)</h3>
-    <div style="font-size:12px;color:#94a3b8;margin-bottom:6px;">
-      Two-party local PCM relay (`16kHz 16-bit LE mono`) using a separate dev calling key. Audio is relayed strictly for authorized lab verification.
+    <div class="row">
+      <h3 style="margin:0;">3. Development Voice Call (Non-Agora Relay)</h3>
+      <span id="callBadge" class="badge">IDLE</span>
     </div>
-    <input id="relayKey" type="password" placeholder="Calling App Key (optional for voice relay)" size="30" />
-    <input id="roomCode" type="text" value="gx_demo01" size="14" />
-    <button onclick="joinRelay()">Join Relay Call</button>
-    <button class="warnbtn" onclick="sendDemoSpeechWav()">Send Test Tone</button>
-    <button class="ghost" onclick="toggleMic()" id="micBtn">Start Live Mic</button>
-    <button class="ghost" onclick="leaveRelay()">End</button>
+    <div style="font-size:12px;color:#94a3b8;margin:6px 0;">
+      Authenticated two-party local PCM relay (<code>16kHz 16-bit LE mono</code>). Streams real audio bytes into Android → Whisper CPU streaming. <b>NOT production Agora.</b>
+    </div>
+    <div>
+      <input id="relayKey" type="password" placeholder="Dev Calling App Key" size="26" />
+      <input id="roomCode" type="text" value="gx_demo01" size="12" />
+      <input id="calleeId" type="text" value="*" placeholder="Callee ID (* = open lab)" size="18" />
+    </div>
+    <div style="margin-top:4px;">
+      <button onclick="authenticateRelayAndPoll()">Auth &amp; Listen</button>
+      <button onclick="inviteAndJoinCall()">Initiate Call</button>
+      <button class="ghost" onclick="joinRelay()">Join Room</button>
+      <button class="ok" id="acceptBtn" style="display:none;" onclick="acceptIncomingCall()">Accept</button>
+      <button class="warnbtn" id="declineBtn" style="display:none;" onclick="declineIncomingCall()">Decline</button>
+      <button class="ghost" onclick="toggleMuteCall()" id="muteCallBtn">Mute TX</button>
+      <button class="ghost" onclick="toggleMic()" id="micBtn">Start Live Mic</button>
+      <button class="warnbtn" onclick="sendDemoSpeechWav()">Send Test Tone</button>
+      <button class="ghost" onclick="endRelayCall()">End Call</button>
+    </div>
+    <div style="margin-top:8px;padding:8px;border:1px dashed #334155;border-radius:8px;">
+      <div style="font-size:11.5px;color:#cbd5e1;margin-bottom:4px;"><b>Stream Speech Audio File (WAV → real-time 16kHz PCM16 over WebSocket)</b></div>
+      <input id="wavCallFile" type="file" accept=".wav,audio/wav" />
+      <button class="ok" id="streamWavBtn" onclick="streamSelectedWav()">Stream WAV Audio</button>
+    </div>
+    <div id="incomingCallBanner" class="meta" style="display:none;color:#fde68a;font-weight:600;margin-top:6px;"></div>
     <pre id="relayLog">Idle.</pre>
   </div>
 </div>
@@ -248,30 +267,156 @@ function logRelay(msg) {
   el.textContent = (el.textContent + '\n' + new Date().toLocaleTimeString() + ' ' + msg).trim().split('\n').slice(-10).join('\n');
 }
 
-async function joinRelay() {
+function setCallBadge(text, cls = '') {
+  const el = document.getElementById('callBadge');
+  if (el) { el.textContent = text; el.className = 'badge' + (cls ? ' ' + cls : ''); }
+}
+
+let callPollTimer = null;
+let incomingChannel = '';
+let txMuted = false;
+let wavStreamStop = false;
+
+async function ensureRelaySession() {
   const key = document.getElementById('relayKey').value.trim();
-  const ch = document.getElementById('roomCode').value.trim();
-  const pid = (session && session.clientId) || 'browser-caller-01';
-  if (key) {
-    const r = await fetch('/auth/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-calling-app-key': key },
-      body: JSON.stringify({ participantId: pid, deviceId: pid }),
-    });
-    const d = await r.json();
-    if (!r.ok || !d.sessionToken) return logRelay('Auth failed: HTTP ' + r.status);
-    relayToken = d.sessionToken;
+  if (relayToken && !key) return relayToken;
+  if (!key) { logRelay('Enter Dev Calling App Key first.'); return ''; }
+  const pid = 'browser-caller-01';
+  const r = await fetch('/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-calling-app-key': key },
+    body: JSON.stringify({ participantId: pid, deviceId: pid }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.sessionToken) {
+    logRelay('Auth failed: HTTP ' + r.status);
+    setCallBadge('AUTH FAILED', 'err');
+    return '';
   }
+  relayToken = d.sessionToken;
+  return relayToken;
+}
+
+async function authenticateRelayAndPoll() {
+  const tok = await ensureRelaySession();
+  if (!tok) return;
+  setCallBadge('LISTENING', 'ok');
+  logRelay('Authenticated Development Voice Call peer.');
+  if (callPollTimer) clearInterval(callPollTimer);
+  callPollTimer = setInterval(pollIncomingCalls, 2000);
+  await pollIncomingCalls();
+}
+
+async function pollIncomingCalls() {
+  if (!relayToken) return;
+  try {
+    const r = await fetch('/dev/call/pending', { headers: { 'Authorization': 'Bearer ' + relayToken } });
+    if (!r.ok) return;
+    const d = await r.json();
+    const calls = d.calls || [];
+    const banner = document.getElementById('incomingCallBanner');
+    const acc = document.getElementById('acceptBtn');
+    const dec = document.getElementById('declineBtn');
+    if (calls.length > 0 && (!ws || ws.readyState !== 1)) {
+      incomingChannel = calls[0].channelName;
+      banner.style.display = 'block';
+      banner.textContent = `Incoming Development Voice Call from ${calls[0].callerId} on room ${incomingChannel}`;
+      acc.style.display = 'inline-block';
+      dec.style.display = 'inline-block';
+      setCallBadge('RINGING', 'err');
+    } else if (!calls.length && (!ws || ws.readyState !== 1)) {
+      banner.style.display = 'none';
+      acc.style.display = 'none';
+      dec.style.display = 'none';
+    }
+  } catch (_e) {}
+}
+
+async function inviteAndJoinCall() {
+  const tok = await ensureRelaySession();
+  if (!tok) return;
+  const ch = document.getElementById('roomCode').value.trim() || 'gx_demo01';
+  const calleeId = document.getElementById('calleeId').value.trim() || '*';
+  const r = await fetch('/dev/call/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+    body: JSON.stringify({ channelName: ch, calleeId }),
+  });
+  if (!r.ok) return logRelay('Invite failed: HTTP ' + r.status);
+  setCallBadge('CALLING…');
+  logRelay('Invited ' + calleeId + ' on room ' + ch);
+  await joinRelay();
+}
+
+async function acceptIncomingCall() {
+  const tok = await ensureRelaySession();
+  if (!tok || !incomingChannel) return;
+  document.getElementById('roomCode').value = incomingChannel;
+  await fetch('/dev/call/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+    body: JSON.stringify({ channelName: incomingChannel }),
+  });
+  document.getElementById('incomingCallBanner').style.display = 'none';
+  document.getElementById('acceptBtn').style.display = 'none';
+  document.getElementById('declineBtn').style.display = 'none';
+  await joinRelay();
+}
+
+async function declineIncomingCall() {
+  if (!relayToken || !incomingChannel) return;
+  await fetch('/dev/call/decline', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + relayToken },
+    body: JSON.stringify({ channelName: incomingChannel }),
+  });
+  incomingChannel = '';
+  document.getElementById('incomingCallBanner').style.display = 'none';
+  document.getElementById('acceptBtn').style.display = 'none';
+  document.getElementById('declineBtn').style.display = 'none';
+  setCallBadge('DECLINED');
+  logRelay('Call declined.');
+}
+
+function toggleMuteCall() {
+  txMuted = !txMuted;
+  document.getElementById('muteCallBtn').textContent = txMuted ? 'Unmute TX' : 'Mute TX';
+  logRelay(txMuted ? 'TX muted.' : 'TX unmuted.');
+}
+
+async function joinRelay() {
+  const tok = await ensureRelaySession();
+  if (!tok) return;
+  const ch = document.getElementById('roomCode').value.trim() || 'gx_demo01';
+  if (ws && ws.readyState === 1) ws.close();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  // Note: browser WebSocket uses custom subprotocol/header or query note; DevRelay supports query? We pass Authorization via fetch-upgraded Node peer in test OR dev relay token query.
-  ws = new WebSocket(`${proto}//${location.host}/ws/dev-call-audio?channel=${encodeURIComponent(ch)}&token=${encodeURIComponent(relayToken)}`);
+  ws = new WebSocket(`${proto}//${location.host}/ws/dev-call-audio?channel=${encodeURIComponent(ch)}&token=${encodeURIComponent(tok)}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { txBytes = 0; rxBytes = 0; logRelay('Connected Development Voice Relay: ' + ch); };
-  ws.onmessage = (ev) => {
-    if (typeof ev.data === 'string') logRelay('CTRL: ' + ev.data);
-    else { rxBytes += ev.data.byteLength; logRelay('RX PCM total=' + rxBytes + 'B'); playPcm16(ev.data); }
+  ws.onopen = () => {
+    txBytes = 0; rxBytes = 0; wavStreamStop = false;
+    setCallBadge('CONNECTED', 'ok');
+    logRelay('Connected Development Voice Call: ' + ch);
   };
-  ws.onclose = () => logRelay('Disconnected (TX=' + txBytes + 'B, RX=' + rxBytes + 'B)');
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') {
+      logRelay('CTRL: ' + ev.data);
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'CALL_PAUSE') setCallBadge('PAUSED', 'err');
+        else if (msg.type === 'CALL_RESUME' || msg.type === 'CALL_ACCEPT') setCallBadge('CONNECTED', 'ok');
+        else if (msg.type === 'CALL_END') { wavStreamStop = true; setCallBadge('ENDED'); }
+      } catch (_e) {}
+    } else {
+      rxBytes += ev.data.byteLength;
+      if (rxBytes % 32000 < ev.data.byteLength) logRelay('RX PCM total=' + rxBytes + 'B');
+      playPcm16(ev.data);
+    }
+  };
+  ws.onclose = () => {
+    wavStreamStop = true;
+    setCallBadge('DISCONNECTED');
+    logRelay('Disconnected (TX=' + txBytes + 'B, RX=' + rxBytes + 'B)');
+  };
 }
 
 function playPcm16(buf) {
@@ -288,11 +433,69 @@ function playPcm16(buf) {
 
 function sendDemoSpeechWav() {
   if (!ws || ws.readyState !== 1) return logRelay('Not connected.');
+  if (txMuted) return logRelay('TX is muted.');
   const samples = new Int16Array(6400); // 400ms @ 16kHz
   for (let i = 0; i < samples.length; i++) samples[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 6000);
   ws.send(samples.buffer);
   txBytes += samples.byteLength;
   logRelay('TX PCM 400ms tone (total=' + txBytes + 'B)');
+}
+
+async function streamSelectedWav() {
+  if (!ws || ws.readyState !== 1) return logRelay('Join call room first.');
+  const inp = document.getElementById('wavCallFile');
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return logRelay('Choose a .wav file first.');
+  const btn = document.getElementById('streamWavBtn');
+  btn.disabled = true;
+  wavStreamStop = false;
+  try {
+    const raw = await file.arrayBuffer();
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await ac.decodeAudioData(raw.slice(0));
+    const targetSr = 16000;
+    const numOut = Math.ceil(decoded.duration * targetSr);
+    const off = new OfflineAudioContext(1, numOut, targetSr);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start(0);
+    const rendered = await off.startRendering();
+    await ac.close().catch(() => {});
+    const f32 = rendered.getChannelData(0);
+    const pcm16 = new Int16Array(f32.length);
+    for (let i = 0; i < f32.length; i++) {
+      pcm16[i] = Math.max(-32768, Math.min(32767, Math.round(f32[i] * 32767)));
+    }
+    const chunkSamples = 3200; // 200ms @ 16kHz (6400 bytes)
+    logRelay(`Streaming WAV "${file.name}" (${decoded.duration.toFixed(2)}s, ${pcm16.byteLength}B PCM16) over relay...`);
+    for (let offIdx = 0; offIdx < pcm16.length; offIdx += chunkSamples) {
+      if (!ws || ws.readyState !== 1 || wavStreamStop) {
+        logRelay('WAV stream interrupted/stopped.');
+        break;
+      }
+      const slice = pcm16.subarray(offIdx, Math.min(offIdx + chunkSamples, pcm16.length));
+      if (!txMuted) {
+        ws.send(slice.slice().buffer);
+        txBytes += slice.byteLength;
+      }
+      await new Promise(r => setTimeout(r, 200));
+    }
+    // Send 1.0s trailing silence so Whisper finalizes the final utterance cleanly
+    if (ws && ws.readyState === 1 && !wavStreamStop && !txMuted) {
+      const sil = new Int16Array(3200);
+      for (let s = 0; s < 5; s++) {
+        ws.send(sil.buffer);
+        txBytes += sil.byteLength;
+        await new Promise(r => setTimeout(r, 150));
+      }
+    }
+    logRelay(`WAV stream complete (TX total=${txBytes}B).`);
+  } catch (e) {
+    logRelay('WAV decode/stream error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function toggleMic() {
@@ -310,7 +513,7 @@ async function toggleMic() {
     const src = audioCtx.createMediaStreamSource(micStream);
     micNode = audioCtx.createScriptProcessor(4096, 1, 1);
     micNode.onaudioprocess = (e) => {
-      if (!ws || ws.readyState !== 1) return;
+      if (!ws || ws.readyState !== 1 || txMuted) return;
       const inp = e.inputBuffer.getChannelData(0);
       const out = new Int16Array(inp.length);
       for (let i = 0; i < inp.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(inp[i] * 32767)));
@@ -323,10 +526,22 @@ async function toggleMic() {
   } catch (e) { logRelay('Mic unavailable: ' + e.message); }
 }
 
-function leaveRelay() {
-  if (micStream) toggleMic();
+async function endRelayCall() {
+  wavStreamStop = true;
+  if (micStream) await toggleMic();
+  const ch = document.getElementById('roomCode').value.trim() || 'gx_demo01';
+  if (relayToken) {
+    await fetch('/dev/call/end', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + relayToken },
+      body: JSON.stringify({ channelName: ch }),
+    }).catch(() => {});
+  }
   if (ws) { ws.close(); ws = null; }
+  setCallBadge('ENDED');
 }
+
+function leaveRelay() { endRelayCall(); }
 
 loadSession();
 </script>
